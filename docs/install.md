@@ -546,8 +546,9 @@ the router's own DHCP server and use another one.
 ### IPv6
 
 If your network has IPv6, the router often hands out its own IPv6 DNS server too (in router
-advertisements or DHCPv6). Devices that use it never ask picoguard, so their ads are not blocked.
-Android uses only that IPv6 DNS server. Windows and macOS mix the IPv4 and IPv6 servers.
+advertisements or DHCPv6). Devices pick from all the DNS servers they are given and fall back
+from one to another, so a query that goes to the router's server is not blocked. Every DNS server
+your network hands out must be picoguard (or a second picoguard).
 
 Do one of these in your router:
 
@@ -571,7 +572,13 @@ can do it with a port forward (DNAT) rule:
 1. Redirect outbound **UDP and TCP port 53** from your LAN to the address of the device.
 2. **Exempt the device itself** from the rule. Without this, its own plain DNS upstream traffic
    would go back to itself and loop.
-3. Block outbound **TCP port 853** (DNS over TLS), so devices fall back to port 53.
+3. If the clients and the device are on the same subnet, also **masquerade (SNAT) the redirected
+   traffic**. Otherwise picoguard answers straight from its own address. The client expected an
+   answer from `8.8.8.8`, so it drops the answer and times out. pfSense and OPNsense call this
+   "NAT reflection"; on OpenWrt, add a masquerade rule for the redirected traffic.
+4. Block outbound **TCP port 853** (DNS over TLS). Devices that use encrypted DNS only when it
+   works then fall back to port 53. A device set to a private DNS server by name (Android "Private
+   DNS" with a hostname) does not fall back: it has no DNS until you change that setting.
 
 DNS over HTTPS uses port 443, like all web traffic, so this cannot catch it. The optional DoH list
 in [Optional lists](configuration.md#optional-lists) blocks the names of the common DoH servers.

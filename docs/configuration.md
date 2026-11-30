@@ -636,8 +636,9 @@ top blocked domains, top clients, upstream servers, the cache, recent queries an
 can pause blocking for a set time, refresh the lists, clear the DNS cache, block or allow a name,
 and check which rule decides a name.
 
-While blocking is paused, no answer sent to a device lives longer than the pause has left (at
-least 1 second). So a device does not keep an ad host in its own cache after blocking is back.
+While blocking is paused, no answer from the upstream servers or the cache lives longer than the
+pause has left (at least 1 second). So a device does not keep an ad host in its own cache after
+blocking is back. Rewrites and the answers picoguard makes itself keep their own TTL.
 The cache of picoguard keeps the normal TTL. Expect more queries during a pause.
 
 Without a password the page is read-only and limited: it shows totals and list status only. The
