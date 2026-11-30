@@ -302,17 +302,6 @@ impl CompileWorker {
 
         result.await.map_err(|_| CompileError::WorkerStopped)
     }
-
-    /// Builds the next engine on the worker: its slow-rule scan and `$badfilter` indexes
-    /// (plan D7) must not run on the DNS thread. `main` holds the lists and the user rules,
-    /// `allow` the allowlists.
-    pub async fn assemble(
-        &self,
-        main: Vec<Arc<CompiledList>>,
-        allow: Vec<Arc<CompiledList>>,
-    ) -> Result<Engine, CompileError> {
-        self.run(move || Engine::new(main, allow)).await
-    }
 }
 
 fn run(queue: std_mpsc::Receiver<Job>) {

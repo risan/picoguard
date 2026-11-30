@@ -2457,4 +2457,53 @@ mod tests {
         let (rules, _) = parse(ListFormat::Adblock, "\u{feff}||a.example^\n");
         assert_eq!(rules, ["SubBlock a.example"]);
     }
+
+    fn list_bytes() -> impl proptest::strategy::Strategy<Value = Vec<u8>> {
+        let byte = proptest::prop_oneof![
+            3 => proptest::sample::select(b"|^$#@!/*.,=~[]\\ \n:-0a".to_vec()),
+            1 => proptest::prelude::any::<u8>(),
+        ];
+
+        proptest::collection::vec(byte, 0..600)
+    }
+
+    fn cut_into_chunks<'a>(bytes: &'a [u8], sizes: &[usize]) -> Vec<&'a [u8]> {
+        let mut chunks = Vec::new();
+        let mut rest = bytes;
+        for size in sizes.iter().cycle() {
+            if rest.is_empty() {
+                break;
+            }
+
+            let (chunk, tail) = rest.split_at((*size).min(rest.len()));
+            chunks.push(chunk);
+            rest = tail;
+        }
+
+        chunks
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn random_list_bytes_never_panic_and_chunking_changes_nothing(
+            bytes in list_bytes(),
+            sizes in proptest::collection::vec(1usize..64, 1..8),
+            format in proptest::sample::select(vec![
+                ListFormat::Auto,
+                ListFormat::Adblock,
+                ListFormat::Hosts,
+                ListFormat::Domains,
+                ListFormat::Wildcard,
+                ListFormat::Dnsmasq,
+                ListFormat::Rpz,
+            ]),
+        ) {
+            let whole = parse_chunks(format, &[&bytes]);
+            let pieces = parse_chunks(format, &cut_into_chunks(&bytes, &sizes));
+
+            proptest::prop_assert_eq!(whole, pieces);
+        }
+    }
 }

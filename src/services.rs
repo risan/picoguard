@@ -208,6 +208,7 @@ impl Services {
                 }
             }
         }
+
         let waiting = state.error.is_none()
             && (state.index.is_none()
                 || (!state.selection.is_empty() && state.loaded_at.is_none()));

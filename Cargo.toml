@@ -2,6 +2,7 @@
 name = "picoguard"
 version = "0.8.0"
 edition = "2024"
+rust-version = "1.95"
 description = "DNS ad and malware blocker for 256 MB boards"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
@@ -19,10 +20,6 @@ include = [
     "/dist/picoguard.toml",
     "/dist/release-key.der",
 ]
-
-[[bin]]
-name = "picoguard"
-path = "src/main.rs"
 
 [dependencies]
 bytemuck = "1.25.2"
@@ -46,6 +43,17 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 webpki-roots = "1.0.12"
 xxhash-rust = { version = "0.8.21", default-features = false, features = ["xxh3"] }
 
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+unchecked_time_subtraction = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+large_stack_arrays = "warn"
+
 [profile.release]
 opt-level = 3
 lto = "fat"
@@ -66,7 +74,6 @@ debug = "line-tables-only"
 [dev-dependencies]
 flate2 = "1.1.11"
 hickory-proto = "0.26.4"
-hyper = { version = "1.13.0", features = ["server"] }
 proptest = "1.12.0"
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-case", "unicode-gencat", "unicode-script", "perf-literal"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }

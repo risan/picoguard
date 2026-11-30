@@ -537,7 +537,7 @@ mod tests {
             "a ready socket sends"
         );
         assert!(
-            !send_now(&socket, &[0u8; 70_000], peer),
+            !send_now(&socket, &vec![0u8; 70_000], peer),
             "a datagram the socket refuses is dropped"
         );
     }

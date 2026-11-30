@@ -289,15 +289,18 @@ fn hash_password() -> ExitCode {
 static SAVED_TERMINAL: OnceLock<libc::termios> = OnceLock::new();
 
 /// Prompts on a terminal and stops it echoing what is typed until dropped. `None` when the
-/// terminal settings cannot be read; the password is then read with echo.
+/// terminal settings cannot be read or changed; the password is then read with echo.
 struct EchoOff;
 
+#[allow(unsafe_code)]
 impl EchoOff {
     fn start() -> Option<EchoOff> {
         eprint!("Password: ");
         let _ = std::io::stderr().flush();
 
+        // SAFETY: termios is plain C data for which all-zero bytes are a valid value.
         let mut settings: libc::termios = unsafe { std::mem::zeroed() };
+        // SAFETY: `settings` is a valid, exclusively borrowed termios for the whole call.
         if unsafe { libc::tcgetattr(libc::STDIN_FILENO, &mut settings) } != 0 {
             return None;
         }
@@ -306,6 +309,8 @@ impl EchoOff {
         // The handler only calls tcsetattr and _exit, both async-signal-safe, so Ctrl-C at
         // the prompt never leaves the terminal without echo.
         let handler = restore_terminal_and_exit as extern "C" fn(libc::c_int);
+        // SAFETY: `handler` is an `extern "C"` function that takes the signal number, which
+        // is what `signal` expects, and SAVED_TERMINAL is already set for it to read.
         unsafe {
             libc::signal(libc::SIGINT, handler as libc::sighandler_t);
             libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
@@ -313,15 +318,20 @@ impl EchoOff {
 
         let mut silent = saved;
         silent.c_lflag &= !libc::ECHO;
-        unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &silent) };
+        // SAFETY: `silent` is a valid termios that outlives the call.
+        if unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &silent) } != 0 {
+            return None;
+        }
 
         Some(EchoOff)
     }
 }
 
+#[allow(unsafe_code)]
 impl Drop for EchoOff {
     fn drop(&mut self) {
         if let Some(saved) = SAVED_TERMINAL.get() {
+            // SAFETY: `saved` is a valid termios that outlives the call.
             unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, saved) };
         }
 
@@ -330,11 +340,14 @@ impl Drop for EchoOff {
     }
 }
 
+#[allow(unsafe_code)]
 extern "C" fn restore_terminal_and_exit(_signal: libc::c_int) {
     if let Some(saved) = SAVED_TERMINAL.get() {
+        // SAFETY: tcsetattr is async-signal-safe and `saved` is a valid termios.
         unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, saved) };
     }
 
+    // SAFETY: _exit is async-signal-safe and does not return.
     unsafe { libc::_exit(130) };
 }
 
