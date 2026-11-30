@@ -198,6 +198,7 @@ impl Auth {
             } else {
                 limiter.record_failure(peer, Instant::now());
             }
+
             drop(limiter);
             drop(permit);
 
