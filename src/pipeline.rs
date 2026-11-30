@@ -1092,7 +1092,24 @@ impl Pipeline {
         }
 
         let now = Instant::now();
-        let request_verdict = view.check_request(&query);
+        let key = CacheKey::new(&query);
+        let mut cache = self.cache.lock().unwrap();
+        let ttls = cache.ttls();
+        let hit = cache.get(&key, now);
+
+        // A memo is only written after the request check passed, and the generation changes
+        // with every change of the rules and every pause or resume, so the check of a current
+        // memo cannot differ now.
+        let memo_is_current = hit.as_ref().is_some_and(|hit| {
+            hit.memo
+                .as_ref()
+                .is_some_and(|memo| !view.paused && memo.generation == view.generation)
+        });
+        let request_verdict = if memo_is_current {
+            Verdict::NoMatch
+        } else {
+            view.check_request(&query)
+        };
         if let Verdict::Block { ips } = &request_verdict {
             self.write_blocked(&reply, query.question.qtype, ips, out);
 
@@ -1102,20 +1119,13 @@ impl Pipeline {
             ))));
         }
 
-        let key = CacheKey::new(&query);
-        let mut cache = self.cache.lock().unwrap();
-        let ttls = cache.ttls();
-        let Some(hit) = cache.get(&key, now) else {
+        let Some(hit) = hit else {
             return Err(Quick::NeedsUpstream);
         };
 
         let token = hit.token;
         let stale = hit.stale;
-        let remembered = hit
-            .memo
-            .filter(|memo| !view.paused && memo.generation == view.generation);
-        let memo_is_current = remembered.is_some();
-        let decision = match remembered {
+        let decision = match hit.memo.filter(|_| memo_is_current) {
             Some(memo) => memo.decision,
             None if request_verdict == Verdict::Allow => Decision::Pass,
             None => view.check_response(hit.parts),
@@ -2327,6 +2337,59 @@ mod tests {
         policy.swap_engine(engine_with("||stale.example^\n"));
         ask(&mut out);
         assert_eq!(answer_ttls(&out), [pipeline.blocked_ttl]);
+        assert_eq!(counters(&pipeline).blocked_request, 1);
+    }
+
+    #[tokio::test]
+    async fn a_name_cached_before_a_block_rule_is_blocked_after_it() {
+        let policy = Arc::new(Policy::new());
+        let pipeline = Pipeline::new(&offline_config(), Arc::clone(&policy)).unwrap();
+        let spec = QuerySpec::new("ads.example.", RecordType::A);
+        insert_aged(&pipeline, &spec, [1, 1, 1, 1], 300, 0).unwrap();
+        let mut out = Vec::new();
+
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(answer_addresses(&out), ["1.1.1.1"]);
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(counters(&pipeline).cached, 2);
+
+        policy.swap_engine(engine_with("||ads.example^\n"));
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+
+        assert_eq!(answer_addresses(&out), ["0.0.0.0"]);
+        assert_eq!(counters(&pipeline).blocked_request, 1);
+    }
+
+    #[tokio::test]
+    async fn a_hit_with_a_current_memo_does_not_check_the_request_again() {
+        let policy = policy_of("||ads.example^\n");
+        let pipeline = Pipeline::new(&offline_config(), Arc::clone(&policy)).unwrap();
+        let spec = QuerySpec::new("ads.example.", RecordType::A);
+        let token = insert_aged(&pipeline, &spec, [1, 1, 1, 1], 300, 0).unwrap();
+        let request = spec.bytes();
+        let query = Query::parse(&request).unwrap();
+        let memo = |generation| Memo {
+            generation,
+            decision: Decision::Pass,
+        };
+        let mut out = Vec::new();
+
+        // No real memo says Pass for a name the engine blocks: it makes a skipped check visible.
+        pipeline.cache.lock().unwrap().set_memo(
+            &CacheKey::new(&query),
+            token,
+            memo(policy.view(policy.now()).generation),
+        );
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(counters(&pipeline).cached, 1);
+        assert_eq!(counters(&pipeline).blocked_request, 0);
+
+        pipeline
+            .cache
+            .lock()
+            .unwrap()
+            .set_memo(&CacheKey::new(&query), token, memo(u64::MAX));
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
         assert_eq!(counters(&pipeline).blocked_request, 1);
     }
 
