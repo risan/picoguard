@@ -292,6 +292,7 @@ static SAVED_TERMINAL: OnceLock<libc::termios> = OnceLock::new();
 /// terminal settings cannot be read or changed; the password is then read with echo.
 struct EchoOff;
 
+#[allow(unsafe_code)]
 impl EchoOff {
     fn start() -> Option<EchoOff> {
         eprint!("Password: ");
@@ -326,6 +327,7 @@ impl EchoOff {
     }
 }
 
+#[allow(unsafe_code)]
 impl Drop for EchoOff {
     fn drop(&mut self) {
         if let Some(saved) = SAVED_TERMINAL.get() {
@@ -338,6 +340,7 @@ impl Drop for EchoOff {
     }
 }
 
+#[allow(unsafe_code)]
 extern "C" fn restore_terminal_and_exit(_signal: libc::c_int) {
     if let Some(saved) = SAVED_TERMINAL.get() {
         // SAFETY: tcsetattr is async-signal-safe and `saved` is a valid termios.

@@ -2,6 +2,8 @@
 //! downloads, with a throwaway signing key. Nothing leaves the machine: every URL is an IP
 //! literal on 127.0.0.1 and the resolver always fails.
 
+#![allow(unsafe_code)]
+
 mod common;
 
 use std::fs;
@@ -626,6 +628,7 @@ fn plant_hostile_result(rig_root: &Path, id: &str, kind: Hostile) {
         Hostile::Fifo => {
             let name = std::ffi::CString::new(result.to_str().unwrap()).unwrap();
 
+            // SAFETY: the name is a valid NUL-terminated path.
             assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         }
 
@@ -907,6 +910,7 @@ async fn a_fifo_request_does_not_block_the_start() {
     fs::create_dir(restart.update_dir()).unwrap();
     let fifo =
         std::ffi::CString::new(restart.update_dir().join("request").to_str().unwrap()).unwrap();
+    // SAFETY: the name is a valid NUL-terminated path.
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
 
     let started = Instant::now();

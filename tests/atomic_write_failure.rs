@@ -2,6 +2,8 @@
 //!
 //! The file size limit is process wide, so this is the only test of its binary.
 
+#![allow(unsafe_code)]
+
 use std::fs;
 
 use picoguard::atomic::write_file;
@@ -16,6 +18,7 @@ fn a_write_that_fails_part_way_removes_the_part_and_keeps_the_old_file() {
     fs::write(dir.join("data"), "old").unwrap();
 
     // Past the limit a write fails with EFBIG, once the kernel's SIGXFSZ is ignored.
+    // SAFETY: SIG_IGN is a valid disposition and the rlimit struct outlives the call.
     unsafe {
         libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
         let limit = libc::rlimit {
@@ -28,6 +31,7 @@ fn a_write_that_fails_part_way_removes_the_part_and_keeps_the_old_file() {
     let written = write_file(&dir, "data", &vec![b'x'; 10 * LIMIT_BYTES as usize], None);
 
     // The test harness writes its report to stdout, which can be a file past the limit.
+    // SAFETY: the rlimit struct outlives the call.
     unsafe {
         let unlimited = libc::rlimit {
             rlim_cur: libc::RLIM_INFINITY,

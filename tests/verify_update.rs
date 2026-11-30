@@ -1,6 +1,8 @@
 //! `verify_update` with a key made for the test: what it copies, what it refuses, and that a
 //! path others can change never decides where it writes or what it runs.
 
+#![allow(unsafe_code)]
+
 mod common;
 
 use std::fs;
@@ -40,6 +42,7 @@ fn marking_script(marker: &Path) -> Vec<u8> {
 fn make_fifo(path: &Path) {
     let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
 
+    // SAFETY: the name is a valid NUL-terminated path.
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
 }
 

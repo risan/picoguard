@@ -1286,6 +1286,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(unsafe_code)]
     fn a_link_a_pipe_a_folder_or_a_file_too_large_is_refused() {
         let dir = TestDir::new("settings-hostile");
         let good = dir.path().join("good.json");
@@ -1294,6 +1295,7 @@ mod tests {
         std::os::unix::fs::symlink(&good, &link).unwrap();
         let pipe = dir.path().join("pipe.json");
         let pipe_name = CString::new(pipe.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `pipe_name` is a valid NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(pipe_name.as_ptr(), 0o600) }, 0);
         let folder = dir.path().join("folder.json");
         fs::create_dir(&folder).unwrap();

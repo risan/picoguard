@@ -1,6 +1,10 @@
 //! Counting an exchange allocates nothing. This file has its own test binary so that the
 //! counting allocator sees only this one test.
 
+// The allocator wrappers only forward to `System`, so each unsafe call upholds the
+// `GlobalAlloc` contract exactly as the caller did.
+#![allow(unsafe_code, clippy::undocumented_unsafe_blocks)]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Mutex;
