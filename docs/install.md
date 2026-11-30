@@ -543,6 +543,39 @@ or `logread` when the log is in memory). The default level is
 If your router cannot change the DHCP DNS, set the DNS server by hand on each device, or turn off
 the router's own DHCP server and use another one.
 
+### IPv6
+
+If your network has IPv6, the router often hands out its own IPv6 DNS server too (in router
+advertisements or DHCPv6). Devices that use it never ask picoguard, so their ads are not blocked.
+Android uses only that IPv6 DNS server. Windows and macOS mix the IPv4 and IPv6 servers.
+
+Do one of these in your router:
+
+- Set the router's IPv6 DNS server to the **ULA address** of the device (the one that starts with
+  `fd`; see `ip -6 addr` on the device). A ULA address works with the default `allow_from`.
+- Or turn off the router's IPv6 DNS advertisement. Devices then use the IPv4 DNS server.
+
+If you advertise a **global** IPv6 address of the device (it starts with `2` or `3`), devices ask
+from their own global addresses, and the default `allow_from` does not cover them. picoguard
+drops those queries without a word, and devices wait and then fall back to another server. Add
+your own prefix to `allow_from`, for example `"2001:db8:1234::/64"`. Do not add `2000::/3`. That
+would let every address on the internet use the device as a resolver.
+
+### Optional: catch devices that ignore your DNS
+
+Some devices use a DNS server built into them, such as `8.8.8.8`. Many TVs, Chromecasts and
+streaming sticks do this. Their ads and telemetry never reach picoguard. Your router can send
+this traffic to picoguard instead. The names differ per router; OpenWrt, pfSense and OPNsense all
+can do it with a port forward (DNAT) rule:
+
+1. Redirect outbound **UDP and TCP port 53** from your LAN to the address of the device.
+2. **Exempt the device itself** from the rule. Without this, its own plain DNS upstream traffic
+   would go back to itself and loop.
+3. Block outbound **TCP port 853** (DNS over TLS), so devices fall back to port 53.
+
+DNS over HTTPS uses port 443, like all web traffic, so this cannot catch it. The optional DoH list
+in [Optional lists](configuration.md#optional-lists) blocks the names of the common DoH servers.
+
 ## 4. Make the SD card last
 
 An SD card wears out from writes. picoguard already writes almost nothing, but the operating system
