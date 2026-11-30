@@ -249,7 +249,7 @@ before it parses or builds such a regex. A regex whose parse alone would pass 4 
 Unicode classes) is too complex and does not compile. The list's compile charge is the most its compile needed at
 any one moment. A compile of the same text again always fits in that charge. The numbers are
 measured: the tests compare them with what full stats, a full cache and the real
-lists hold. With the defaults and the three default lists the estimate is about 25 MB.
+lists hold. With the defaults and the four default lists the estimate is about 25 MB (the three older lists were measured; URLhaus adds about 0.2 MB).
 
 - **Checked when** a list is added or turned on again, a list from the page is refreshed, the
   cache gets larger on the page, a blocked service is switched on, and the catalog of services is
@@ -919,7 +919,7 @@ The table is a plan from the formula above. It has not been measured on a board 
 
 | Board RAM | Lists | Rules | Cache | Expected RSS |
 |---|---|---|---|---|
-| 256 MB | The default: AdGuard DNS filter, HaGeZi Pro and HaGeZi TIF mini | about 450k | 10,000 entries (default) | about 11 MB idle, 19 MB after 49,000 queries (measured on x86_64) |
+| 256 MB | The default: AdGuard DNS filter, HaGeZi Pro, HaGeZi TIF mini and URLhaus | about 490k | 10,000 entries (default) | about 11 MB idle, 19 MB after 49,000 queries (measured on x86_64 without URLhaus, which adds about 0.2 MB) |
 | 256 MB, lighter | HaGeZi Pro and HaGeZi TIF mini only | at most about 260k | 10,000 entries | about 12 to 15 MB |
 | 512 MB | Above plus a larger HaGeZi list (for example Pro++) | up to about 1 million | `max_entries = 30000`, `max_bytes = 12582912` | about 25 to 35 MB |
 | 1 GB or more | Any mix, for example several regional lists | up to about 3 million (raise `max_rules` for a list over 1.5 million) | `max_entries = 100000`, `max_bytes = 41943040` | about 60 to 90 MB |

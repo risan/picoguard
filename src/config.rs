@@ -232,6 +232,13 @@ impl Default for Config {
                     "hagezi-tif-mini",
                     "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.mini.txt",
                 ),
+                ListConfig {
+                    refresh_hours: 12,
+                    ..ListConfig::adblock(
+                        "urlhaus",
+                        "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh.txt",
+                    )
+                },
             ],
             rules: Arc::from([]),
             allowlists: Vec::new(),

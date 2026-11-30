@@ -106,8 +106,8 @@ The four questions (press Enter for the default; every question also has a flag,
 
 1. **Upstream DNS.** Cloudflare and Quad9 over DoH (default), Cloudflare only, Quad9 only,
    AdGuard DNS unfiltered, or your own URLs.
-2. **Blocklists.** The menu shows your RAM. The default is the AdGuard DNS filter plus HaGeZi Pro
-   and TIF mini (about 12 MB, fits a 256 MB board). The other rows are the bigger boards of
+2. **Blocklists.** The menu shows your RAM. The default is the AdGuard DNS filter plus HaGeZi Pro,
+   TIF mini and URLhaus (about 12 MB, fits a 256 MB board). The other rows are the bigger boards of
    [Choose lists for your board](configuration.md#choose-lists-for-your-board).
 3. **Router.** Its address (default: this device's gateway) goes into the `[local]` section, so
    names and reverse lookups of your own devices keep working.
