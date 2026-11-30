@@ -10,6 +10,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+#[cfg(test)]
 use std::io::{self, Read};
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -29,6 +30,7 @@ pub const TYPE_CNAME: u16 = 5;
 pub const TYPE_AAAA: u16 = 28;
 pub const TYPE_HTTPS: u16 = 65;
 
+#[cfg(test)]
 const READ_PIECE_BYTES: usize = 64 * 1024;
 
 const SUB_BLOCK: usize = 0;
@@ -161,6 +163,7 @@ impl CompiledList {
     }
 
     /// Parses and compiles a list read in pieces; at most `max_rules` rules are kept.
+    #[cfg(test)]
     pub fn from_reader(
         format: ListFormat,
         max_rules: usize,
@@ -585,7 +588,8 @@ fn conditions_hold(
 
     // urlfilter never lets a `$denyallow` rule match an IP address: IPs only come from
     // answer records, and the rule says nothing about them.
-    denyallow.is_empty() || (!query.is_ip && !is_domain_or_subdomain_of_any(query.host(), denyallow))
+    denyallow.is_empty()
+        || (!query.is_ip && !is_domain_or_subdomain_of_any(query.host(), denyallow))
 }
 
 fn is_domain_or_subdomain_of_any(domain: &str, domains: &[String]) -> bool {
@@ -1020,10 +1024,7 @@ impl RuleSet {
                 .for_each_candidate(&self.lists, query.url, &mut |list, slow| {
                     let earlier = slow_best.is_none_or(|(at, _)| list < at)
                         && best.as_ref().is_none_or(|(at, _)| list < *at);
-                    if earlier
-                        && class_of(&slow.rule) == class
-                        && self.slow_matches(slow, query)
-                    {
+                    if earlier && class_of(&slow.rule) == class && self.slow_matches(slow, query) {
                         slow_best = Some((list, slow));
                     }
                 });
@@ -1157,8 +1158,7 @@ impl Engine {
         }
 
         let lists = &*self.lists;
-        if lists.allow.class(query).is_some()
-            || lists.allow.host_rules(host, record_type).is_some()
+        if lists.allow.class(query).is_some() || lists.allow.host_rules(host, record_type).is_some()
         {
             return Verdict::Allow;
         }

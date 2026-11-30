@@ -151,6 +151,7 @@ impl Name {
         }
     }
 
+    #[cfg(test)]
     pub fn root() -> Name {
         let mut name = Name::empty();
         name.push_terminator();
