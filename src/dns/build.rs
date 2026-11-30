@@ -274,36 +274,39 @@ impl<'q, 'a> Reply<'q, 'a> {
     }
 
     fn push_soa(&self, ttl: u32, out: &mut Vec<u8>) {
-        let mut rdata = Vec::with_capacity(96);
+        out.extend_from_slice(&NAME_POINTER_TO_QUESTION);
+        out.extend_from_slice(&rtype::SOA.to_be_bytes());
+        out.extend_from_slice(&CLASS_IN.to_be_bytes());
+        out.extend_from_slice(&ttl.to_be_bytes());
+
+        let length_at = out.len();
+        out.extend_from_slice(&[0, 0]);
+        let rdata_at = out.len();
         for label in SOA_MNAME {
-            rdata.push(label.len() as u8);
-            rdata.extend_from_slice(label);
+            out.push(label.len() as u8);
+            out.extend_from_slice(label);
         }
 
-        rdata.push(0);
+        out.push(0);
 
-        rdata.push(SOA_RNAME_LABEL.len() as u8);
-        rdata.extend_from_slice(SOA_RNAME_LABEL);
+        out.push(SOA_RNAME_LABEL.len() as u8);
+        out.extend_from_slice(SOA_RNAME_LABEL);
         // The pointer expands to the label followed by the question name, which
         // is too long for a name when the question name is nearly at the limit.
         let question_name_len = self.query.question.name.as_wire().len();
         let mailbox_fits = SOA_RNAME_LABEL.len() + 1 + question_name_len <= MAX_NAME_LEN;
         if self.query.question.name.is_root() || !mailbox_fits {
-            rdata.push(0);
+            out.push(0);
         } else {
-            rdata.extend_from_slice(&NAME_POINTER_TO_QUESTION);
+            out.extend_from_slice(&NAME_POINTER_TO_QUESTION);
         }
 
         for field in [SOA_SERIAL, SOA_REFRESH, SOA_RETRY, SOA_EXPIRE, SOA_MINIMUM] {
-            rdata.extend_from_slice(&field.to_be_bytes());
+            out.extend_from_slice(&field.to_be_bytes());
         }
 
-        out.extend_from_slice(&NAME_POINTER_TO_QUESTION);
-        out.extend_from_slice(&rtype::SOA.to_be_bytes());
-        out.extend_from_slice(&CLASS_IN.to_be_bytes());
-        out.extend_from_slice(&ttl.to_be_bytes());
-        out.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
-        out.extend_from_slice(&rdata);
+        let rdata_len = (out.len() - rdata_at) as u16;
+        out[length_at..rdata_at].copy_from_slice(&rdata_len.to_be_bytes());
         add_to_count(out, AUTHORITY_COUNT);
     }
 
