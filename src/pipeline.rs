@@ -1803,7 +1803,7 @@ fn reverse_address(name: &Name) -> Option<IpAddr> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     use hickory_proto::op::ResponseCode;
     use hickory_proto::rr::RecordType;
@@ -2352,6 +2352,31 @@ mod tests {
         assert_eq!(counters(&pipeline).cached, 2);
 
         policy.swap_engine(engine_with("||ads.example^\n"));
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+
+        assert_eq!(answer_addresses(&out), ["0.0.0.0"]);
+        assert_eq!(counters(&pipeline).blocked_request, 1);
+    }
+
+    #[tokio::test]
+    async fn a_name_cached_during_a_pause_is_blocked_once_the_pause_ends_by_itself() {
+        let start = Instant::now();
+        let seconds_passed = Arc::new(AtomicU64::new(0));
+        let clock = {
+            let seconds_passed = Arc::clone(&seconds_passed);
+            Arc::new(move || start + Duration::from_secs(seconds_passed.load(Ordering::Relaxed)))
+        };
+        let policy = Arc::new(Policy::with_clock(engine_with("||ads.example^\n"), clock));
+        policy.pause(Duration::from_secs(60), start);
+        let pipeline = Pipeline::new(&offline_config(), Arc::clone(&policy)).unwrap();
+        let spec = QuerySpec::new("ads.example.", RecordType::A);
+        insert_aged(&pipeline, &spec, [1, 1, 1, 1], 3600, 0).unwrap();
+        let mut out = Vec::new();
+
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(answer_addresses(&out), ["1.1.1.1"]);
+
+        seconds_passed.store(61, Ordering::Relaxed);
         assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
 
         assert_eq!(answer_addresses(&out), ["0.0.0.0"]);
