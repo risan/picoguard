@@ -2,6 +2,8 @@
 //! and a generation number that changes whenever a decision made earlier may be stale
 //! (plan D20). Every filtering step takes the view that is current when it runs.
 
+use std::cell::RefCell;
+use std::fmt::{Display, Write};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -29,8 +31,9 @@ impl PolicyView {
             return Verdict::NoMatch;
         }
 
-        self.engine
-            .verdict(&name.to_string(), query.question.qtype, false)
+        with_text(name, |text| {
+            self.engine.verdict(text, query.question.qtype, false)
+        })
     }
 
     /// Step 6: the decision for an upstream reply. The records of the answer section are
@@ -62,7 +65,9 @@ impl PolicyView {
                 // AdGuard Home checks an empty host name for a root target, which matches
                 // nothing.
                 RData::Cname(target) if target.is_root() => Decision::Pass,
-                RData::Cname(target) => self.engine.check(&target.to_string(), TYPE_CNAME, false),
+                RData::Cname(target) => {
+                    with_text(&target, |text| self.engine.check(text, TYPE_CNAME, false))
+                }
                 RData::A(address) => self.check_address(IpAddr::V4(address), TYPE_A),
                 RData::Aaaa(address) => self.check_address(IpAddr::V6(address), TYPE_AAAA),
                 RData::Https(hints) => hints
@@ -81,19 +86,33 @@ impl PolicyView {
     }
 
     fn check_address(&self, address: IpAddr, record_type: u16) -> Decision {
-        self.engine.check(&go_ip_text(address), record_type, true)
+        with_text(go_printed(address), |text| {
+            self.engine.check(text, record_type, true)
+        })
     }
 }
 
-/// The text Go's `net.IP.String` gives, which is what AdGuard Home matches rules against:
-/// an IPv4-mapped IPv6 address prints as dotted IPv4.
-fn go_ip_text(address: IpAddr) -> String {
+thread_local! {
+    static TEXT: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Calls `check` with the text of `value`, which is written into a buffer each thread keeps,
+/// so a check allocates nothing once the buffer has grown to the longest text.
+fn with_text<R>(value: impl Display, check: impl FnOnce(&str) -> R) -> R {
+    TEXT.with_borrow_mut(|buffer| {
+        buffer.clear();
+        write!(buffer, "{value}").expect("a String takes any text");
+
+        check(buffer)
+    })
+}
+
+/// The address as Go's `net.IP.String` prints it, which is the text AdGuard Home matches
+/// rules against: an IPv4-mapped IPv6 address prints as dotted IPv4.
+fn go_printed(address: IpAddr) -> IpAddr {
     match address {
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => v4.to_string(),
-            None => v6.to_string(),
-        },
-        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(address, IpAddr::V4),
+        IpAddr::V4(_) => address,
     }
 }
 
