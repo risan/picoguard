@@ -135,9 +135,9 @@ pub fn parse(bytes: &[u8]) -> Message {
 
 /// A TXT record whose rdata is about `size` bytes.
 pub fn txt(owner: &str, ttl: u32, size: usize) -> Record {
-    let strings: Vec<String> = (0..size / 256).map(|_| "x".repeat(255)).collect();
+    let strings = (0..size / 256).map(|_| "x".repeat(255).into_bytes());
 
-    Record::from_rdata(name(owner), ttl, RData::TXT(TXT::new(strings)))
+    Record::from_rdata(name(owner), ttl, RData::TXT(TXT::try_new(strings).unwrap()))
 }
 
 /// Offsets inside `response_with_opt_before_other_additionals`.

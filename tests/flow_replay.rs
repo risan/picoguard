@@ -34,7 +34,7 @@ fn parse_record(line: &str) -> Record {
         "A" => RData::A(A(rdata.parse::<Ipv4Addr>().unwrap())),
         "AAAA" => RData::AAAA(AAAA(rdata.parse::<Ipv6Addr>().unwrap())),
         "CNAME" => RData::CNAME(CNAME(name(rdata))),
-        "TXT" => RData::TXT(TXT::new(vec![rdata.trim_matches('"').to_string()])),
+        "TXT" => RData::TXT(TXT::try_from(rdata.trim_matches('"').to_string()).unwrap()),
         "HTTPS" => RData::HTTPS(HTTPS(parse_https(rdata))),
         other => panic!("unsupported script type {other}"),
     };

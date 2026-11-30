@@ -433,6 +433,8 @@ fn a_parent_alias_cannot_redirect_the_run() {
     let real = root.join("real");
     let evil = root.join("evil");
     fs::create_dir(&real).unwrap();
+    // Under umask 002 the new directory is group-writable, which the verifier refuses.
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).unwrap();
     fs::create_dir_all(evil.join("out")).unwrap();
     write_file(
         &evil.join("out/picoguard"),
