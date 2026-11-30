@@ -53,6 +53,7 @@ dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
 large_stack_arrays = "warn"
+unused_self = "warn"
 
 [profile.release]
 opt-level = 3

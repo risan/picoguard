@@ -104,11 +104,11 @@ impl<'q, 'a> Reply<'q, 'a> {
 
         match self.query.question.qtype {
             rtype::A => {
-                self.push_answer(rtype::A, ttl, &[0; 4], out);
+                Self::push_answer(rtype::A, ttl, &[0; 4], out);
             }
 
             rtype::AAAA => {
-                self.push_answer(rtype::AAAA, ttl, &[0; 16], out);
+                Self::push_answer(rtype::AAAA, ttl, &[0; 16], out);
             }
 
             rtype::HTTPS => {}
@@ -163,11 +163,11 @@ impl<'q, 'a> Reply<'q, 'a> {
         for address in addresses.iter().filter(in_family) {
             match address {
                 IpAddr::V4(address) => {
-                    self.push_answer(rtype::A, ttl, &address.octets(), out);
+                    Self::push_answer(rtype::A, ttl, &address.octets(), out);
                 }
 
                 IpAddr::V6(address) => {
-                    self.push_answer(rtype::AAAA, ttl, &address.octets(), out);
+                    Self::push_answer(rtype::AAAA, ttl, &address.octets(), out);
                 }
             }
         }
@@ -263,7 +263,7 @@ impl<'q, 'a> Reply<'q, 'a> {
         out.extend_from_slice(self.query.question_bytes());
     }
 
-    fn push_answer(&self, rtype: u16, ttl: u32, rdata: &[u8], out: &mut Vec<u8>) {
+    fn push_answer(rtype: u16, ttl: u32, rdata: &[u8], out: &mut Vec<u8>) {
         out.extend_from_slice(&NAME_POINTER_TO_QUESTION);
         out.extend_from_slice(&rtype.to_be_bytes());
         out.extend_from_slice(&CLASS_IN.to_be_bytes());

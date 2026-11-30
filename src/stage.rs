@@ -410,7 +410,7 @@ impl Stager {
             .ok()
             .and_then(|bytes| Request::parse(&bytes));
         let Some(request) = request else {
-            self.remove_leftovers(&staging);
+            Self::remove_leftovers(&staging);
 
             return;
         };
@@ -436,7 +436,7 @@ impl Stager {
             }
         };
 
-        self.remove_leftovers(&staging);
+        Self::remove_leftovers(&staging);
         self.show(&request.id, ended);
     }
 
@@ -467,7 +467,7 @@ impl Stager {
         }
     }
 
-    fn remove_leftovers(&self, staging: &Path) {
+    fn remove_leftovers(staging: &Path) {
         if let Err(error) = empty_dir(staging) {
             log::warn!("cannot remove what an update left behind: {error}");
         }

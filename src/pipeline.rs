@@ -820,7 +820,7 @@ impl Pipeline {
 
                 let reply = Reply::new(&query, self.udp_size, *protocol);
 
-                Some(Finished(Some(self.deliver_rewritten(
+                Some(Finished(Some(Self::deliver_rewritten(
                     &query,
                     &reply,
                     delivery.as_deref(),
@@ -920,7 +920,7 @@ impl Pipeline {
                 Err(_) => None,
             };
 
-            return ControlFlow::Break(Some(Finished(Some(self.deliver_rewritten(
+            return ControlFlow::Break(Some(Finished(Some(Self::deliver_rewritten(
                 query,
                 reply,
                 delivery.as_deref(),
@@ -1146,7 +1146,7 @@ impl Pipeline {
         };
 
         if !memo_is_current {
-            self.remember(&mut cache, &key, token, &view, &decision);
+            Self::remember(&mut cache, &key, token, &view, &decision);
         }
 
         // The inflight lock is never taken while the cache lock is held.
@@ -1262,7 +1262,6 @@ impl Pipeline {
 
     /// The answer to a rewritten query from the reply for its target, or SERVFAIL without one.
     fn deliver_rewritten(
-        &self,
         query: &Query<'_>,
         reply: &Reply<'_, '_>,
         delivery: Option<&Delivery>,
@@ -1338,7 +1337,7 @@ impl Pipeline {
             view.check_response(delivery.parts())
         };
         if let Some(token) = delivery.cached_as {
-            self.remember(
+            Self::remember(
                 &mut self.cache.lock().unwrap(),
                 &CacheKey::new(query),
                 token,
@@ -1390,7 +1389,6 @@ impl Pipeline {
     /// Keeps the decision with the cached reply. A paused policy decides nothing, so there
     /// is nothing to keep.
     fn remember(
-        &self,
         cache: &mut Cache,
         key: &CacheKey<'_>,
         token: EntryToken,
