@@ -126,6 +126,7 @@ pub struct Remote {
 }
 
 impl Remote {
+    #[cfg(test)]
     pub fn at(address: SocketAddr) -> Remote {
         Remote {
             host: Host::Ip(address.ip()),
