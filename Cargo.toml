@@ -1,6 +1,6 @@
 [package]
 name = "picoguard"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.95"
 description = "DNS ad and malware blocker for 256 MB boards"
