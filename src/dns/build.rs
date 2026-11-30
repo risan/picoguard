@@ -42,6 +42,18 @@ impl TtlRule {
     pub fn apply(&self, ttl: u32) -> u32 {
         ttl.clamp(self.min, self.max).saturating_sub(self.age)
     }
+
+    /// The same rule, but no TTL it gives out is above `seconds`. The ceiling moves up with
+    /// the age, which is taken off after the clamp.
+    pub fn capped(self, seconds: u32) -> TtlRule {
+        let max = self.max.min(seconds.saturating_add(self.age));
+
+        TtlRule {
+            min: self.min.min(max),
+            max,
+            age: self.age,
+        }
+    }
 }
 
 /// An upstream reply as the cache keeps it. `bytes` starts with a header and
@@ -854,6 +866,20 @@ mod tests {
         assert_eq!(edns.max_payload(), SERVER_UDP_SIZE);
         assert!(edns.flags().dnssec_ok);
         assert_eq!(message.answers.len(), 1);
+    }
+
+    #[test]
+    fn a_capped_rule_gives_out_no_ttl_above_the_cap_whatever_the_age() {
+        let rule = TtlRule {
+            min: 30,
+            max: 3600,
+            age: 100,
+        };
+
+        assert_eq!(rule.capped(60).apply(7200), 60);
+        assert_eq!(rule.capped(60).apply(120), 20);
+        assert_eq!(rule.capped(10).apply(0), rule.apply(0));
+        assert_eq!(rule.capped(u32::MAX).apply(7200), rule.apply(7200));
     }
 
     #[test]

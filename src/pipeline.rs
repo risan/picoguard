@@ -1122,7 +1122,8 @@ impl Pipeline {
         };
         let result = match &decision {
             Decision::Pass => {
-                reply.from_upstream(hit.parts, ttls.rule(hit.age_secs, hit.stale), out);
+                let ttl_rule = self.capped_by_pause(ttls.rule(hit.age_secs, hit.stale), &view);
+                reply.from_upstream(hit.parts, ttl_rule, out);
 
                 QueryResult::Cached
             }
@@ -1339,6 +1340,7 @@ impl Pipeline {
         let result = match decision {
             Decision::Pass => {
                 let ttl_rule = delivery.ttls.rule(delivery.age_secs(), delivery.is_stale());
+                let ttl_rule = self.capped_by_pause(ttl_rule, &view);
                 reply.from_upstream(delivery.parts(), ttl_rule, out);
 
                 match delivery.source {
@@ -1358,6 +1360,21 @@ impl Pipeline {
             result: counted_as(out, result),
             server: delivery.source.server(),
         }
+    }
+
+    /// While filtering is paused, a client keeps an answer no longer than the pause lasts, so
+    /// it does not hold on to a name that would be blocked once the pause ends.
+    fn capped_by_pause(&self, ttl_rule: TtlRule, view: &PolicyView) -> TtlRule {
+        if !view.paused {
+            return ttl_rule;
+        }
+
+        let seconds_left = self
+            .policy
+            .pause_remaining(self.policy.now())
+            .map_or(0, |left| left.as_secs());
+
+        ttl_rule.capped(u32::try_from(seconds_left).unwrap_or(u32::MAX).max(1))
     }
 
     /// Keeps the decision with the cached reply. A paused policy decides nothing, so there
@@ -2445,6 +2462,64 @@ mod tests {
         }
 
         assert_eq!(counters(&pipeline).blocked_request, 0);
+    }
+
+    fn policy_paused_for(duration: Duration) -> Arc<Policy> {
+        let start = Instant::now();
+        let policy = Arc::new(Policy::with_clock(
+            Arc::new(Engine::new(Vec::new(), Vec::new())),
+            Arc::new(move || start),
+        ));
+        policy.pause(duration, start);
+
+        policy
+    }
+
+    #[tokio::test]
+    async fn a_cached_answer_sent_while_paused_does_not_outlive_the_pause() {
+        let policy = policy_paused_for(Duration::from_secs(90));
+        let pipeline = Pipeline::new(&offline_config(), Arc::clone(&policy)).unwrap();
+        let spec = QuerySpec::new("ads.example.", RecordType::A);
+        insert_aged(&pipeline, &spec, [1, 1, 1, 1], 3600, 100).unwrap();
+        let mut out = Vec::new();
+
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(answer_ttls(&out), [90]);
+
+        policy.resume();
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(answer_ttls(&out), [3500]);
+    }
+
+    #[tokio::test]
+    async fn an_answer_sent_in_the_last_second_of_a_pause_still_lives_one_second() {
+        let policy = policy_paused_for(Duration::from_millis(300));
+        let pipeline = Pipeline::new(&offline_config(), policy).unwrap();
+        let spec = QuerySpec::new("ads.example.", RecordType::A);
+        insert_aged(&pipeline, &spec, [1, 1, 1, 1], 3600, 0).unwrap();
+        let mut out = Vec::new();
+
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+
+        assert_eq!(answer_ttls(&out), [1]);
+    }
+
+    #[tokio::test]
+    async fn a_forwarded_answer_sent_while_paused_does_not_outlive_the_pause() {
+        let fake = fake_dns(vec![Ipv4Addr::new(2, 2, 2, 2)], vec![]).await;
+        let policy = policy_paused_for(Duration::from_secs(20));
+        let pipeline = Pipeline::new(&config_for_upstream(fake.address), policy).unwrap();
+        let request = QuerySpec::new("ads.example.", RecordType::A).bytes();
+        let mut out = Vec::new();
+
+        assert!(
+            pipeline
+                .answer(request, Protocol::Udp, CLIENT, &mut out)
+                .await
+        );
+
+        assert_eq!(answer_addresses(&out), ["2.2.2.2"]);
+        assert_eq!(answer_ttls(&out), [20]);
     }
 
     fn config_for_upstream(address: SocketAddr) -> Config {
