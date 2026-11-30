@@ -33,7 +33,7 @@ use crate::services::{self, MAX_SELECTED_RULES, ServiceList, Services, ServicesV
 use crate::settings::{
     self, ChangeError, ListRole, PageChange, PageList, SaveError, Saved, Settings,
 };
-use crate::upstream::random_u64;
+use crate::upstream::random_unit;
 
 /// How far an interval is moved, up or down, so lists do not refresh in step.
 const INTERVAL_JITTER: f64 = 0.1;
@@ -2132,7 +2132,7 @@ impl Scheduler {
                 entry.checked = Some(Instant::now());
 
                 // Compiled from the file or loaded from a snapshot: the first check can wait.
-                Instant::now() + self.timing.first_check.mul_f64(unit_random())
+                Instant::now() + self.timing.first_check.mul_f64(random_unit())
             }
 
             None if matches!(entry.source, Source::Path(_)) => {
@@ -2348,13 +2348,9 @@ pub fn normalized_name(text: &str) -> Option<String> {
     valid.then(|| name.to_string())
 }
 
-pub(crate) fn unit_random() -> f64 {
-    (random_u64() >> 11) as f64 / (1u64 << 53) as f64
-}
-
 /// `interval` moved by up to `INTERVAL_JITTER` either way.
 pub(crate) fn jittered(interval: Duration) -> Duration {
-    interval.mul_f64(1.0 - INTERVAL_JITTER + 2.0 * INTERVAL_JITTER * unit_random())
+    interval.mul_f64(1.0 - INTERVAL_JITTER + 2.0 * INTERVAL_JITTER * random_unit())
 }
 
 #[cfg(test)]
