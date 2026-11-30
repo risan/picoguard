@@ -921,7 +921,8 @@ The table is a plan from the formula above. It has not been measured on a board 
 |---|---|---|---|---|
 | 256 MB | The default: AdGuard DNS filter, HaGeZi Pro, HaGeZi TIF mini and URLhaus | about 490k | 10,000 entries (default) | about 11 MB idle, 19 MB after 49,000 queries (measured on x86_64 without URLhaus, which adds about 0.2 MB) |
 | 256 MB, lighter | HaGeZi Pro and HaGeZi TIF mini only | at most about 260k | 10,000 entries | about 12 to 15 MB |
-| 512 MB | Above plus a larger HaGeZi list (for example Pro++) | up to about 1 million | `max_entries = 30000`, `max_bytes = 12582912` | about 25 to 35 MB |
+| 256 MB, stricter | The default, with HaGeZi Pro++ in place of Pro (see the note below) | about 510k | 10,000 entries | about 0.1 MB more than the default |
+| 512 MB | The default or the stricter row, plus a larger cache and more lists (the installer's `large` choice is Pro++ with this cache) | up to about 1 million | `max_entries = 30000`, `max_bytes = 12582912` | about 25 to 35 MB |
 | 1 GB or more | Any mix, for example several regional lists | up to about 3 million (raise `max_rules` for a list over 1.5 million) | `max_entries = 100000`, `max_bytes = 41943040` | about 60 to 90 MB |
 
 Notes:
@@ -932,3 +933,18 @@ Notes:
   (`systemctl edit picoguard`).
 - Do not go above 1.5 million rules in one list unless you raised `max_rules` and the memory limit
   of the unit: `max_rules` stops it.
+- **Pro++ blocks more than Pro.** It has about 240,000 rules, 16,000 more than Pro (about 0.13 MB),
+  so it fits a 256 MB board. HaGeZi warns that it brings more false positives: a site or an app
+  may break, and you then allow the name. Pro stays the default because it breaks less. To switch,
+  change the `hagezi-pro` list URL from `pro.txt` to `pro.plus.txt`.
+
+### Optional lists
+
+These are not in the defaults. Add one with a `[[lists]]` entry, or on the Lists tab.
+
+| List | URL | What it does | Why it is not a default |
+|---|---|---|---|
+| HaGeZi DoH/VPN bypass | `https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/doh.txt` | Blocks the names of public DNS over HTTPS servers (about 3,500 rules, about 30 KB). A browser or app that uses one of them usually falls back to the network DNS, which is picoguard. | It also blocks encrypted DNS that you chose on purpose: Android Private DNS set to a host name, and browsers set to a custom DoH server that do not fall back. |
+
+picoguard's own upstreams are not affected: they use fixed IP addresses, or the plain `bootstrap`
+addresses.
