@@ -109,6 +109,13 @@ impl<'q, 'a> Reply<'q, 'a> {
         self.end(out, 0);
     }
 
+    /// NOERROR without answers, and a SOA for negative caching, whatever the type asked.
+    pub fn no_data(&self, ttl: u32, out: &mut Vec<u8>) {
+        self.begin(rcode::NOERROR, out);
+        self.push_soa(ttl, out);
+        self.end(out, 0);
+    }
+
     /// Answers an A or AAAA question with the addresses of that family. A list that does not
     /// fit the reply is never built: UDP gets an empty reply with TC, TCP gets SERVFAIL.
     pub fn addresses(&self, addresses: &[IpAddr], ttl: u32, out: &mut Vec<u8>) {

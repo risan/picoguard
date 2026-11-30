@@ -62,6 +62,10 @@ blocks more: about 380 extra names, mostly telemetry and trackers. DNS blocking 
 that are served from the same names as the content (YouTube video ads, for example); no DNS
 blocker can.
 
+picoguard also keeps devices from skipping it: it answers the names that make Firefox and iCloud
+Private Relay switch to encrypted DNS of their own, and the DDR names of `resolver.arpa` (the
+`block_bypass_signals` key, on by default).
+
 Six list formats are read and detected per list: adblock/AdGuard DNS syntax, hosts, plain
 domains, wildcard domains, dnsmasq and RPZ. To change lists, see
 [Choose lists for your board](docs/configuration.md#choose-lists-for-your-board).

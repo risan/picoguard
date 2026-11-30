@@ -275,6 +275,7 @@ lists hold. With the defaults and the three default lists the estimate is about 
 | `blocked_ttl` | `10` | TTL in seconds of blocked answers. |
 | `refuse_any` | `true` | Answer `ANY` queries with NOTIMP. |
 | `blocked_hosts` | `["version.bind", "id.server", "hostname.bind"]` | Names answered with REFUSED. |
+| `block_bypass_signals` | `true` | Answer the names that tell a device to use encrypted DNS of its own, so it keeps asking picoguard. See [Bypass signals](#bypass-signals). |
 | `rules` | `[]` | Your own rules, one per string: adblock syntax or hosts lines. They join the lists below as one more list. The status page shows them read-only. |
 | `safe_search` | `false` | Force SafeSearch on Google, Bing and DuckDuckGo, and restricted mode on YouTube. See [Rewrites and SafeSearch](#rewrites-and-safesearch). |
 | `[[rewrites]]` | none | Names picoguard answers itself. See [Rewrites and SafeSearch](#rewrites-and-safesearch). |
@@ -287,6 +288,29 @@ rules = [
     "@@||good.example.com^",
 ]
 ```
+
+### Bypass signals
+
+Some browsers and systems ask a few special names before they choose a DNS server. A negative
+answer tells them to stay on the network's DNS. picoguard gives that answer by default, so the
+device keeps using picoguard:
+
+| Name | Answer | Who asks |
+|---|---|---|
+| `use-application-dns.net` | NXDOMAIN | Firefox, before it turns on its own DNS over HTTPS (default in the US, Canada, Russia and Ukraine). |
+| `mask.icloud.com`, `mask-h2.icloud.com` | NXDOMAIN | Safari and Apple apps, before they use iCloud Private Relay. |
+| `resolver.arpa` and every name under it | no data (NOERROR, no records) | Devices that look for an encrypted resolver of the network (DDR, RFC 9462). |
+
+A list cannot do this. A blocked name gets the address `0.0.0.0`, and Firefox reads any address as
+"DNS over HTTPS is allowed".
+
+These answers work while blocking is paused. They show in the query log and in the statistics as
+blocked requests. Names that only end the same way, such as `www.mask.icloud.com`, are not
+changed.
+
+Set `block_bypass_signals = false` to forward these names like any other. On an iPhone with iCloud+
+the Private Relay then stays on for this network. Firefox with DNS over HTTPS turned on by hand is
+not affected either way.
 
 ### Rewrites and SafeSearch
 

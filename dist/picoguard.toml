@@ -14,6 +14,10 @@
 # Names answered with REFUSED.
 # blocked_hosts = ["version.bind", "id.server", "hostname.bind"]
 
+# Tell Firefox, iCloud Private Relay and DDR clients not to switch to encrypted DNS of
+# their own, which would skip picoguard. Works while blocking is paused.
+# block_bypass_signals = true
+
 # Your own rules, one per line, adblock syntax or hosts lines. They join the
 # lists below, so `||example.com^$important` in a list still beats `@@||example.com^` here.
 # rules = [

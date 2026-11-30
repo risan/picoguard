@@ -370,6 +370,7 @@ pub struct Pipeline {
     max_waiting_clients: usize,
     max_refreshes: usize,
     blocked_hosts: Vec<Name>,
+    bypass_signals: Option<BypassSignals>,
     local_domains: Vec<Name>,
     private_reverse_zones: Vec<Name>,
     private_networks: Vec<Cidr>,
@@ -419,6 +420,7 @@ impl Pipeline {
             max_waiting_clients: config.limits.max_waiting_clients,
             max_refreshes: (refresh_slots / 2).max(1),
             blocked_hosts: parse_names("blocked_hosts", &config.blocked_hosts)?,
+            bypass_signals: config.block_bypass_signals.then(BypassSignals::new),
             local_domains: parse_names("local.domains", &config.local.domains)?,
             private_reverse_zones: private_reverse_zones(),
             private_networks: PRIVATE_NETWORKS
@@ -1042,6 +1044,24 @@ impl Pipeline {
             return Ok(Settled::Static(record(QueryResult::BlockedRequest)));
         }
 
+        if let Some(answer) = self
+            .bypass_signals
+            .as_ref()
+            .and_then(|signals| signals.answer_for(name))
+        {
+            match answer {
+                BypassAnswer::NxDomain => {
+                    reply.error(rcode::NXDOMAIN, out);
+                }
+
+                BypassAnswer::NoData => {
+                    reply.no_data(self.blocked_ttl, out);
+                }
+            }
+
+            return Ok(Settled::Static(record(QueryResult::BlockedRequest)));
+        }
+
         if self.refuse_any && query.question.qtype == rtype::ANY {
             reply.error(rcode::NOTIMP, out);
 
@@ -1646,6 +1666,51 @@ fn counted_as(reply: &[u8], result: QueryResult) -> QueryResult {
     }
 }
 
+/// Names a client asks to learn whether it may use encrypted DNS of its own.
+const NXDOMAIN_BYPASS_SIGNALS: [&str; 3] = [
+    // Firefox turns its default DNS over HTTPS off on a negative answer.
+    "use-application-dns.net",
+    // iCloud Private Relay turns itself off on a negative answer.
+    "mask.icloud.com",
+    "mask-h2.icloud.com",
+];
+/// RFC 9462: a resolver without encrypted DNS to offer answers its discovery names empty.
+const DISCOVERY_ZONE: &str = "resolver.arpa";
+
+enum BypassAnswer {
+    NxDomain,
+    NoData,
+}
+
+struct BypassSignals {
+    nxdomain: Vec<Name>,
+    discovery_zone: Name,
+}
+
+impl BypassSignals {
+    fn new() -> BypassSignals {
+        BypassSignals {
+            nxdomain: NXDOMAIN_BYPASS_SIGNALS
+                .iter()
+                .map(|name| Name::from_text(name).expect("bypass signal name is valid"))
+                .collect(),
+            discovery_zone: Name::from_text(DISCOVERY_ZONE).expect("discovery zone is valid"),
+        }
+    }
+
+    fn answer_for(&self, name: &Name) -> Option<BypassAnswer> {
+        if self.nxdomain.contains(name) {
+            return Some(BypassAnswer::NxDomain);
+        }
+
+        if name.is_subdomain_of(&self.discovery_zone) {
+            return Some(BypassAnswer::NoData);
+        }
+
+        None
+    }
+}
+
 fn parse_names(field: &str, texts: &[String]) -> Result<Vec<Name>, String> {
     texts
         .iter()
@@ -2246,6 +2311,140 @@ mod tests {
         ask(&mut out);
         assert_eq!(answer_ttls(&out), [pipeline.blocked_ttl]);
         assert_eq!(counters(&pipeline).blocked_request, 1);
+    }
+
+    fn bypass_signal_reply(
+        pipeline: &Arc<Pipeline>,
+        name: &str,
+        record_type: RecordType,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        let spec = QuerySpec::new(name, record_type);
+
+        assert_eq!(
+            ask_quickly(pipeline, &spec, &mut out),
+            Quick::Replied,
+            "{name}"
+        );
+
+        out
+    }
+
+    #[tokio::test]
+    async fn the_signals_for_default_encrypted_dns_are_answered_nxdomain() {
+        let pipeline = Pipeline::new(&offline_config(), Arc::new(Policy::new())).unwrap();
+
+        for name in [
+            "use-application-dns.net.",
+            "USE-Application-DNS.net.",
+            "mask.icloud.com.",
+            "mask-h2.icloud.com.",
+        ] {
+            for record_type in [RecordType::A, RecordType::AAAA] {
+                let out = bypass_signal_reply(&pipeline, name, record_type);
+                let reply = parse(&out);
+
+                assert_eq!(
+                    u16::from(reply.metadata.response_code),
+                    u16::from(rcode::NXDOMAIN),
+                    "{name}"
+                );
+                assert!(reply.answers.is_empty(), "{name}");
+            }
+        }
+
+        assert_eq!(counters(&pipeline).blocked_request, 8);
+    }
+
+    #[tokio::test]
+    async fn names_that_only_look_like_a_signal_are_forwarded() {
+        let pipeline = Pipeline::new(&offline_config(), Arc::new(Policy::new())).unwrap();
+
+        for name in [
+            "www.use-application-dns.net.",
+            "icloud.com.",
+            "www.mask.icloud.com.",
+            "resolver.arpa.example.",
+        ] {
+            let spec = QuerySpec::new(name, RecordType::A);
+            let mut out = Vec::new();
+
+            assert_eq!(
+                ask_quickly(&pipeline, &spec, &mut out),
+                Quick::NeedsUpstream,
+                "{name}"
+            );
+        }
+
+        assert_eq!(counters(&pipeline).blocked_request, 0);
+    }
+
+    #[tokio::test]
+    async fn the_discovery_names_under_resolver_arpa_get_no_data_with_a_soa() {
+        let pipeline = Pipeline::new(&offline_config(), Arc::new(Policy::new())).unwrap();
+
+        for (name, record_type) in [
+            ("resolver.arpa.", RecordType::A),
+            ("_dns.resolver.arpa.", RecordType::SVCB),
+            ("_dns.resolver.arpa.", RecordType::HTTPS),
+            ("anything.below.resolver.arpa.", RecordType::AAAA),
+        ] {
+            let out = bypass_signal_reply(&pipeline, name, record_type);
+            let reply = parse(&out);
+
+            assert_eq!(
+                u16::from(reply.metadata.response_code),
+                u16::from(rcode::NOERROR),
+                "{name}"
+            );
+            assert!(reply.answers.is_empty(), "{name}");
+            assert_eq!(reply.authorities.len(), 1, "{name}");
+            assert_eq!(reply.authorities[0].ttl, pipeline.blocked_ttl, "{name}");
+        }
+
+        assert_eq!(counters(&pipeline).blocked_request, 4);
+        assert_eq!(pipeline.stats().query_log(10).len(), 4);
+    }
+
+    #[tokio::test]
+    async fn the_signals_are_answered_while_paused() {
+        let policy = Arc::new(Policy::new());
+        let pipeline = Pipeline::new(&offline_config(), Arc::clone(&policy)).unwrap();
+        policy.pause(Duration::from_secs(60), policy.now());
+
+        let canary = bypass_signal_reply(&pipeline, "use-application-dns.net.", RecordType::A);
+        let discovery = bypass_signal_reply(&pipeline, "_dns.resolver.arpa.", RecordType::SVCB);
+
+        assert_eq!(
+            u16::from(parse(&canary).metadata.response_code),
+            u16::from(rcode::NXDOMAIN)
+        );
+        assert_eq!(parse(&discovery).authorities.len(), 1);
+        assert_eq!(counters(&pipeline).blocked_request, 2);
+    }
+
+    #[tokio::test]
+    async fn the_signals_are_forwarded_when_the_switch_is_off() {
+        let mut config = offline_config();
+        config.block_bypass_signals = false;
+        let pipeline = Pipeline::new(&config, Arc::new(Policy::new())).unwrap();
+
+        for name in [
+            "use-application-dns.net.",
+            "mask.icloud.com.",
+            "_dns.resolver.arpa.",
+        ] {
+            let spec = QuerySpec::new(name, RecordType::A);
+            let mut out = Vec::new();
+
+            assert_eq!(
+                ask_quickly(&pipeline, &spec, &mut out),
+                Quick::NeedsUpstream,
+                "{name}"
+            );
+        }
+
+        assert_eq!(counters(&pipeline).blocked_request, 0);
     }
 
     fn config_for_upstream(address: SocketAddr) -> Config {
