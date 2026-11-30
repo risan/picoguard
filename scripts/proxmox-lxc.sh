@@ -65,7 +65,7 @@ picoguard (passed on to install.sh):
   --version vX.Y.Z       Release to download (default: latest).
   --upstream NAME        cloudflare-quad9 (default), cloudflare, quad9, adguard.
   --upstream-url URL     Your own upstream server; repeat for several.
-  --lists NAME           default (AdGuard DNS filter + HaGeZi Pro + TIF mini, about 12 MB).
+  --lists NAME           default (AdGuard DNS filter + HaGeZi Pro + TIF mini + URLhaus, about 12 MB).
                          large and xlarge need more memory than the 128 MB default.
   --router IP|none       Router for local names (default: the container's gateway).
   --web-port PORT        Status page port (default: 8080).
@@ -413,7 +413,7 @@ ask_picoguard_settings() {
         prompt UPSTREAM "Upstream DNS" cloudflare-quad9
     fi
 
-    tell "  lists: default (AdGuard DNS filter + HaGeZi Pro + TIF mini), large, xlarge (need more memory)"
+    tell "  lists: default (AdGuard DNS filter + HaGeZi Pro + TIF mini + URLhaus), large, xlarge (need more memory)"
     prompt LISTS "Blocklists" default
     prompt WEB_PORT "Status page port" 8080
 

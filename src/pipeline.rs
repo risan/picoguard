@@ -370,6 +370,7 @@ pub struct Pipeline {
     max_waiting_clients: usize,
     max_refreshes: usize,
     blocked_hosts: Vec<Name>,
+    bypass_signals: Option<BypassSignals>,
     local_domains: Vec<Name>,
     private_reverse_zones: Vec<Name>,
     private_networks: Vec<Cidr>,
@@ -419,6 +420,7 @@ impl Pipeline {
             max_waiting_clients: config.limits.max_waiting_clients,
             max_refreshes: (refresh_slots / 2).max(1),
             blocked_hosts: parse_names("blocked_hosts", &config.blocked_hosts)?,
+            bypass_signals: config.block_bypass_signals.then(BypassSignals::new),
             local_domains: parse_names("local.domains", &config.local.domains)?,
             private_reverse_zones: private_reverse_zones(),
             private_networks: PRIVATE_NETWORKS
@@ -818,7 +820,7 @@ impl Pipeline {
 
                 let reply = Reply::new(&query, self.udp_size, *protocol);
 
-                Some(Finished(Some(self.deliver_rewritten(
+                Some(Finished(Some(Self::deliver_rewritten(
                     &query,
                     &reply,
                     delivery.as_deref(),
@@ -918,7 +920,7 @@ impl Pipeline {
                 Err(_) => None,
             };
 
-            return ControlFlow::Break(Some(Finished(Some(self.deliver_rewritten(
+            return ControlFlow::Break(Some(Finished(Some(Self::deliver_rewritten(
                 query,
                 reply,
                 delivery.as_deref(),
@@ -1042,6 +1044,24 @@ impl Pipeline {
             return Ok(Settled::Static(record(QueryResult::BlockedRequest)));
         }
 
+        if let Some(answer) = self
+            .bypass_signals
+            .as_ref()
+            .and_then(|signals| signals.answer_for(name))
+        {
+            match answer {
+                BypassAnswer::NxDomain => {
+                    reply.error(rcode::NXDOMAIN, out);
+                }
+
+                BypassAnswer::NoData => {
+                    reply.no_data(self.blocked_ttl, out);
+                }
+            }
+
+            return Ok(Settled::Static(record(QueryResult::BlockedRequest)));
+        }
+
         if self.refuse_any && query.question.qtype == rtype::ANY {
             reply.error(rcode::NOTIMP, out);
 
@@ -1072,7 +1092,24 @@ impl Pipeline {
         }
 
         let now = Instant::now();
-        let request_verdict = view.check_request(&query);
+        let key = CacheKey::new(&query);
+        let mut cache = self.cache.lock().unwrap();
+        let ttls = cache.ttls();
+        let hit = cache.get(&key, now);
+
+        // A memo is only written after the request check passed, and the generation changes
+        // with every change of the rules and every pause or resume, so the check of a current
+        // memo cannot differ now.
+        let memo_is_current = hit.as_ref().is_some_and(|hit| {
+            hit.memo
+                .as_ref()
+                .is_some_and(|memo| !view.paused && memo.generation == view.generation)
+        });
+        let request_verdict = if memo_is_current {
+            Verdict::NoMatch
+        } else {
+            view.check_request(&query)
+        };
         if let Verdict::Block { ips } = &request_verdict {
             self.write_blocked(&reply, query.question.qtype, ips, out);
 
@@ -1082,27 +1119,21 @@ impl Pipeline {
             ))));
         }
 
-        let key = CacheKey::new(&query);
-        let mut cache = self.cache.lock().unwrap();
-        let ttls = cache.ttls();
-        let Some(hit) = cache.get(&key, now) else {
+        let Some(hit) = hit else {
             return Err(Quick::NeedsUpstream);
         };
 
         let token = hit.token;
         let stale = hit.stale;
-        let remembered = hit
-            .memo
-            .filter(|memo| !view.paused && memo.generation == view.generation);
-        let memo_is_current = remembered.is_some();
-        let decision = match remembered {
+        let decision = match hit.memo.filter(|_| memo_is_current) {
             Some(memo) => memo.decision,
             None if request_verdict == Verdict::Allow => Decision::Pass,
             None => view.check_response(hit.parts),
         };
         let result = match &decision {
             Decision::Pass => {
-                reply.from_upstream(hit.parts, ttls.rule(hit.age_secs, hit.stale), out);
+                let ttl_rule = self.capped_by_pause(ttls.rule(hit.age_secs, hit.stale), &view);
+                reply.from_upstream(hit.parts, ttl_rule, out);
 
                 QueryResult::Cached
             }
@@ -1115,7 +1146,7 @@ impl Pipeline {
         };
 
         if !memo_is_current {
-            self.remember(&mut cache, &key, token, &view, &decision);
+            Self::remember(&mut cache, &key, token, &view, &decision);
         }
 
         // The inflight lock is never taken while the cache lock is held.
@@ -1231,7 +1262,6 @@ impl Pipeline {
 
     /// The answer to a rewritten query from the reply for its target, or SERVFAIL without one.
     fn deliver_rewritten(
-        &self,
         query: &Query<'_>,
         reply: &Reply<'_, '_>,
         delivery: Option<&Delivery>,
@@ -1307,7 +1337,7 @@ impl Pipeline {
             view.check_response(delivery.parts())
         };
         if let Some(token) = delivery.cached_as {
-            self.remember(
+            Self::remember(
                 &mut self.cache.lock().unwrap(),
                 &CacheKey::new(query),
                 token,
@@ -1319,6 +1349,7 @@ impl Pipeline {
         let result = match decision {
             Decision::Pass => {
                 let ttl_rule = delivery.ttls.rule(delivery.age_secs(), delivery.is_stale());
+                let ttl_rule = self.capped_by_pause(ttl_rule, &view);
                 reply.from_upstream(delivery.parts(), ttl_rule, out);
 
                 match delivery.source {
@@ -1340,10 +1371,24 @@ impl Pipeline {
         }
     }
 
+    /// While filtering is paused, a client keeps an answer no longer than the pause lasts, so
+    /// it does not hold on to a name that would be blocked once the pause ends.
+    fn capped_by_pause(&self, ttl_rule: TtlRule, view: &PolicyView) -> TtlRule {
+        if !view.paused {
+            return ttl_rule;
+        }
+
+        let seconds_left = self
+            .policy
+            .pause_remaining(self.policy.now())
+            .map_or(0, |left| left.as_secs());
+
+        ttl_rule.capped(u32::try_from(seconds_left).unwrap_or(u32::MAX).max(1))
+    }
+
     /// Keeps the decision with the cached reply. A paused policy decides nothing, so there
     /// is nothing to keep.
     fn remember(
-        &self,
         cache: &mut Cache,
         key: &CacheKey<'_>,
         token: EntryToken,
@@ -1646,6 +1691,51 @@ fn counted_as(reply: &[u8], result: QueryResult) -> QueryResult {
     }
 }
 
+/// Names a client asks to learn whether it may use encrypted DNS of its own.
+const NXDOMAIN_BYPASS_SIGNALS: [&str; 3] = [
+    // Firefox turns its default DNS over HTTPS off on a negative answer.
+    "use-application-dns.net",
+    // iCloud Private Relay turns itself off on a negative answer.
+    "mask.icloud.com",
+    "mask-h2.icloud.com",
+];
+/// RFC 9462: a resolver without encrypted DNS to offer answers its discovery names empty.
+const DISCOVERY_ZONE: &str = "resolver.arpa";
+
+enum BypassAnswer {
+    NxDomain,
+    NoData,
+}
+
+struct BypassSignals {
+    nxdomain: Vec<Name>,
+    discovery_zone: Name,
+}
+
+impl BypassSignals {
+    fn new() -> BypassSignals {
+        BypassSignals {
+            nxdomain: NXDOMAIN_BYPASS_SIGNALS
+                .iter()
+                .map(|name| Name::from_text(name).expect("bypass signal name is valid"))
+                .collect(),
+            discovery_zone: Name::from_text(DISCOVERY_ZONE).expect("discovery zone is valid"),
+        }
+    }
+
+    fn answer_for(&self, name: &Name) -> Option<BypassAnswer> {
+        if self.nxdomain.contains(name) {
+            return Some(BypassAnswer::NxDomain);
+        }
+
+        if name.is_subdomain_of(&self.discovery_zone) {
+            return Some(BypassAnswer::NoData);
+        }
+
+        None
+    }
+}
+
 fn parse_names(field: &str, texts: &[String]) -> Result<Vec<Name>, String> {
     texts
         .iter()
@@ -1713,7 +1803,7 @@ fn reverse_address(name: &Name) -> Option<IpAddr> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     use hickory_proto::op::ResponseCode;
     use hickory_proto::rr::RecordType;
@@ -2246,6 +2336,276 @@ mod tests {
         ask(&mut out);
         assert_eq!(answer_ttls(&out), [pipeline.blocked_ttl]);
         assert_eq!(counters(&pipeline).blocked_request, 1);
+    }
+
+    #[tokio::test]
+    async fn a_name_cached_before_a_block_rule_is_blocked_after_it() {
+        let policy = Arc::new(Policy::new());
+        let pipeline = Pipeline::new(&offline_config(), Arc::clone(&policy)).unwrap();
+        let spec = QuerySpec::new("ads.example.", RecordType::A);
+        insert_aged(&pipeline, &spec, [1, 1, 1, 1], 300, 0).unwrap();
+        let mut out = Vec::new();
+
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(answer_addresses(&out), ["1.1.1.1"]);
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(counters(&pipeline).cached, 2);
+
+        policy.swap_engine(engine_with("||ads.example^\n"));
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+
+        assert_eq!(answer_addresses(&out), ["0.0.0.0"]);
+        assert_eq!(counters(&pipeline).blocked_request, 1);
+    }
+
+    #[tokio::test]
+    async fn a_name_cached_during_a_pause_is_blocked_once_the_pause_ends_by_itself() {
+        let start = Instant::now();
+        let seconds_passed = Arc::new(AtomicU64::new(0));
+        let clock = {
+            let seconds_passed = Arc::clone(&seconds_passed);
+            Arc::new(move || start + Duration::from_secs(seconds_passed.load(Ordering::Relaxed)))
+        };
+        let policy = Arc::new(Policy::with_clock(engine_with("||ads.example^\n"), clock));
+        policy.pause(Duration::from_secs(60), start);
+        let pipeline = Pipeline::new(&offline_config(), Arc::clone(&policy)).unwrap();
+        let spec = QuerySpec::new("ads.example.", RecordType::A);
+        insert_aged(&pipeline, &spec, [1, 1, 1, 1], 3600, 0).unwrap();
+        let mut out = Vec::new();
+
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(answer_addresses(&out), ["1.1.1.1"]);
+
+        seconds_passed.store(61, Ordering::Relaxed);
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+
+        assert_eq!(answer_addresses(&out), ["0.0.0.0"]);
+        assert_eq!(counters(&pipeline).blocked_request, 1);
+    }
+
+    #[tokio::test]
+    async fn a_hit_with_a_current_memo_does_not_check_the_request_again() {
+        let policy = policy_of("||ads.example^\n");
+        let pipeline = Pipeline::new(&offline_config(), Arc::clone(&policy)).unwrap();
+        let spec = QuerySpec::new("ads.example.", RecordType::A);
+        let token = insert_aged(&pipeline, &spec, [1, 1, 1, 1], 300, 0).unwrap();
+        let request = spec.bytes();
+        let query = Query::parse(&request).unwrap();
+        let memo = |generation| Memo {
+            generation,
+            decision: Decision::Pass,
+        };
+        let mut out = Vec::new();
+
+        // No real memo says Pass for a name the engine blocks: it makes a skipped check visible.
+        pipeline.cache.lock().unwrap().set_memo(
+            &CacheKey::new(&query),
+            token,
+            memo(policy.view(policy.now()).generation),
+        );
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(counters(&pipeline).cached, 1);
+        assert_eq!(counters(&pipeline).blocked_request, 0);
+
+        pipeline
+            .cache
+            .lock()
+            .unwrap()
+            .set_memo(&CacheKey::new(&query), token, memo(u64::MAX));
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(counters(&pipeline).blocked_request, 1);
+    }
+
+    fn bypass_signal_reply(
+        pipeline: &Arc<Pipeline>,
+        name: &str,
+        record_type: RecordType,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        let spec = QuerySpec::new(name, record_type);
+
+        assert_eq!(
+            ask_quickly(pipeline, &spec, &mut out),
+            Quick::Replied,
+            "{name}"
+        );
+
+        out
+    }
+
+    #[tokio::test]
+    async fn the_signals_for_default_encrypted_dns_are_answered_nxdomain() {
+        let pipeline = Pipeline::new(&offline_config(), Arc::new(Policy::new())).unwrap();
+
+        for name in [
+            "use-application-dns.net.",
+            "USE-Application-DNS.net.",
+            "mask.icloud.com.",
+            "mask-h2.icloud.com.",
+        ] {
+            for record_type in [RecordType::A, RecordType::AAAA] {
+                let out = bypass_signal_reply(&pipeline, name, record_type);
+                let reply = parse(&out);
+
+                assert_eq!(
+                    u16::from(reply.metadata.response_code),
+                    u16::from(rcode::NXDOMAIN),
+                    "{name}"
+                );
+                assert!(reply.answers.is_empty(), "{name}");
+            }
+        }
+
+        assert_eq!(counters(&pipeline).blocked_request, 8);
+    }
+
+    #[tokio::test]
+    async fn names_that_only_look_like_a_signal_are_forwarded() {
+        let pipeline = Pipeline::new(&offline_config(), Arc::new(Policy::new())).unwrap();
+
+        for name in [
+            "www.use-application-dns.net.",
+            "icloud.com.",
+            "www.mask.icloud.com.",
+            "resolver.arpa.example.",
+        ] {
+            let spec = QuerySpec::new(name, RecordType::A);
+            let mut out = Vec::new();
+
+            assert_eq!(
+                ask_quickly(&pipeline, &spec, &mut out),
+                Quick::NeedsUpstream,
+                "{name}"
+            );
+        }
+
+        assert_eq!(counters(&pipeline).blocked_request, 0);
+    }
+
+    #[tokio::test]
+    async fn the_discovery_names_under_resolver_arpa_get_no_data_with_a_soa() {
+        let pipeline = Pipeline::new(&offline_config(), Arc::new(Policy::new())).unwrap();
+
+        for (name, record_type) in [
+            ("resolver.arpa.", RecordType::A),
+            ("_dns.resolver.arpa.", RecordType::SVCB),
+            ("_dns.resolver.arpa.", RecordType::HTTPS),
+            ("anything.below.resolver.arpa.", RecordType::AAAA),
+        ] {
+            let out = bypass_signal_reply(&pipeline, name, record_type);
+            let reply = parse(&out);
+
+            assert_eq!(
+                u16::from(reply.metadata.response_code),
+                u16::from(rcode::NOERROR),
+                "{name}"
+            );
+            assert!(reply.answers.is_empty(), "{name}");
+            assert_eq!(reply.authorities.len(), 1, "{name}");
+            assert_eq!(reply.authorities[0].ttl, pipeline.blocked_ttl, "{name}");
+        }
+
+        assert_eq!(counters(&pipeline).blocked_request, 4);
+        assert_eq!(pipeline.stats().query_log(10).len(), 4);
+    }
+
+    #[tokio::test]
+    async fn the_signals_are_answered_while_paused() {
+        let policy = Arc::new(Policy::new());
+        let pipeline = Pipeline::new(&offline_config(), Arc::clone(&policy)).unwrap();
+        policy.pause(Duration::from_secs(60), policy.now());
+
+        let canary = bypass_signal_reply(&pipeline, "use-application-dns.net.", RecordType::A);
+        let discovery = bypass_signal_reply(&pipeline, "_dns.resolver.arpa.", RecordType::SVCB);
+
+        assert_eq!(
+            u16::from(parse(&canary).metadata.response_code),
+            u16::from(rcode::NXDOMAIN)
+        );
+        assert_eq!(parse(&discovery).authorities.len(), 1);
+        assert_eq!(counters(&pipeline).blocked_request, 2);
+    }
+
+    #[tokio::test]
+    async fn the_signals_are_forwarded_when_the_switch_is_off() {
+        let mut config = offline_config();
+        config.block_bypass_signals = false;
+        let pipeline = Pipeline::new(&config, Arc::new(Policy::new())).unwrap();
+
+        for name in [
+            "use-application-dns.net.",
+            "mask.icloud.com.",
+            "_dns.resolver.arpa.",
+        ] {
+            let spec = QuerySpec::new(name, RecordType::A);
+            let mut out = Vec::new();
+
+            assert_eq!(
+                ask_quickly(&pipeline, &spec, &mut out),
+                Quick::NeedsUpstream,
+                "{name}"
+            );
+        }
+
+        assert_eq!(counters(&pipeline).blocked_request, 0);
+    }
+
+    fn policy_paused_for(duration: Duration) -> Arc<Policy> {
+        let start = Instant::now();
+        let policy = Arc::new(Policy::with_clock(
+            Arc::new(Engine::new(Vec::new(), Vec::new())),
+            Arc::new(move || start),
+        ));
+        policy.pause(duration, start);
+
+        policy
+    }
+
+    #[tokio::test]
+    async fn a_cached_answer_sent_while_paused_does_not_outlive_the_pause() {
+        let policy = policy_paused_for(Duration::from_secs(90));
+        let pipeline = Pipeline::new(&offline_config(), Arc::clone(&policy)).unwrap();
+        let spec = QuerySpec::new("ads.example.", RecordType::A);
+        insert_aged(&pipeline, &spec, [1, 1, 1, 1], 3600, 100).unwrap();
+        let mut out = Vec::new();
+
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(answer_ttls(&out), [90]);
+
+        policy.resume();
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+        assert_eq!(answer_ttls(&out), [3500]);
+    }
+
+    #[tokio::test]
+    async fn an_answer_sent_in_the_last_second_of_a_pause_still_lives_one_second() {
+        let policy = policy_paused_for(Duration::from_millis(300));
+        let pipeline = Pipeline::new(&offline_config(), policy).unwrap();
+        let spec = QuerySpec::new("ads.example.", RecordType::A);
+        insert_aged(&pipeline, &spec, [1, 1, 1, 1], 3600, 0).unwrap();
+        let mut out = Vec::new();
+
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut out), Quick::Replied);
+
+        assert_eq!(answer_ttls(&out), [1]);
+    }
+
+    #[tokio::test]
+    async fn a_forwarded_answer_sent_while_paused_does_not_outlive_the_pause() {
+        let fake = fake_dns(vec![Ipv4Addr::new(2, 2, 2, 2)], vec![]).await;
+        let policy = policy_paused_for(Duration::from_secs(20));
+        let pipeline = Pipeline::new(&config_for_upstream(fake.address), policy).unwrap();
+        let request = QuerySpec::new("ads.example.", RecordType::A).bytes();
+        let mut out = Vec::new();
+
+        assert!(
+            pipeline
+                .answer(request, Protocol::Udp, CLIENT, &mut out)
+                .await
+        );
+
+        assert_eq!(answer_addresses(&out), ["2.2.2.2"]);
+        assert_eq!(answer_ttls(&out), [20]);
     }
 
     fn config_for_upstream(address: SocketAddr) -> Config {

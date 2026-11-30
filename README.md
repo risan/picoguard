@@ -45,7 +45,9 @@ answer DNS ([details](docs/install.md#update-picoguard)). To turn the update che
 
 The default lists are the [AdGuard DNS filter](https://github.com/AdguardTeam/AdGuardSDNSFilter)
 (the AdGuard Home default), [HaGeZi Pro](https://github.com/hagezi/dns-blocklists) (ads, trackers,
-telemetry) and HaGeZi Threat Intelligence Feeds mini (malware, phishing, scam).
+telemetry), HaGeZi Threat Intelligence Feeds mini (malware, phishing, scam) and
+[URLhaus](https://gitlab.com/malware-filter/urlhaus-filter) (hosts that serve malware; it is also
+a default list of uBlock Origin).
 
 We replayed 52,137 real DNS queries from a home network through AdGuard's own matching engine with
 each candidate list set (2026-10-26):
@@ -57,10 +59,17 @@ each candidate list set (2026-10-26):
 | **AdGuard DNS + HaGeZi Pro + TIF mini (default)** | **2,606, misses none** | **11.4 MB (15 to 16.5 MB with a full cache)** |
 | OISD big, OISD small or StevenBlack alone | 450 to 1,135 | — |
 
+The replay and the memory figures above were measured with the first three lists. URLhaus came
+after: it has about 19,000 domain rules and 17,000 address rules, and adds about 0.2 MB.
+
 So on the same lists picoguard blocks exactly what AdGuard Home blocks. With its default lists it
 blocks more: about 380 extra names, mostly telemetry and trackers. DNS blocking cannot remove ads
 that are served from the same names as the content (YouTube video ads, for example); no DNS
 blocker can.
+
+picoguard also keeps devices from skipping it: it answers the names that make Firefox and iCloud
+Private Relay switch to encrypted DNS of their own, and the DDR names of `resolver.arpa` (the
+`block_bypass_signals` key, on by default).
 
 Six list formats are read and detected per list: adblock/AdGuard DNS syntax, hosts, plain
 domains, wildcard domains, dnsmasq and RPZ. To change lists, see

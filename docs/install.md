@@ -106,8 +106,8 @@ The four questions (press Enter for the default; every question also has a flag,
 
 1. **Upstream DNS.** Cloudflare and Quad9 over DoH (default), Cloudflare only, Quad9 only,
    AdGuard DNS unfiltered, or your own URLs.
-2. **Blocklists.** The menu shows your RAM. The default is the AdGuard DNS filter plus HaGeZi Pro
-   and TIF mini (about 12 MB, fits a 256 MB board). The other rows are the bigger boards of
+2. **Blocklists.** The menu shows your RAM. The default is the AdGuard DNS filter plus HaGeZi Pro,
+   TIF mini and URLhaus (about 12 MB, fits a 256 MB board). The other rows are the bigger boards of
    [Choose lists for your board](configuration.md#choose-lists-for-your-board).
 3. **Router.** Its address (default: this device's gateway) goes into the `[local]` section, so
    names and reverse lookups of your own devices keep working.
@@ -542,6 +542,46 @@ or `logread` when the log is in memory). The default level is
 
 If your router cannot change the DHCP DNS, set the DNS server by hand on each device, or turn off
 the router's own DHCP server and use another one.
+
+### IPv6
+
+If your network has IPv6, the router often hands out its own IPv6 DNS server too (in router
+advertisements or DHCPv6). Devices pick from all the DNS servers they are given and fall back
+from one to another, so a query that goes to the router's server is not blocked. Every DNS server
+your network hands out must be picoguard (or a second picoguard).
+
+Do one of these in your router:
+
+- Set the router's IPv6 DNS server to the **ULA address** of the device (the one that starts with
+  `fd`; see `ip -6 addr` on the device). A ULA address works with the default `allow_from`.
+- Or turn off the router's IPv6 DNS advertisement. Devices then use the IPv4 DNS server.
+
+If you advertise a **global** IPv6 address of the device (it starts with `2` or `3`), devices ask
+from their own global addresses, and the default `allow_from` does not cover them. picoguard
+drops those queries without a word, and devices wait and then fall back to another server. Add
+your own prefix to `allow_from`, for example `"2001:db8:1234::/64"`. Do not add `2000::/3`. That
+would let every address on the internet use the device as a resolver.
+
+### Optional: catch devices that ignore your DNS
+
+Some devices use a DNS server built into them, such as `8.8.8.8`. Many TVs, Chromecasts and
+streaming sticks do this. Their ads and telemetry never reach picoguard. Your router can send
+this traffic to picoguard instead. The names differ per router; OpenWrt, pfSense and OPNsense all
+can do it with a port forward (DNAT) rule:
+
+1. Redirect outbound **UDP and TCP port 53** from your LAN to the address of the device.
+2. **Exempt the device itself** from the rule. Without this, its own plain DNS upstream traffic
+   would go back to itself and loop.
+3. If the clients and the device are on the same subnet, also **masquerade (SNAT) the redirected
+   traffic**. Otherwise picoguard answers straight from its own address. The client expected an
+   answer from `8.8.8.8`, so it drops the answer and times out. pfSense and OPNsense call this
+   "NAT reflection"; on OpenWrt, add a masquerade rule for the redirected traffic.
+4. Block outbound **TCP port 853** (DNS over TLS). Devices that use encrypted DNS only when it
+   works then fall back to port 53. A device set to a private DNS server by name (Android "Private
+   DNS" with a hostname) does not fall back: it has no DNS until you change that setting.
+
+DNS over HTTPS uses port 443, like all web traffic, so this cannot catch it. The optional DoH list
+in [Optional lists](configuration.md#optional-lists) blocks the names of the common DoH servers.
 
 ## 4. Make the SD card last
 

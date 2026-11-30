@@ -206,6 +206,7 @@ pub struct Config {
     pub log: LogConfig,
     pub blocked_ttl: u32,
     pub blocked_hosts: Vec<String>,
+    pub block_bypass_signals: bool,
     pub refuse_any: bool,
     pub rewrites: Vec<Rewrite>,
     pub safe_search: bool,
@@ -231,6 +232,13 @@ impl Default for Config {
                     "hagezi-tif-mini",
                     "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.mini.txt",
                 ),
+                ListConfig {
+                    refresh_hours: 12,
+                    ..ListConfig::adblock(
+                        "urlhaus",
+                        "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh.txt",
+                    )
+                },
             ],
             rules: Arc::from([]),
             allowlists: Vec::new(),
@@ -245,6 +253,7 @@ impl Default for Config {
             blocked_hosts: ["version.bind", "id.server", "hostname.bind"]
                 .map(String::from)
                 .to_vec(),
+            block_bypass_signals: true,
             refuse_any: true,
             rewrites: Vec::new(),
             safe_search: false,
@@ -1112,11 +1121,23 @@ mod tests {
     }
 
     #[test]
+    fn bypass_signals_are_blocked_unless_the_key_says_otherwise() {
+        assert!(Config::parse("").unwrap().block_bypass_signals);
+        assert!(
+            !Config::parse("block_bypass_signals = false")
+                .unwrap()
+                .block_bypass_signals
+        );
+        assert!(error_of("block_bypass_signals = \"no\"").contains("block_bypass_signals"));
+    }
+
+    #[test]
     fn full_config_parses() {
         let config = Config::parse(
             r#"
             blocked_ttl = 30
             refuse_any = false
+            block_bypass_signals = false
             blocked_hosts = ["bind.example"]
             rules = ["||ads.example^", "@@||ok.example^"]
 
@@ -1185,6 +1206,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(config.blocked_ttl, 30);
+        assert!(!config.block_bypass_signals);
         assert_eq!(config.server.port, 5353);
         assert_eq!(config.upstream.bootstrap.len(), 2);
         assert_eq!(

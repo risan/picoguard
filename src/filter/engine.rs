@@ -7,10 +7,10 @@
 //! [`super::pattern`]) and looks them up in the sets. Everything else is a slow rule with a
 //! [`Matcher`].
 
-use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+#[cfg(test)]
 use std::io::{self, Read};
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -30,6 +30,7 @@ pub const TYPE_CNAME: u16 = 5;
 pub const TYPE_AAAA: u16 = 28;
 pub const TYPE_HTTPS: u16 = 65;
 
+#[cfg(test)]
 const READ_PIECE_BYTES: usize = 64 * 1024;
 
 const SUB_BLOCK: usize = 0;
@@ -162,6 +163,7 @@ impl CompiledList {
     }
 
     /// Parses and compiles a list read in pieces; at most `max_rules` rules are kept.
+    #[cfg(test)]
     pub fn from_reader(
         format: ListFormat,
         max_rules: usize,
@@ -501,10 +503,49 @@ fn fast_text(kind: usize, name: &str) -> String {
     }
 }
 
+const URL_PREFIX: &str = "http://";
+
+/// What is asked of the rules: the lowercased host behind `http://`, the form url rules match.
 struct Query<'a> {
-    host: &'a str,
+    url: &'a str,
     record_type: u16,
     is_ip: bool,
+}
+
+impl Query<'_> {
+    fn host(&self) -> &str {
+        &self.url[URL_PREFIX.len()..]
+    }
+}
+
+thread_local! {
+    static URL_BUFFER: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Calls `decide` with the query for `input`. The url is built in a buffer each thread keeps,
+/// so a check allocates nothing once the buffer has grown to the longest input.
+fn with_query<R>(
+    input: &str,
+    record_type: u16,
+    is_ip: bool,
+    decide: impl FnOnce(&Query<'_>) -> R,
+) -> R {
+    URL_BUFFER.with_borrow_mut(|buffer| {
+        buffer.clear();
+        buffer.push_str(URL_PREFIX);
+        if input.is_ascii() {
+            buffer.push_str(input);
+            buffer[URL_PREFIX.len()..].make_ascii_lowercase();
+        } else {
+            buffer.push_str(&input.to_lowercase());
+        }
+
+        decide(&Query {
+            url: buffer,
+            record_type,
+            is_ip,
+        })
+    })
 }
 
 /// What restricts a rule to some record types or names.
@@ -547,7 +588,8 @@ fn conditions_hold(
 
     // urlfilter never lets a `$denyallow` rule match an IP address: IPs only come from
     // answer records, and the rule says nothing about them.
-    denyallow.is_empty() || (!query.is_ip && !is_domain_or_subdomain_of_any(query.host, denyallow))
+    denyallow.is_empty()
+        || (!query.is_ip && !is_domain_or_subdomain_of_any(query.host(), denyallow))
 }
 
 fn is_domain_or_subdomain_of_any(domain: &str, domains: &[String]) -> bool {
@@ -869,7 +911,7 @@ impl RuleSet {
         let note = |class: Class| best.set(best.get().max(Some(class)));
 
         if self.has_fast[SUB_BLOCK] || self.has_fast[SUB_ALLOW] {
-            for_each_suffix_candidate(query.host, &mut |candidate| {
+            for_each_suffix_candidate(query.host(), &mut |candidate| {
                 let name = hash(candidate);
                 if self.has_fast[SUB_BLOCK] && self.fast_hit(SUB_BLOCK, name, query) {
                     note(Class::Block);
@@ -882,7 +924,7 @@ impl RuleSet {
         }
 
         if self.has_fast[EXACT_BLOCK] || self.has_fast[EXACT_ALLOW] {
-            for_each_exact_candidate(query.host, &mut |candidate| {
+            for_each_exact_candidate(query.host(), &mut |candidate| {
                 let name = hash(candidate);
                 if self.has_fast[EXACT_BLOCK] && self.fast_hit(EXACT_BLOCK, name, query) {
                     note(Class::Block);
@@ -895,7 +937,7 @@ impl RuleSet {
         }
 
         if self.has_fast[STRICT_BLOCK] || self.has_fast[STRICT_ALLOW] {
-            for_each_strict_suffix_candidate(query.host, &mut |candidate| {
+            for_each_strict_suffix_candidate(query.host(), &mut |candidate| {
                 let name = hash(candidate);
                 if self.has_fast[STRICT_BLOCK] && self.fast_hit(STRICT_BLOCK, name, query) {
                     note(Class::Block);
@@ -911,10 +953,9 @@ impl RuleSet {
             return best.get();
         }
 
-        let url = format!("http://{}", query.host);
         self.slow_index
-            .for_each_candidate(&self.lists, &url, &mut |_, slow| {
-                if self.slow_matches(slow, query, &url) {
+            .for_each_candidate(&self.lists, query.url, &mut |_, slow| {
+                if self.slow_matches(slow, query) {
                     note(class_of(&slow.rule));
                 }
             });
@@ -924,7 +965,7 @@ impl RuleSet {
 
     /// Whether `slow` decides `query`: no badfilter itself, its conditions hold, its pattern
     /// matches and no badfilter disables it.
-    fn slow_matches(&self, slow: &SlowRule, query: &Query<'_>, url: &str) -> bool {
+    fn slow_matches(&self, slow: &SlowRule, query: &Query<'_>) -> bool {
         let rule = &slow.rule;
         let modifiers = rule.modifiers();
         let allowed = conditions_hold(
@@ -936,7 +977,7 @@ impl RuleSet {
 
         !rule.badfilter
             && allowed
-            && slow.matcher.is_match(query.host, url)
+            && slow.matcher.is_match(query.host(), query.url)
             && !self.slow_disabled(slow, query)
     }
 
@@ -959,7 +1000,7 @@ impl RuleSet {
                 _ => continue,
             };
 
-            candidates(query.host, &mut |candidate| {
+            candidates(query.host(), &mut |candidate| {
                 let name = hash(candidate);
                 if !self.fast_hit(kind, name, query) {
                     return;
@@ -978,16 +1019,12 @@ impl RuleSet {
         }
 
         if self.has_slow {
-            let url = format!("http://{}", query.host);
             let mut slow_best: Option<(usize, &SlowRule)> = None;
             self.slow_index
-                .for_each_candidate(&self.lists, &url, &mut |list, slow| {
+                .for_each_candidate(&self.lists, query.url, &mut |list, slow| {
                     let earlier = slow_best.is_none_or(|(at, _)| list < at)
                         && best.as_ref().is_none_or(|(at, _)| list < *at);
-                    if earlier
-                        && class_of(&slow.rule) == class
-                        && self.slow_matches(slow, query, &url)
-                    {
+                    if earlier && class_of(&slow.rule) == class && self.slow_matches(slow, query) {
                         slow_best = Some((list, slow));
                     }
                 });
@@ -1107,32 +1144,33 @@ impl Engine {
             return Verdict::NoMatch;
         }
 
-        let host = lowercase(input);
-        let query = Query {
-            host: &host,
-            record_type,
-            is_ip: input_is_ip,
-        };
+        with_query(input, record_type, input_is_ip, |query| {
+            self.verdict_of(query)
+        })
+    }
 
-        if self.pinned_allow.class(&query).is_some() {
+    fn verdict_of(&self, query: &Query<'_>) -> Verdict {
+        let host = query.host();
+        let record_type = query.record_type;
+
+        if self.pinned_allow.class(query).is_some() {
             return Verdict::Allow;
         }
 
         let lists = &*self.lists;
-        if lists.allow.class(&query).is_some()
-            || lists.allow.host_rules(&host, record_type).is_some()
+        if lists.allow.class(query).is_some() || lists.allow.host_rules(host, record_type).is_some()
         {
             return Verdict::Allow;
         }
 
         let pinned_block = self
             .pinned_block
-            .class(&query)
+            .class(query)
             .map(|_| Class::ImportantBlock);
-        match lists.main.class(&query).max(pinned_block) {
+        match lists.main.class(query).max(pinned_block) {
             Some(Class::Allow | Class::ImportantAllow) => Verdict::Allow,
             Some(Class::Block | Class::ImportantBlock) => Verdict::Block { ips: Vec::new() },
-            None => match lists.main.host_rules(&host, record_type) {
+            None => match lists.main.host_rules(host, record_type) {
                 Some(ips) => Verdict::Block { ips },
                 None => Verdict::NoMatch,
             },
@@ -1148,12 +1186,13 @@ impl Engine {
             return None;
         }
 
-        let host = lowercase(input);
-        let query = Query {
-            host: &host,
-            record_type,
-            is_ip: input_is_ip,
-        };
+        with_query(input, record_type, input_is_ip, |query| {
+            self.explanation_of(query)
+        })
+    }
+
+    fn explanation_of(&self, query: &Query<'_>) -> Option<Explanation> {
+        let host = query.host();
         let found = |allowed: bool, side: Side, found: Option<(usize, String)>| {
             found.map(|(list, rule)| Explanation {
                 allowed,
@@ -1169,28 +1208,28 @@ impl Engine {
             rule: format!("{ip} {host}"),
         };
 
-        if let Some(class) = self.pinned_allow.class(&query) {
+        if let Some(class) = self.pinned_allow.class(query) {
             return found(
                 true,
                 Side::PinnedAllow,
-                self.pinned_allow.find(&query, class),
+                self.pinned_allow.find(query, class),
             );
         }
 
         let lists = &*self.lists;
-        if let Some(class) = lists.allow.class(&query) {
-            return found(true, Side::Allowlists, lists.allow.find(&query, class));
+        if let Some(class) = lists.allow.class(query) {
+            return found(true, Side::Allowlists, lists.allow.find(query, class));
         }
 
-        if let Some(rule) = lists.allow.host_rule(&host) {
+        if let Some(rule) = lists.allow.host_rule(host) {
             return Some(host_rule(true, Side::Allowlists, rule));
         }
 
-        let main = lists.main.class(&query);
+        let main = lists.main.class(query);
         let pinned_block_decides = main.is_none_or(|class| class <= Class::ImportantBlock)
-            && self.pinned_block.class(&query).is_some();
+            && self.pinned_block.class(query).is_some();
         if pinned_block_decides {
-            let (list, rule) = self.pinned_block.find(&query, Class::Block)?;
+            let (list, rule) = self.pinned_block.find(query, Class::Block)?;
 
             return Some(Explanation {
                 allowed: false,
@@ -1204,11 +1243,11 @@ impl Engine {
             Some(class) => {
                 let allowed = matches!(class, Class::Allow | Class::ImportantAllow);
 
-                found(allowed, Side::Main, lists.main.find(&query, class))
+                found(allowed, Side::Main, lists.main.find(query, class))
             }
             None => lists
                 .main
-                .host_rule(&host)
+                .host_rule(host)
                 .map(|rule| host_rule(false, Side::Main, rule)),
         }
     }
@@ -1234,14 +1273,6 @@ pub struct Explanation {
     /// The position of the deciding list within its side.
     pub list: usize,
     pub rule: String,
-}
-
-fn lowercase(input: &str) -> Cow<'_, str> {
-    if input.chars().any(char::is_uppercase) {
-        Cow::Owned(input.to_lowercase())
-    } else {
-        Cow::Borrowed(input)
-    }
 }
 
 #[cfg(test)]
@@ -1904,12 +1935,12 @@ mod tests {
             "pingpong.example",
             "clean.example",
         ] {
+            let url = format!("http://{host}");
             let query = Query {
-                host,
+                url: &url,
                 record_type: TYPE_A,
                 is_ip: false,
             };
-            let url = format!("http://{host}");
             let scanned = list
                 .slow
                 .iter()

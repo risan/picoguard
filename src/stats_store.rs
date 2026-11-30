@@ -12,14 +12,14 @@ use std::io::{self, Read};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::atomic;
 use crate::pipeline::Pipeline;
-use crate::stats::Counters;
+use crate::stats::{Counters, unix_seconds};
 
 pub const FILE_NAME: &str = "stats.json";
 pub const SAVE_INTERVAL: Duration = Duration::from_secs(3_600);
@@ -232,12 +232,6 @@ fn encode(saved: &SavedStats) -> io::Result<Vec<u8>> {
     }
 
     Ok(bytes)
-}
-
-fn unix_seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 #[cfg(test)]

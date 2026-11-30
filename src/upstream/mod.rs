@@ -107,6 +107,11 @@ pub(crate) fn random_u64() -> u64 {
     RandomState::new().hash_one(0u8)
 }
 
+/// A random number in `[0, 1)`.
+pub(crate) fn random_unit() -> f64 {
+    (random_u64() >> 11) as f64 / (1u64 << 53) as f64
+}
+
 /// True when `reply` is a response to `request`: same ID and opcode, QR set,
 /// and the same question. The name is compared without regard to letter case,
 /// the type and class exactly.
@@ -631,10 +636,6 @@ impl SharedUpstreams {
 
         replaced
     }
-}
-
-fn random_unit() -> f64 {
-    (random_u64() >> 11) as f64 / (1u64 << 53) as f64
 }
 
 fn udp_transport(server: SocketAddr, limits: &LimitsConfig, timeout: Duration) -> Transport {

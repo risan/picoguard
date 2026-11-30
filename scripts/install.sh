@@ -30,6 +30,7 @@ OLD_STATE_DIR=/var/lib/private/picoguard
 SERVICE_USER=picoguard
 HAGEZI=https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock
 ADGUARD_DNS_FILTER=https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt
+URLHAUS_FILTER=https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-agh.txt
 
 # How long to wait for an update that is being installed, and then for the one this run stopped.
 LOCK_WAIT=${PICOGUARD_LOCK_WAIT:-300}
@@ -86,7 +87,7 @@ Binary:
 Questions (each has a flag; a flag skips its question):
   --upstream NAME       cloudflare-quad9 (default), cloudflare, quad9, adguard.
   --upstream-url URL    Your own upstream server; repeat for several. Replaces --upstream.
-  --lists NAME          default (AdGuard DNS filter + HaGeZi Pro + TIF mini, 256 MB and up),
+  --lists NAME          default (AdGuard DNS filter + HaGeZi Pro + TIF mini + URLhaus, 256 MB and up),
                         large (512 MB and up), xlarge (1 GB and up).
   --router IP|none      Router for local names and reverse lookups (default: the gateway).
   --web-port PORT       Status page port (default: 8080).
@@ -652,25 +653,28 @@ lists_for() {
             printf '%s %s\n' adguard-dns "$ADGUARD_DNS_FILTER"
             printf '%s %s\n' hagezi-pro "$HAGEZI/pro.txt"
             printf '%s %s\n' hagezi-tif-mini "$HAGEZI/tif.mini.txt"
+            printf '%s %s\n' urlhaus "$URLHAUS_FILTER"
             ;;
         large)
             printf '%s %s\n' adguard-dns "$ADGUARD_DNS_FILTER"
             printf '%s %s\n' hagezi-pro-plus "$HAGEZI/pro.plus.txt"
             printf '%s %s\n' hagezi-tif-mini "$HAGEZI/tif.mini.txt"
+            printf '%s %s\n' urlhaus "$URLHAUS_FILTER"
             ;;
         xlarge)
             printf '%s %s\n' adguard-dns "$ADGUARD_DNS_FILTER"
             printf '%s %s\n' hagezi-ultimate "$HAGEZI/ultimate.txt"
             printf '%s %s\n' hagezi-tif "$HAGEZI/tif.txt"
+            printf '%s %s\n' urlhaus "$URLHAUS_FILTER"
             ;;
     esac
 }
 
 lists_label() {
     case $1 in
-        default) say "AdGuard DNS filter + HaGeZi Pro + TIF mini" ;;
-        large) say "AdGuard DNS filter + HaGeZi Pro++ + TIF mini" ;;
-        xlarge) say "AdGuard DNS filter + HaGeZi Ultimate + TIF" ;;
+        default) say "AdGuard DNS filter + HaGeZi Pro + TIF mini + URLhaus" ;;
+        large) say "AdGuard DNS filter + HaGeZi Pro++ + TIF mini + URLhaus" ;;
+        xlarge) say "AdGuard DNS filter + HaGeZi Ultimate + TIF + URLhaus" ;;
     esac
 }
 
@@ -692,9 +696,9 @@ choose_lists() {
         else
             tell "2) Blocklists"
         fi
-        tell "   1  AdGuard DNS filter + HaGeZi Pro + TIF mini: about 12 MB (default, fits 256 MB boards)"
-        tell "   2  AdGuard DNS filter + HaGeZi Pro++ + TIF mini, larger cache: 25-35 MB (512 MB and up)"
-        tell "   3  AdGuard DNS filter + HaGeZi Ultimate + TIF, biggest cache: 60-90 MB (1 GB and up)"
+        tell "   1  AdGuard DNS filter + HaGeZi Pro + TIF mini + URLhaus: about 12 MB (default, fits 256 MB boards)"
+        tell "   2  AdGuard DNS filter + HaGeZi Pro++ + TIF mini + URLhaus, larger cache: 25-35 MB (512 MB and up)"
+        tell "   3  AdGuard DNS filter + HaGeZi Ultimate + TIF + URLhaus, biggest cache: 60-90 MB (1 GB and up)"
         ask "Choose" 1
 
         case $ANSWER in
@@ -856,6 +860,9 @@ EOF
             case $name in
                 hagezi-ultimate|hagezi-tif)
                     printf 'max_rules = 3000000\n'
+                    ;;
+                urlhaus)
+                    printf 'refresh_hours = 12\n'
                     ;;
             esac
 

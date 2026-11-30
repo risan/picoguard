@@ -108,11 +108,11 @@ fn nxdomain_with_soa(query: &Message) -> Message {
 fn big_txt(query: &Message) -> Message {
     let mut reply = answer_a(query, 60);
     reply.answers.clear();
-    let strings = (0..5).map(|_| "x".repeat(255)).collect();
+    let strings = (0..5).map(|_| "x".repeat(255).into_bytes());
     reply.add_answer(Record::from_rdata(
         query.queries[0].name().clone(),
         60,
-        RData::TXT(TXT::new(strings)),
+        RData::TXT(TXT::try_new(strings).unwrap()),
     ));
 
     reply

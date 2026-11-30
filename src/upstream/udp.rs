@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::io;
 use std::net::SocketAddr;
 
+use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
 use tokio::time::{Instant, timeout_at};
 
@@ -23,14 +24,7 @@ pub async fn exchange(
     max_reply: usize,
     deadline: Instant,
 ) -> Result<Vec<u8>, UpstreamError> {
-    let local: SocketAddr = if server.is_ipv4() {
-        ([0, 0, 0, 0], 0).into()
-    } else {
-        ([0u16; 8], 0).into()
-    };
-
-    let socket = UdpSocket::bind(local).await?;
-    socket.connect(server).await?;
+    let socket = connected_socket(server)?;
 
     request[0..2].copy_from_slice(&(random_u64() as u16).to_be_bytes());
     socket.send(request).await?;
@@ -46,6 +40,17 @@ pub async fn exchange(
             return Ok(reply);
         }
     }
+}
+
+/// A socket connected to `server` without an explicit bind: connecting picks a random
+/// ephemeral source port by itself, and one syscall less is spent on every query.
+fn connected_socket(server: SocketAddr) -> io::Result<UdpSocket> {
+    let domain = Domain::for_address(server);
+    let socket = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.set_nonblocking(true)?;
+    socket.connect(&server.into())?;
+
+    UdpSocket::from_std(socket.into())
 }
 
 /// Reads one datagram if there is one. `None` means nothing to read yet, or a datagram that
@@ -99,7 +104,11 @@ mod tests {
 
     /// A UDP server that answers every datagram with a reply of `size` bytes.
     async fn server_replying_with(size: usize) -> SocketAddr {
-        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        server_replying_on("127.0.0.1:0", size).await.unwrap()
+    }
+
+    async fn server_replying_on(bind: &str, size: usize) -> io::Result<SocketAddr> {
+        let socket = UdpSocket::bind(bind).await?;
         let address = socket.local_addr().unwrap();
 
         tokio::spawn(async move {
@@ -111,7 +120,7 @@ mod tests {
             }
         });
 
-        address
+        Ok(address)
     }
 
     fn soon() -> Instant {
@@ -120,6 +129,19 @@ mod tests {
 
     fn receive_buffer_address_and_capacity() -> (usize, usize) {
         RECEIVE_BUFFER.with_borrow(|buffer| (buffer.as_ptr() as usize, buffer.capacity()))
+    }
+
+    #[tokio::test]
+    async fn an_ipv6_server_is_queried_too() {
+        let Ok(server) = server_replying_on("[::1]:0", DATAGRAM).await else {
+            return;
+        };
+
+        let reply = exchange(server, &mut query_for("example.com."), LIMIT, soon())
+            .await
+            .unwrap();
+
+        assert_eq!(reply.len(), DATAGRAM);
     }
 
     #[tokio::test]

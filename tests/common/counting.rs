@@ -8,6 +8,9 @@
 //! done, so the peak sees both. The counters belong to the process, so a binary whose tests
 //! measure must not run them at the same time.
 
+// The allocator wrappers only forward to `System`, so each unsafe call upholds the
+// `GlobalAlloc` contract exactly as the caller did.
+#![allow(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![allow(dead_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};

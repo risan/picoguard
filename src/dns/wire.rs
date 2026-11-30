@@ -1,4 +1,4 @@
-use std::fmt;
+use std::fmt::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::Range;
 
@@ -151,6 +151,7 @@ impl Name {
         }
     }
 
+    #[cfg(test)]
     pub fn root() -> Name {
         let mut name = Name::empty();
         name.push_terminator();
@@ -252,26 +253,30 @@ impl fmt::Debug for Name {
 impl fmt::Display for Name {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.is_root() {
-            return write!(formatter, ".");
+            return formatter.write_char('.');
         }
 
         for (index, label) in self.labels().enumerate() {
             if index > 0 {
-                write!(formatter, ".")?;
+                formatter.write_char('.')?;
             }
 
             for &byte in label {
                 match byte {
                     b'.' | b'\\' => {
-                        write!(formatter, "\\{}", byte as char)?;
+                        formatter.write_char('\\')?;
+                        formatter.write_char(byte as char)?;
                     }
 
                     0x21..=0x7e => {
-                        write!(formatter, "{}", byte as char)?;
+                        formatter.write_char(byte as char)?;
                     }
 
                     _ => {
-                        write!(formatter, "\\{byte:03}")?;
+                        formatter.write_char('\\')?;
+                        formatter.write_char(char::from(b'0' + byte / 100))?;
+                        formatter.write_char(char::from(b'0' + byte / 10 % 10))?;
+                        formatter.write_char(char::from(b'0' + byte % 10))?;
                     }
                 }
             }

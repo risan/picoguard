@@ -14,8 +14,9 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::config::Config;
 use crate::lists::{Downloader, Fetch, FetchError, Limits, Names, PIECE_QUEUE, Piece, Validators};
-use crate::scheduler::{jittered, unit_random};
+use crate::scheduler::jittered;
 use crate::stage::InstallView;
+use crate::upstream::random_unit;
 use crate::upstream::tls::Tls;
 
 pub const RELEASES_URL: &str = "https://api.github.com/repos/risan/picoguard/releases/latest";
@@ -193,7 +194,11 @@ impl Default for CheckTiming {
 
 impl CheckTiming {
     pub fn first_delay(&self) -> Duration {
-        self.first_min + (self.first_max - self.first_min).mul_f64(unit_random())
+        self.first_min
+            + self
+                .first_max
+                .saturating_sub(self.first_min)
+                .mul_f64(random_unit())
     }
 
     pub fn next_delay(&self) -> Duration {

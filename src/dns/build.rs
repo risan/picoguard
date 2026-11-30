@@ -42,6 +42,18 @@ impl TtlRule {
     pub fn apply(&self, ttl: u32) -> u32 {
         ttl.clamp(self.min, self.max).saturating_sub(self.age)
     }
+
+    /// The same rule, but no TTL it gives out is above `seconds`. The ceiling moves up with
+    /// the age, which is taken off after the clamp.
+    pub fn capped(self, seconds: u32) -> TtlRule {
+        let max = self.max.min(seconds.saturating_add(self.age));
+
+        TtlRule {
+            min: self.min.min(max),
+            max,
+            age: self.age,
+        }
+    }
 }
 
 /// An upstream reply as the cache keeps it. `bytes` starts with a header and
@@ -92,11 +104,11 @@ impl<'q, 'a> Reply<'q, 'a> {
 
         match self.query.question.qtype {
             rtype::A => {
-                self.push_answer(rtype::A, ttl, &[0; 4], out);
+                Self::push_answer(rtype::A, ttl, &[0; 4], out);
             }
 
             rtype::AAAA => {
-                self.push_answer(rtype::AAAA, ttl, &[0; 16], out);
+                Self::push_answer(rtype::AAAA, ttl, &[0; 16], out);
             }
 
             rtype::HTTPS => {}
@@ -106,6 +118,13 @@ impl<'q, 'a> Reply<'q, 'a> {
             }
         }
 
+        self.end(out, 0);
+    }
+
+    /// NOERROR without answers, and a SOA for negative caching, whatever the type asked.
+    pub fn no_data(&self, ttl: u32, out: &mut Vec<u8>) {
+        self.begin(rcode::NOERROR, out);
+        self.push_soa(ttl, out);
         self.end(out, 0);
     }
 
@@ -144,11 +163,11 @@ impl<'q, 'a> Reply<'q, 'a> {
         for address in addresses.iter().filter(in_family) {
             match address {
                 IpAddr::V4(address) => {
-                    self.push_answer(rtype::A, ttl, &address.octets(), out);
+                    Self::push_answer(rtype::A, ttl, &address.octets(), out);
                 }
 
                 IpAddr::V6(address) => {
-                    self.push_answer(rtype::AAAA, ttl, &address.octets(), out);
+                    Self::push_answer(rtype::AAAA, ttl, &address.octets(), out);
                 }
             }
         }
@@ -244,7 +263,7 @@ impl<'q, 'a> Reply<'q, 'a> {
         out.extend_from_slice(self.query.question_bytes());
     }
 
-    fn push_answer(&self, rtype: u16, ttl: u32, rdata: &[u8], out: &mut Vec<u8>) {
+    fn push_answer(rtype: u16, ttl: u32, rdata: &[u8], out: &mut Vec<u8>) {
         out.extend_from_slice(&NAME_POINTER_TO_QUESTION);
         out.extend_from_slice(&rtype.to_be_bytes());
         out.extend_from_slice(&CLASS_IN.to_be_bytes());
@@ -255,36 +274,39 @@ impl<'q, 'a> Reply<'q, 'a> {
     }
 
     fn push_soa(&self, ttl: u32, out: &mut Vec<u8>) {
-        let mut rdata = Vec::with_capacity(96);
+        out.extend_from_slice(&NAME_POINTER_TO_QUESTION);
+        out.extend_from_slice(&rtype::SOA.to_be_bytes());
+        out.extend_from_slice(&CLASS_IN.to_be_bytes());
+        out.extend_from_slice(&ttl.to_be_bytes());
+
+        let length_at = out.len();
+        out.extend_from_slice(&[0, 0]);
+        let rdata_at = out.len();
         for label in SOA_MNAME {
-            rdata.push(label.len() as u8);
-            rdata.extend_from_slice(label);
+            out.push(label.len() as u8);
+            out.extend_from_slice(label);
         }
 
-        rdata.push(0);
+        out.push(0);
 
-        rdata.push(SOA_RNAME_LABEL.len() as u8);
-        rdata.extend_from_slice(SOA_RNAME_LABEL);
+        out.push(SOA_RNAME_LABEL.len() as u8);
+        out.extend_from_slice(SOA_RNAME_LABEL);
         // The pointer expands to the label followed by the question name, which
         // is too long for a name when the question name is nearly at the limit.
         let question_name_len = self.query.question.name.as_wire().len();
         let mailbox_fits = SOA_RNAME_LABEL.len() + 1 + question_name_len <= MAX_NAME_LEN;
         if self.query.question.name.is_root() || !mailbox_fits {
-            rdata.push(0);
+            out.push(0);
         } else {
-            rdata.extend_from_slice(&NAME_POINTER_TO_QUESTION);
+            out.extend_from_slice(&NAME_POINTER_TO_QUESTION);
         }
 
         for field in [SOA_SERIAL, SOA_REFRESH, SOA_RETRY, SOA_EXPIRE, SOA_MINIMUM] {
-            rdata.extend_from_slice(&field.to_be_bytes());
+            out.extend_from_slice(&field.to_be_bytes());
         }
 
-        out.extend_from_slice(&NAME_POINTER_TO_QUESTION);
-        out.extend_from_slice(&rtype::SOA.to_be_bytes());
-        out.extend_from_slice(&CLASS_IN.to_be_bytes());
-        out.extend_from_slice(&ttl.to_be_bytes());
-        out.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
-        out.extend_from_slice(&rdata);
+        let rdata_len = (out.len() - rdata_at) as u16;
+        out[length_at..rdata_at].copy_from_slice(&rdata_len.to_be_bytes());
         add_to_count(out, AUTHORITY_COUNT);
     }
 
@@ -847,6 +869,20 @@ mod tests {
         assert_eq!(edns.max_payload(), SERVER_UDP_SIZE);
         assert!(edns.flags().dnssec_ok);
         assert_eq!(message.answers.len(), 1);
+    }
+
+    #[test]
+    fn a_capped_rule_gives_out_no_ttl_above_the_cap_whatever_the_age() {
+        let rule = TtlRule {
+            min: 30,
+            max: 3600,
+            age: 100,
+        };
+
+        assert_eq!(rule.capped(60).apply(7200), 60);
+        assert_eq!(rule.capped(60).apply(120), 20);
+        assert_eq!(rule.capped(10).apply(0), rule.apply(0));
+        assert_eq!(rule.capped(u32::MAX).apply(7200), rule.apply(7200));
     }
 
     #[test]

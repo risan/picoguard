@@ -2,6 +2,7 @@
 name = "picoguard"
 version = "0.8.0"
 edition = "2024"
+rust-version = "1.95"
 description = "DNS ad and malware blocker for 256 MB boards"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
@@ -20,21 +21,17 @@ include = [
     "/dist/release-key.der",
 ]
 
-[[bin]]
-name = "picoguard"
-path = "src/main.rs"
-
 [dependencies]
 bytemuck = "1.25.2"
-bytes = "1.12.1"
+bytes = "1.12.2"
 http = "1.5.0"
 http-body-util = "0.1.5"
-hyper = { version = "1.12.0", default-features = false, features = ["client", "server", "http1", "http2"] }
+hyper = { version = "1.13.0", default-features = false, features = ["client", "server", "http1", "http2"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 libc = "0.2.191"
 log = "0.4.35"
-regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax", "meta", "nfa-pikevm", "unicode-case", "unicode-gencat", "unicode-script", "perf-literal"] }
-regex-syntax = { version = "0.8.11", default-features = false, features = ["std", "unicode-case", "unicode-gencat", "unicode-script"] }
+regex-automata = { version = "0.4.19", default-features = false, features = ["std", "syntax", "meta", "nfa-pikevm", "unicode-case", "unicode-gencat", "unicode-script", "perf-literal"] }
+regex-syntax = { version = "0.8.12", default-features = false, features = ["std", "unicode-case", "unicode-gencat", "unicode-script"] }
 ring = { version = "0.17.14", default-features = false }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -42,9 +39,21 @@ serde_json = { version = "1.0.154", default-features = false, features = ["std"]
 socket2 = "0.6.5"
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "time", "macros", "sync", "io-util", "signal"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
-toml = { version = "1.1.8", default-features = false, features = ["parse", "serde"] }
-webpki-roots = "1.0.11"
-xxhash-rust = { version = "0.8.19", default-features = false, features = ["xxh3"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+webpki-roots = "1.0.12"
+xxhash-rust = { version = "0.8.21", default-features = false, features = ["xxh3"] }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+unchecked_time_subtraction = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+large_stack_arrays = "warn"
+unused_self = "warn"
 
 [profile.release]
 opt-level = 3
@@ -64,9 +73,8 @@ opt-level = 3
 debug = "line-tables-only"
 
 [dev-dependencies]
-flate2 = "1.1.10"
-hickory-proto = "0.26.3"
-hyper = { version = "1.12.0", features = ["server"] }
+flate2 = "1.1.11"
+hickory-proto = "0.26.4"
 proptest = "1.12.0"
-regex = { version = "1.13.1", default-features = false, features = ["std", "unicode-case", "unicode-gencat", "unicode-script", "perf-literal"] }
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-case", "unicode-gencat", "unicode-script", "perf-literal"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }

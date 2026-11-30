@@ -249,7 +249,7 @@ before it parses or builds such a regex. A regex whose parse alone would pass 4 
 Unicode classes) is too complex and does not compile. The list's compile charge is the most its compile needed at
 any one moment. A compile of the same text again always fits in that charge. The numbers are
 measured: the tests compare them with what full stats, a full cache and the real
-lists hold. With the defaults and the three default lists the estimate is about 25 MB.
+lists hold. With the defaults and the four default lists the estimate is about 25 MB (the three older lists were measured; URLhaus adds about 0.2 MB).
 
 - **Checked when** a list is added or turned on again, a list from the page is refreshed, the
   cache gets larger on the page, a blocked service is switched on, and the catalog of services is
@@ -275,6 +275,7 @@ lists hold. With the defaults and the three default lists the estimate is about 
 | `blocked_ttl` | `10` | TTL in seconds of blocked answers. |
 | `refuse_any` | `true` | Answer `ANY` queries with NOTIMP. |
 | `blocked_hosts` | `["version.bind", "id.server", "hostname.bind"]` | Names answered with REFUSED. |
+| `block_bypass_signals` | `true` | Answer the names that tell a device to use encrypted DNS of its own, so it keeps asking picoguard. See [Bypass signals](#bypass-signals). |
 | `rules` | `[]` | Your own rules, one per string: adblock syntax or hosts lines. They join the lists below as one more list. The status page shows them read-only. |
 | `safe_search` | `false` | Force SafeSearch on Google, Bing and DuckDuckGo, and restricted mode on YouTube. See [Rewrites and SafeSearch](#rewrites-and-safesearch). |
 | `[[rewrites]]` | none | Names picoguard answers itself. See [Rewrites and SafeSearch](#rewrites-and-safesearch). |
@@ -287,6 +288,29 @@ rules = [
     "@@||good.example.com^",
 ]
 ```
+
+### Bypass signals
+
+Some browsers and systems ask a few special names before they choose a DNS server. A negative
+answer tells them to stay on the network's DNS. picoguard gives that answer by default, so the
+device keeps using picoguard:
+
+| Name | Answer | Who asks |
+|---|---|---|
+| `use-application-dns.net` | NXDOMAIN | Firefox, before it turns on its own DNS over HTTPS (default in the US, Canada, Russia and Ukraine). |
+| `mask.icloud.com`, `mask-h2.icloud.com` | NXDOMAIN | Safari and Apple apps, before they use iCloud Private Relay. |
+| `resolver.arpa` and every name under it | no data (NOERROR, no records) | Devices that look for an encrypted resolver of the network (DDR, RFC 9462). |
+
+A list cannot do this. A blocked name gets the address `0.0.0.0`, and Firefox reads any address as
+"DNS over HTTPS is allowed".
+
+These answers work while blocking is paused. They show in the query log and in the statistics as
+blocked requests. Names that only end the same way, such as `www.mask.icloud.com`, are not
+changed.
+
+Set `block_bypass_signals = false` to forward these names like any other. On an iPhone with iCloud+
+the Private Relay then stays on for this network. Firefox with DNS over HTTPS turned on by hand is
+not affected either way.
 
 ### Rewrites and SafeSearch
 
@@ -612,6 +636,11 @@ top blocked domains, top clients, upstream servers, the cache, recent queries an
 can pause blocking for a set time, refresh the lists, clear the DNS cache, block or allow a name,
 and check which rule decides a name.
 
+While blocking is paused, no answer from the upstream servers or the cache lives longer than the
+pause has left (at least 1 second). So a device does not keep an ad host in its own cache after
+blocking is back. Rewrites and the answers picoguard makes itself keep their own TTL.
+The cache of picoguard keeps the normal TTL. Expect more queries during a pause.
+
 Without a password the page is read-only and limited: it shows totals and list status only. The
 query log, pause, resume, refresh, Clear cache, Clear statistics, Clear query log, `/api/rules`,
 `/api/rules/remove`, `/api/explain` and `/api/settings` answer 403 ("set web.user and web.password_hash (or web.password) to use this"),
@@ -891,9 +920,10 @@ The table is a plan from the formula above. It has not been measured on a board 
 
 | Board RAM | Lists | Rules | Cache | Expected RSS |
 |---|---|---|---|---|
-| 256 MB | The default: AdGuard DNS filter, HaGeZi Pro and HaGeZi TIF mini | about 450k | 10,000 entries (default) | about 11 MB idle, 19 MB after 49,000 queries (measured on x86_64) |
+| 256 MB | The default: AdGuard DNS filter, HaGeZi Pro, HaGeZi TIF mini and URLhaus | about 490k | 10,000 entries (default) | about 11 MB idle, 19 MB after 49,000 queries (measured on x86_64 without URLhaus, which adds about 0.2 MB) |
 | 256 MB, lighter | HaGeZi Pro and HaGeZi TIF mini only | at most about 260k | 10,000 entries | about 12 to 15 MB |
-| 512 MB | Above plus a larger HaGeZi list (for example Pro++) | up to about 1 million | `max_entries = 30000`, `max_bytes = 12582912` | about 25 to 35 MB |
+| 256 MB, stricter | The default, with HaGeZi Pro++ in place of Pro (see the note below) | about 510k | 10,000 entries | about 0.1 MB more than the default |
+| 512 MB | The default or the stricter row, plus a larger cache and more lists (the installer's `large` choice is Pro++ with this cache) | up to about 1 million | `max_entries = 30000`, `max_bytes = 12582912` | about 25 to 35 MB |
 | 1 GB or more | Any mix, for example several regional lists | up to about 3 million (raise `max_rules` for a list over 1.5 million) | `max_entries = 100000`, `max_bytes = 41943040` | about 60 to 90 MB |
 
 Notes:
@@ -904,3 +934,18 @@ Notes:
   (`systemctl edit picoguard`).
 - Do not go above 1.5 million rules in one list unless you raised `max_rules` and the memory limit
   of the unit: `max_rules` stops it.
+- **Pro++ blocks more than Pro.** It has about 240,000 rules, 16,000 more than Pro (about 0.13 MB),
+  so it fits a 256 MB board. HaGeZi warns that it brings more false positives: a site or an app
+  may break, and you then allow the name. Pro stays the default because it breaks less. To switch,
+  change the `hagezi-pro` list URL from `pro.txt` to `pro.plus.txt`.
+
+### Optional lists
+
+These are not in the defaults. Add one with a `[[lists]]` entry, or on the Lists tab.
+
+| List | URL | What it does | Why it is not a default |
+|---|---|---|---|
+| HaGeZi DoH/VPN bypass | `https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/doh.txt` | Blocks the names of public DNS over HTTPS servers (about 3,500 rules, about 30 KB). A browser or app that uses one of them usually falls back to the network DNS, which is picoguard. | It also blocks encrypted DNS that you chose on purpose: Android Private DNS set to a host name, and browsers set to a custom DoH server that do not fall back. |
+
+picoguard's own upstreams are not affected: they use fixed IP addresses, or the plain `bootstrap`
+addresses.
