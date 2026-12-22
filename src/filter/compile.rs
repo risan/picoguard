@@ -20,9 +20,29 @@ use super::snapshot::{self, Snapshot, SnapshotError};
 use crate::lists::{PIECE_QUEUE, Piece, PieceSender};
 
 /// Bump on every change to compiled output (what any list text compiles to, in the parser,
-/// the compiler or the snapshot encoding), however small: snapshots written by an older
-/// compiler are then ignored and the lists compile again (plan D14).
+/// the compiler or the snapshot encoding), however small, and raise `oldest_usable_compiler`
+/// for the formats it changes: older snapshots of those are then ignored and the lists compile
+/// again (plan D14).
 pub const COMPILER_VERSION: u32 = 11;
+
+/// The oldest compiler whose snapshot of a list read as `format` still says what this one
+/// would. Such a list keeps blocking after an update even while it cannot be downloaded.
+///
+/// With every new `COMPILER_VERSION`, raise each format whose output it changes to that
+/// version, and leave the others. A change to what the formats share (`ListBuilder`, the
+/// hashes, the snapshot body) raises all of them, and so does a doubt.
+pub(super) fn oldest_usable_compiler(format: ListFormat) -> u32 {
+    match format {
+        ListFormat::Adblock | ListFormat::Rpz => 10,
+
+        // `Auto` is never the format a list was read as.
+        ListFormat::Hosts
+        | ListFormat::Domains
+        | ListFormat::Wildcard
+        | ListFormat::Dnsmasq
+        | ListFormat::Auto => 11,
+    }
+}
 
 /// Default memory budget of the slow rules of one list. Plan section 5 leaves about 8 MB
 /// between the steady total (20 MB) and the refresh peak (28 MB). The real lists are far
@@ -37,6 +57,9 @@ pub struct CompileOptions {
     /// False answers every host rule whose IP is not a null route with `0.0.0.0`, so the
     /// list can block names but not point them at another address.
     pub allow_redirects: bool,
+    /// The text is the rules of a blocked service (see `Parser::service_rules`). Never set for
+    /// a list that is saved, so it is not part of the fingerprint.
+    pub service_rules: bool,
     /// Refuse a list that blocks any of the `CANARY_NAMES`: no real blocklist does, so a
     /// list that does (`||*^`, `/./`) would take the whole network down. Only for lists that
     /// block; an allowlist or the user's own rules may say what they like.
@@ -53,6 +76,7 @@ impl CompileOptions {
             format,
             max_rules,
             allow_redirects: true,
+            service_rules: false,
             check_canaries: false,
             slow_rule_budget: DEFAULT_SLOW_RULE_BUDGET,
         }
@@ -380,7 +404,8 @@ fn compile(
 ) -> Result<Compiled, CompileError> {
     let mut builder = ListBuilder::new();
     let mut parser = Parser::new(options.format, options.max_rules as usize)
-        .allow_redirects(options.allow_redirects);
+        .allow_redirects(options.allow_redirects)
+        .service_rules(options.service_rules);
     let mut hasher = Xxh3::new();
     let mut budget = SlowRuleBudget::new(options.slow_rule_budget);
     let mut admission = Admission::new(admission_bytes);
@@ -551,6 +576,7 @@ mod tests {
             format,
             max_rules: 1000,
             allow_redirects: true,
+            service_rules: false,
             check_canaries: false,
             slow_rule_budget: DEFAULT_SLOW_RULE_BUDGET,
         }

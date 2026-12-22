@@ -2,7 +2,6 @@
 //! downloaded at run time and never shipped. Only the index (id, name, group) is kept, and one
 //! compiled list for each service switched on; the body and its parse are freed at once.
 
-use std::borrow::Cow;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -279,6 +278,7 @@ pub(crate) async fn compile(
 ) -> Result<Compiled, CompileError> {
     let options = CompileOptions {
         allow_redirects: false,
+        service_rules: true,
         check_canaries: true,
         ..CompileOptions::new(ListFormat::Adblock, MAX_RULES_PER_SERVICE as u32)
     };
@@ -492,9 +492,7 @@ impl<'de> Visitor<'de> for EntrySeed {
     }
 }
 
-/// The rules of one service, one per line; `None` when they are over a cap. Exceptions and
-/// rules that would reach into other lists (`$badfilter`, `$important`) are left out: a
-/// service only blocks, also by a rule that asks for an answer of its own (`$dnsrewrite`).
+/// The rules of one service, one per line; `None` when they are over a cap.
 struct RulesSeed;
 
 impl<'de> DeserializeSeed<'de> for RulesSeed {
@@ -562,40 +560,15 @@ impl Visitor<'_> for &mut Rules {
         }
 
         let rule = rule.trim();
-        let modifiers = rule.rsplit_once('$').map_or("", |(_, modifiers)| modifiers);
-        let reaches_other_lists = rule.starts_with("@@")
-            || modifiers.contains("badfilter")
-            || modifiers.contains("important");
-        if rule.is_empty() || reaches_other_lists {
+        if rule.is_empty() {
             return Ok(());
         }
 
-        self.text.push_str(&without_dnsrewrite(rule));
+        self.text.push_str(rule);
         self.text.push('\n');
 
         Ok(())
     }
-}
-
-/// The rule without its `$dnsrewrite` modifier. AdGuard Home only asks whether a rule of a
-/// service matches, so there it blocks like the others.
-fn without_dnsrewrite(rule: &str) -> Cow<'_, str> {
-    let Some((pattern, modifiers)) = rule
-        .rsplit_once('$')
-        .filter(|(_, modifiers)| modifiers.contains("dnsrewrite"))
-    else {
-        return Cow::Borrowed(rule);
-    };
-
-    let kept: Vec<&str> = modifiers
-        .split(',')
-        .filter(|modifier| *modifier != "dnsrewrite" && !modifier.starts_with("dnsrewrite="))
-        .collect();
-    if kept.is_empty() {
-        return Cow::Borrowed(pattern);
-    }
-
-    Cow::Owned(format!("{pattern}${}", kept.join(",")))
 }
 
 /// The catalog at `url`, at most `MAX_CATALOG_BYTES`, through the list downloader (its TLS and
@@ -622,6 +595,7 @@ pub async fn download(downloader: &Downloader, url: &str) -> Result<Vec<u8>, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::filter::engine::{Engine, TYPE_A, Verdict};
 
     fn wanted(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|id| id.to_string()).collect()
@@ -740,56 +714,59 @@ mod tests {
         assert_eq!(&*catalog.services[999].id, "s999");
     }
 
-    #[test]
-    fn exceptions_and_rules_that_reach_other_lists_are_left_out() {
-        let catalog = parse(
-            &body(vec![entry(
-                "s",
-                "S",
-                "g",
-                &[
-                    "||a.example^",
-                    "@@||b.example^",
-                    "||c.example^$badfilter",
-                    "||d.example^$important",
-                    "||e.example^$dnstype=~CNAME",
-                    "/^f[0-9]+\\.example$/",
-                    "  ",
-                ],
-            )]),
-            &wanted(&["s"]),
-        )
-        .unwrap();
+    /// Whether a service with the one `rule` blocks each of `names`.
+    async fn blocks<const N: usize>(rule: &str, names: [&str; N]) -> [bool; N] {
+        let catalog = parse(&body(vec![entry("s", "S", "g", &[rule])]), &wanted(&["s"])).unwrap();
+        let rules = catalog.rules.into_iter().next().unwrap().1;
+        let worker = CompileWorker::spawn().unwrap();
+        let compiled = compile(&worker, rules, usize::MAX).await.unwrap();
+        let engine = Engine::with_services(Vec::new(), Vec::new(), vec![compiled.list]);
 
-        assert_eq!(
-            catalog.rules[0].1,
-            "||a.example^\n||e.example^$dnstype=~CNAME\n/^f[0-9]+\\.example$/\n"
-        );
+        names.map(|name| engine.verdict(name, TYPE_A, false) != Verdict::NoMatch)
     }
 
-    #[test]
-    fn a_rule_with_a_dnsrewrite_blocks_like_the_others() {
-        let catalog = parse(
-            &body(vec![entry(
-                "icloud_private_relay",
-                "iCloud Private Relay",
-                "privacy",
-                &[
-                    "||mask.icloud.com^$dnsrewrite=NXDOMAIN;;",
-                    "||a.example^$dnstype=A,dnsrewrite=NXDOMAIN;;",
-                    "||b.example^$dnsrewrite,dnstype=A",
-                    "||c.example^$dnstype=A",
-                    "/^d$/",
-                ],
-            )]),
-            &wanted(&["icloud_private_relay"]),
-        )
-        .unwrap();
+    #[tokio::test]
+    async fn a_service_rule_blocks_by_its_pattern_and_ignores_the_answer_it_asks_for() {
+        for (rule, expected) in [
+            ("||a.example^", [true, true, false]),
+            ("||a.example^$dnsrewrite=NXDOMAIN;;", [true, true, false]),
+            ("||a.example^$dnsrewrite", [true, true, false]),
+            (
+                r"||a.example^$dnsrewrite=NOERROR;TXT;x\,y",
+                [true, true, false],
+            ),
+            (
+                r"||a.example^$dnsrewrite=NOERROR;TXT;x\$y",
+                [true, true, false],
+            ),
+            (
+                "||a.example^$dnsrewrite=important.example",
+                [true, true, false],
+            ),
+            ("a.example$dnsrewrite=NXDOMAIN;;", [true, true, true]),
+            (
+                "||a.example^$dnsrewrite=NXDOMAIN;;,dnstype=AAAA",
+                [false; 3],
+            ),
+            (
+                "||a.example^$dnsrewrite=NXDOMAIN;;,denyallow=www.a.example",
+                [true, false, false],
+            ),
+            (
+                "||a.example^$denyallow=important.example|badfilter.example",
+                [true, true, false],
+            ),
+            ("/^a\\.example$/", [true, false, false]),
+            ("@@||a.example^", [false; 3]),
+            ("@@||a.example^$dnsrewrite=NXDOMAIN;;", [false; 3]),
+            ("||a.example^$important", [false; 3]),
+            ("||a.example^$dnsrewrite=NXDOMAIN;;,important", [false; 3]),
+            ("||a.example^$badfilter", [false; 3]),
+        ] {
+            let names = ["a.example", "www.a.example", "a.example.net"];
 
-        assert_eq!(
-            catalog.rules[0].1,
-            "||mask.icloud.com^\n||a.example^$dnstype=A\n||b.example^$dnstype=A\n||c.example^$dnstype=A\n/^d$/\n"
-        );
+            assert_eq!(blocks(rule, names).await, expected, "{rule}");
+        }
     }
 
     #[test]

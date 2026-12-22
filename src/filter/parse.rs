@@ -397,6 +397,8 @@ pub struct Parser {
     /// False turns a host rule's answer IP into the null address unless it already is a null
     /// route, so a list can block names but not point them somewhere.
     allow_redirects: bool,
+    /// The lines are the rules of a blocked service; see `service_rules`.
+    service_rules: bool,
     counters: Counters,
     rpz: RpzReader,
 }
@@ -413,6 +415,7 @@ impl Parser {
             max_rules,
             emitted: 0,
             allow_redirects: true,
+            service_rules: false,
             counters: Counters::default(),
             rpz: RpzReader::new(),
         }
@@ -573,6 +576,16 @@ impl Parser {
         self
     }
 
+    /// Reads the lines as the rules of a blocked service, which only blocks: exceptions and
+    /// rules that would reach into other lists (`$badfilter`, `$important`) are left out, and
+    /// one with `$dnsrewrite` blocks like the others. AdGuard Home only asks whether a rule of
+    /// a service matches, not what it wants answered.
+    pub fn service_rules(mut self, service: bool) -> Parser {
+        self.service_rules = service;
+
+        self
+    }
+
     fn emit_host<F: FnMut(Rule<'_>)>(&mut self, ip: IpAddr, name: &str, sink: &mut F) {
         let ip = if self.allow_redirects || is_null_route(ip) {
             ip
@@ -604,6 +617,8 @@ impl Parser {
             self.counters.cosmetic += 1;
         } else if is_adblock_header(line) {
             self.counters.headers += 1;
+        } else if self.service_rules && line.starts_with("@@") {
+            self.counters.unsupported += 1;
         } else if let Some((kind, name)) = fast_rule(line) {
             self.emit_fast(kind, name, sink);
         } else if let Some((ip, names)) = host_rule(line) {
@@ -616,7 +631,10 @@ impl Parser {
     }
 
     fn network_rule<F: FnMut(Rule<'_>)>(&mut self, line: &str, sink: &mut F) {
-        match parse_network_rule(line) {
+        match parse_network_rule(line, self.service_rules) {
+            Ok(rule) if self.service_rules && (rule.important || rule.badfilter) => {
+                self.counters.unsupported += 1;
+            }
             Ok(rule) => {
                 let (regex, badfilter) = (rule.is_regex(), rule.badfilter);
                 if self.emit(Rule::Slow(rule), sink) {
@@ -753,10 +771,10 @@ impl Parser {
     }
 }
 
-/// The domains of a dnsmasq `address=/d1/d2/ip`, `local=/d/` or `server=/d/` line, and what
-/// it does with them; `None` for any other line (including `server=` lines that forward to an
-/// upstream). `server=/d/#` (or `local`, the same option) sends the names to the normal
-/// servers, so it is an exception.
+/// The domains of a dnsmasq `address=/d1/d2/ip` or `server=/d/` line, and what it does with
+/// them; `None` for any other line, `server=` lines that forward to an upstream included.
+/// `server=/d/#` sends the names to the normal servers, so it is an exception. `local` is
+/// another name for `server`.
 fn dnsmasq_rule(content: &str) -> Option<(FastKind, Vec<String>)> {
     let (key, value) = content.split_once('=')?;
     let inner = value.strip_prefix('/')?;
@@ -764,7 +782,7 @@ fn dnsmasq_rule(content: &str) -> Option<(FastKind, Vec<String>)> {
     let tail = parts.pop()?;
     let kind = match (key, tail) {
         ("server" | "local", "#") => FastKind::SubAllow,
-        ("address" | "local", _) | ("server", "") => FastKind::SubBlock,
+        ("server" | "local", "") | ("address", _) => FastKind::SubBlock,
         _ => return None,
     };
 
@@ -1466,7 +1484,9 @@ fn is_pattern_too_wide(pattern: &str) -> bool {
     matches!(pattern, "||" | "|" | "*" | "") || pattern.len() < 3
 }
 
-fn parse_network_rule(text: &str) -> Result<NetworkRule, Drop> {
+/// With `ignore_rewrite` a `$dnsrewrite` modifier changes nothing; without, picoguard cannot
+/// use the rule.
+fn parse_network_rule(text: &str, ignore_rewrite: bool) -> Result<NetworkRule, Drop> {
     if text.is_empty() || text == "@@" {
         return Err(Drop::Invalid);
     }
@@ -1514,7 +1534,8 @@ fn parse_network_rule(text: &str) -> Result<NetworkRule, Drop> {
         .ctag
         .as_ref()
         .is_some_and(|c| !c.permitted.is_empty());
-    if options.rewrite || options.respgeo || permitted_client || permitted_tag {
+    let rewrites = options.rewrite && !ignore_rewrite;
+    if rewrites || options.respgeo || permitted_client || permitted_tag {
         return Err(Drop::Unsupported);
     }
 
@@ -2279,6 +2300,29 @@ mod tests {
         assert_eq!(summary.counters.allow_sub, 4);
         assert_eq!(summary.counters.invalid, 2);
         assert_eq!(summary.counters.comments, 1);
+    }
+
+    #[test]
+    fn dnsmasq_local_is_another_name_for_server() {
+        for (tail, expected) in [
+            ("", vec!["SubBlock a.example"]),
+            ("#", vec!["SubAllow a.example"]),
+            ("192.0.2.1", vec![]),
+            ("192.0.2.1#53", vec![]),
+            ("#53", vec![]),
+        ] {
+            for key in ["server", "local"] {
+                let line = format!("{key}=/a.example/{tail}\n");
+                let (rules, summary) = parse(ListFormat::Dnsmasq, &line);
+
+                assert_eq!(rules, expected, "{line}");
+                assert_eq!(
+                    summary.counters.invalid,
+                    u64::from(expected.is_empty()),
+                    "{line}"
+                );
+            }
+        }
     }
 
     #[test]
