@@ -45,7 +45,7 @@ struct Connection {
 struct Current {
     sender: Option<Sender>,
     generation: u64,
-    /// When the connection of `generation` last delivered the start of a reply.
+    /// When the connection of `generation` last delivered a complete reply.
     heard_at: Option<Instant>,
 }
 
@@ -148,9 +148,10 @@ impl DohUpstream {
 
         let exchange = async {
             let response = sender.send_request(request).await.map_err(from_hyper)?;
+            let reply = self.read_reply(response, budget).await?;
             self.heard_from(connection.generation);
 
-            self.read_reply(response, budget).await
+            Ok(reply)
         };
 
         let Ok(result) = timeout_at(deadline, exchange).await else {
@@ -271,7 +272,7 @@ impl DohUpstream {
     }
 
     /// `discard` after a request that timed out. One slow answer does not cost the others their
-    /// connection: it stays while it delivers replies.
+    /// connection: it stays while it delivers replies. Headers with a body that stalls are none.
     fn discard_if_silent_since(&self, generation: u64, sent_at: Instant) {
         let heard_at = self.current.lock().unwrap().heard_at;
         if heard_at.is_none_or(|heard_at| heard_at < sent_at) {
@@ -969,6 +970,41 @@ mod tests {
 
         assert!(matches!(result, Err(UpstreamError::Timeout)), "{result:?}");
         assert_eq!(budget.used(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_connection_whose_bodies_stall_is_replaced_after_the_timeout() {
+        let pki = TestPki::new();
+        let connections = AtomicUsize::new(0);
+        let stalled = Arc::new(Mutex::new(Vec::new()));
+        // Every body stalls on the first connection, none on a later one.
+        let server = TlsServer::start(doh_config(&pki), move |stream| {
+            let stalls = connections.fetch_add(1, Ordering::SeqCst) == 0;
+            let stalled = Arc::clone(&stalled);
+            let serve = serve_doh(Arc::new(move |_: &Parts, body: &[u8]| {
+                let mut reaction = respond_with_answer(body);
+                if stalls {
+                    let (response, release) =
+                        gated_response(answer(body, ANSWER_MARKER, false), 10);
+                    stalled.lock().unwrap().push(release);
+                    reaction.response = response;
+                }
+
+                reaction
+            }));
+
+            serve(stream)
+        })
+        .await;
+        let upstream = upstream(&pki, &server);
+        let soon = || Instant::now() + Duration::from_millis(1000);
+
+        let first = upstream.query(&query_for("example.com."), soon()).await;
+        let next = upstream.query(&query_for("example.com."), soon()).await;
+
+        assert!(matches!(first, Err(UpstreamError::Timeout)), "{first:?}");
+        assert!(next.is_ok(), "{next:?}");
+        assert_eq!(server.handshakes.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
