@@ -565,6 +565,15 @@ pub enum RData<'a> {
 }
 
 impl Record {
+    fn cname_target(&self, msg: &[u8]) -> Result<Name, WireError> {
+        let (name, end) = read_name(msg, self.rdata.start)?;
+        if end != self.rdata.end {
+            return Err(WireError::Malformed);
+        }
+
+        Ok(name)
+    }
+
     /// Decodes the record data types a filter or cache cares about.
     pub fn data<'a>(&self, msg: &'a [u8]) -> Result<RData<'a>, WireError> {
         let rdata = &msg[self.rdata.clone()];
@@ -583,12 +592,7 @@ impl Record {
             }
 
             rtype::CNAME => {
-                let (name, end) = read_name(msg, self.rdata.start)?;
-                if end != self.rdata.end {
-                    return Err(WireError::Malformed);
-                }
-
-                return Ok(RData::Cname(Box::new(name)));
+                return Ok(RData::Cname(Box::new(self.cname_target(msg)?)));
             }
 
             rtype::SOA => {
@@ -808,8 +812,36 @@ impl ResponseInfo {
         Ok(ResponseInfo::parse_with_end(msg)?.0)
     }
 
+    /// The 12-bit RCODE of a reply that `parse` accepts, without keeping the rest.
+    pub fn rcode_of(msg: &[u8]) -> Result<u16, WireError> {
+        let (info, _) = ResponseInfo::read(msg, |_| {}, |_| {})?;
+
+        Ok(u16::from(info.extended_rcode) << 4 | u16::from(info.header.rcode()))
+    }
+
     /// `parse`, and the offset at which the last record ends.
     fn parse_with_end(msg: &[u8]) -> Result<(ResponseInfo, usize), WireError> {
+        let mut ttl_offsets = Vec::new();
+        let mut soas = Vec::new();
+        let (info, end) = ResponseInfo::read(msg, |at| ttl_offsets.push(at), |soa| soas.push(soa))?;
+
+        Ok((
+            ResponseInfo {
+                ttl_offsets,
+                soas,
+                ..info
+            },
+            end,
+        ))
+    }
+
+    /// `parse_with_end` with the TTL offsets and the SOAs handed out instead of collected, so
+    /// that it allocates nothing.
+    fn read(
+        msg: &[u8],
+        mut on_ttl_offset: impl FnMut(u16),
+        mut on_soa: impl FnMut(AuthoritySoa),
+    ) -> Result<(ResponseInfo, usize), WireError> {
         if msg.len() > MAX_MESSAGE_LEN {
             return Err(WireError::Malformed);
         }
@@ -845,7 +877,7 @@ impl ResponseInfo {
                 continue;
             }
 
-            info.ttl_offsets.push(offset(record.ttl_offset)?);
+            on_ttl_offset(offset(record.ttl_offset)?);
             info.min_ttl = Some(info.min_ttl.map_or(record.ttl, |min| min.min(record.ttl)));
 
             if record.section == Section::Authority
@@ -853,7 +885,7 @@ impl ResponseInfo {
             {
                 let ttl = record.ttl.min(minimum);
                 info.negative_ttl = Some(info.negative_ttl.map_or(ttl, |min| min.min(ttl)));
-                info.soas.push(AuthoritySoa {
+                on_soa(AuthoritySoa {
                     ttl_offset: offset(record.ttl_offset)?,
                     minimum,
                 });
@@ -1006,11 +1038,8 @@ fn answers(msg: &[u8]) -> Result<impl Iterator<Item = Result<Record, WireError>>
 fn cname_target_of(msg: &[u8], owner: &Name) -> Result<Option<Name>, WireError> {
     for record in answers(msg)? {
         let record = record?;
-        if record.rtype == rtype::CNAME
-            && read_name(msg, record.start)?.0 == *owner
-            && let RData::Cname(target) = record.data(msg)?
-        {
-            return Ok(Some(*target));
+        if record.rtype == rtype::CNAME && read_name(msg, record.start)?.0 == *owner {
+            return Ok(Some(record.cname_target(msg)?));
         }
     }
 
