@@ -160,18 +160,19 @@ grouped as the catalog groups them, a find box, the number blocked, and **Reset 
   services that would pass the memory budget (409 "the blocked services would pass the memory
   budget: ..."), a catalog that cannot be downloaded (502 "could not download the catalog of
   the blocked services: ..."), or a service whose rules cannot be used (502 "blocked service
-  Games: compile failed: BlocksCanary").
+  Games: compile failed: BlocksCanary" or "the catalog has no usable rules for games").
 
 `GET /api/services` (signed-in only) shows the catalog's services and which are on; the first
 call starts the download:
 
 ```json
 {"services": [{"id": "tiktok", "name": "TikTok", "group": "social_network", "on": true}],
- "loaded_at": 1793491200, "error": null, "loading": false}
+ "loaded_at": 1793491200, "error": null, "unavailable": [], "loading": false}
 ```
 
 `loaded_at` is when the catalog was last read (seconds since 1970), `error` why the last download
-or refresh failed (until one works), and `loading` is true until the catalog, or the lists of the
+or refresh failed (until one works) or which services have no usable rules, `unavailable` the ids
+of those services, until their rules can be used or they are switched off, and `loading` is true until the catalog, or the lists of the
 services switched on, are read.
 
 ### Lists from the page
@@ -272,12 +273,12 @@ lists hold. With the defaults and the four default lists the estimate is about 2
 
 | Key | Default | Meaning |
 |---|---|---|
-| `blocked_ttl` | `10` | TTL in seconds of blocked answers. |
+| `blocked_ttl` | `10` | TTL in seconds of blocked answers, and of the other negative answers picoguard gives itself (bypass signals, rewrites without a record, local names without a resolver). |
 | `refuse_any` | `true` | Answer `ANY` queries with NOTIMP. |
 | `blocked_hosts` | `["version.bind", "id.server", "hostname.bind"]` | Names answered with REFUSED. |
 | `block_bypass_signals` | `true` | Answer the names that tell a device to use encrypted DNS of its own, so it keeps asking picoguard. See [Bypass signals](#bypass-signals). |
 | `rules` | `[]` | Your own rules, one per string: adblock syntax or hosts lines. They join the lists below as one more list. The status page shows them read-only. |
-| `safe_search` | `false` | Force SafeSearch on Google, Bing and DuckDuckGo, and restricted mode on YouTube. See [Rewrites and SafeSearch](#rewrites-and-safesearch). |
+| `safe_search` | `false` | Force SafeSearch on Google, Bing, DuckDuckGo, Ecosia and Pixabay, and restricted mode on YouTube. See [Rewrites and SafeSearch](#rewrites-and-safesearch). |
 | `[[rewrites]]` | none | Names picoguard answers itself. See [Rewrites and SafeSearch](#rewrites-and-safesearch). |
 
 `rules` example:
@@ -298,7 +299,7 @@ device keeps using picoguard:
 | Name | Answer | Who asks |
 |---|---|---|
 | `use-application-dns.net` | NXDOMAIN | Firefox, before it turns on its own DNS over HTTPS (default in the US, Canada, Russia and Ukraine). |
-| `mask.icloud.com`, `mask-h2.icloud.com` | NXDOMAIN | Safari and Apple apps, before they use iCloud Private Relay. |
+| `mask.icloud.com`, `mask-h2.icloud.com`, `mask-canary.icloud.com` | NXDOMAIN | Safari and Apple apps, before they use iCloud Private Relay. |
 | `resolver.arpa` and every name under it | no data (NOERROR, no records) | Devices that look for an encrypted resolver of the network (DDR, RFC 9462). |
 
 A list cannot do this. A blocked name gets the address `0.0.0.0`, and Firefox reads any address as
@@ -373,9 +374,11 @@ answer = "nas.lan"
 | Names | Answered with the addresses of |
 |---|---|
 | `google.<domain>` and `www.google.<domain>`, for each of Google's 187 search domains (`google.com`, `google.co.uk`, `google.de`, ...) | `forcesafesearch.google.com` |
-| `bing.com`, `www.bing.com` | `strict.bing.com` |
+| `bing.com`, `www.bing.com`, `edgeservices.bing.com` | `strict.bing.com` |
 | `duckduckgo.com`, `www.duckduckgo.com`, `start.duckduckgo.com` | `safe.duckduckgo.com` |
 | `www.youtube.com`, `m.youtube.com`, `youtubei.googleapis.com`, `youtube.googleapis.com`, `www.youtube-nocookie.com` | `restrictmoderate.youtube.com` |
+| `www.ecosia.org` | `strict-safe-search.ecosia.org` |
+| `pixabay.com` | `safesearch.pixabay.com` |
 
 SafeSearch is off while blocking is paused. A rewrite of yours for the same name wins.
 
@@ -500,12 +503,15 @@ The detected format shows on the status page. If auto picks wrong, set `format` 
 | `hosts` | Hosts files: `0.0.0.0 name`, `127.0.0.1 name`, `:: name`, several names per line, inline comments. |
 | `domains` | One domain per line. Each blocks that exact name only. |
 | `wildcard` | `domain` or `*.domain` per line. Each blocks the domain and all its subdomains. HaGeZi "wildcard" lists. |
-| `dnsmasq` | `address=/domain/...`, `local=/domain/`, `server=/domain/`. Each blocks the domain and its subdomains. |
+| `dnsmasq` | `address=/domain/...`, `local=/domain/`, `server=/domain/`. Each blocks the domain and its subdomains. `server=/domain/#` (and `local=/domain/#`) means "use the normal servers", so it allows the domain and its subdomains, like `@@\|\|domain^`. |
 | `rpz` | RPZ zone files: `domain CNAME .` blocks the name; `*.domain CNAME .` blocks the subdomains; `CNAME rpz-passthru.` allows. A passthru entry wins over any block entry it covers, even a more specific one: with `*.example.com CNAME rpz-passthru.` and `ads.example.com CNAME .`, `ads.example.com` is allowed (most RPZ servers would block it). Other record types are skipped and counted. |
 
+In the `hosts`, `domains`, `wildcard` and `dnsmasq` formats a name may end with a dot
+(`ads.example.com.`), and in `wildcard` and `dnsmasq` it may also start with one (`.ads.example.com`).
+
 Rules that need features picoguard does not have (`$client`, `$ctag`, `$dnsrewrite`) are parsed and
-counted, not fatal. Unknown lines are counted and logged once per list. See the README for the
-exact differences from AdGuard Home.
+counted, not fatal. Unknown lines are counted and logged once per list. See
+[Move from AdGuard Home](adguard-home.md#known-differences) for the exact differences.
 
 ### Which rule wins
 
@@ -559,18 +565,23 @@ block = ["tiktok", "youtube"]
   whose rules cannot be used (they would block nearly every name) keeps all the lists in force,
   shows why in `GET /api/services` `error`, and tries again later, with the same waits as a list.
 - A service that stays switched on but is missing from a refreshed catalog, or has no usable rules
-  there (over a cap, or every rule left out), keeps the list it had; `error` names it, and the
+  there (over a cap, or no rule picoguard can use), keeps the list it had; `error` names it, and the
   page lists it as on under "Unavailable" until it is switched off. A service with no list yet
   stays unblocked, and `error` names it too.
 - Each service switched on is a list of its own, named "Blocked service: <name>": **Check a
-  name** names it, a pause turns it off like every list, and an allowlist or an Allow rule wins
-  over it as over any list.
+  name** names it, a pause turns it off like every list, and an allowlist, an Allow from the page
+  or an `@@` rule wins over it as over any list. A `$badfilter` rule in another list does not
+  change it.
+- A service blocks only the names that are asked, as in AdGuard Home. An answer is not checked
+  against it: with "Amazon" on, a site whose CNAME points at `cloudfront.net` still works.
 - No copy of the catalog or of the services' lists is ever written to disk.
 - Caps: a catalog of at most 2 MiB, read once and freed at once; at most 1000 services; an id and
   a name of at most 64 bytes, a group of at most 32, at most 2000 rules of at most 256 bytes per
   service (a service over a cap is left out); the services switched on hold at most 20,000 rules
   together (AdGuard's whole catalog held 2,406 in 2026). Exception rules (`@@`) and rules with
   `$badfilter` or `$important` are left out: a service only blocks, and never changes other lists.
+  A rule with `$dnsrewrite`, such as those of "iCloud Private Relay", blocks like the others; the
+  answer it asks for is not used.
 - Memory: the index of the catalog (ids, names and groups) holds about 12 KB, and every service
   of a catalog of AdGuard's size switched on about 100 KB. The index is not part of the memory
   estimate; the lists are.
@@ -710,6 +721,12 @@ The dashboard's chart has the buttons 24 hours, 7 days, 30 days and 90 days, eac
 others ask `/api/history` when picked and then at most once a minute. The last choice is
 remembered in the browser. The history holds hours, so no names are in it: the top lists
 stay "since the last clear" and are not per range.
+
+`GET /api/querylog?limit=50&search=phone&result=blocked` (signed-in only) returns the newest queries
+first. `limit` is 1 to 1000 (default 100). `search` keeps the queries whose domain, device name or IP
+address contains the text; upper and lower case are the same. `result` is `blocked` or `allowed`
+(everything that was not blocked). Both filters look through all the queries in memory
+(`web.query_log_entries`).
 
 Two buttons clear, both signed-in only and both asking for confirmation:
 
@@ -878,7 +895,7 @@ What the check does:
   then once a day. It goes through your configured `[upstream]` servers like a list download and
   keeps nothing on disk.
 - It sends a plain GET whose only identifying part is picoguard's User-Agent, which holds the
-  version (`picoguard/0.9.0`), and, from the second check on, the ETag of the last answer. No
+  version (`picoguard/<version>`), and, from the second check on, the ETag of the last answer. No
   cookie, no token, no account.
 - A failed check is logged once at `warn` (a missing release at `info`) and changes nothing on the
   page. It never affects DNS answers.

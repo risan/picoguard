@@ -1,218 +1,146 @@
-# picoguard
+<p align="center">
+  <img src="https://raw.githubusercontent.com/risan/picoguard/main/src/web/logo.svg" width="112" height="112" alt="picoguard logo: a tiny royal guard with a microchip for a body">
+</p>
 
-picoguard blocks ads, trackers and malware for your whole network at the DNS level. It is a small
-Rust program that fits on a cheap 256 MB ARM board, an old TV box or a tiny Proxmox container. It
-makes the same block decisions as AdGuard Home on the same lists, with a fraction of the memory.
+<h1 align="center">picoguard</h1>
+
+<p align="center">
+  Block ads, trackers and malware on every device at home, with about 16 MB of memory.<br>
+  <a href="https://picoguard.risanb.com">Website</a> ·
+  <a href="docs/install.md">Install guide</a> ·
+  <a href="docs/configuration.md">Configuration</a> ·
+  <a href="https://github.com/risan/picoguard/releases">Releases</a>
+</p>
+
+picoguard is a small DNS server for your home network. Your devices ask it for the address of every
+site they open, and it refuses the ones that serve ads, trackers or malware. There is nothing to
+install on phones, TVs or consoles. It runs on a 256 MB board, an old TV box, a Proxmox container or
+a home server, and makes the same block decisions as AdGuard Home on the same lists.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/risan/picoguard/main/assets/dashboard-dark.webp">
+  <img src="https://raw.githubusercontent.com/risan/picoguard/main/assets/dashboard.webp" alt="The dashboard: totals, a chart of the last 24 hours, top domains, top blocked domains and top clients">
+</picture>
+
+## Contents
+
+- [Quick start](#quick-start)
+- [What it blocks](#what-it-blocks)
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Memory and speed](#memory-and-speed)
+- [Coming from AdGuard Home](#coming-from-adguard-home)
+- [Documentation](#documentation)
+- [License](#license)
 
 ## Quick start
 
-Pick one path. Each one asks a few questions, then prints the address to give to your router.
+**1. Install it.** Run one command on a device that stays on:
 
-| You have | Run | Details |
-|---|---|---|
-| A board (TV box, Orange Pi, Raspberry Pi 2+) or any Linux VM | `sudo sh install.sh` | [install.sh](docs/install.md#install-on-a-board-or-vm-with-installsh) |
-| A Proxmox VE host | `bash proxmox-lxc.sh` (on the host) | [Proxmox LXC](docs/install.md#install-in-a-proxmox-lxc) |
-| A machine that already runs Docker | `docker compose up -d --build` (in a clone of this repository) | [Docker](docs/install.md#run-in-docker) |
+| Where | Command |
+|---|---|
+| Raspberry Pi 2 or newer, another board, or any Linux | `curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh \| sudo sh` |
+| Proxmox VE host (makes a small container) | `curl -fsSL https://github.com/risan/picoguard/releases/latest/download/proxmox-lxc.sh \| bash` |
+| Docker | [Four commands](#docker) |
 
-One line downloads the installer, which downloads the binary and checks it:
+The installer asks a few questions; press Enter to take the defaults. At the end it prints the
+address of the device and a password. Already root? Leave out `sudo`.
+
+**2. Point your router at it.** In the DHCP settings of your router, set the DNS server to that
+address. Devices follow when they reconnect. Give the device a fixed address, so it does not change
+([more help](docs/install.md#3-point-your-network-at-picoguard)).
+
+**3. Open the status page** at `http://<address>:8080/` and sign in as `admin` with that password.
+
+**Update:** press **Update** on the status page when it shows a new version, or run the installer
+again. Your settings stay, and the old version comes back if the new one does not answer.
+
+### Docker
 
 ```sh
-curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh   # on a board or VM
-curl -fsSL https://github.com/risan/picoguard/releases/latest/download/proxmox-lxc.sh | bash  # or: on the Proxmox host, creates an Alpine container
+git clone https://github.com/risan/picoguard && cd picoguard
+cp dist/picoguard.docker.toml picoguard.toml
+docker compose run --rm --build picoguard --hash-password   # type a password, copy the line it prints
+docker compose up -d
 ```
 
-To read a script before you run it, download it first:
-
-```sh
-curl -fsSLO https://github.com/risan/picoguard/releases/latest/download/install.sh
-less install.sh
-sudo sh install.sh
-```
-
-Then:
-
-1. Set the picoguard address as the DNS server in your router's DHCP settings
-   ([how](docs/install.md#3-point-your-network-at-picoguard)).
-2. Open the status page at `http://<address>:8080/` and log in as `admin` with the password the
-   installer printed.
-
-To update, click **Update** on the status page when it shows a newer release (from v0.3.0 on), or
-run `install.sh` again. Both keep your config and put the old version back if the new one does not
-answer DNS ([details](docs/install.md#update-picoguard)). To turn the update check off, set
-`[update] check = false`.
+Before the last command, open `picoguard.toml` and put the copied line under `[web]`, together with
+`user = "admin"`. Without a password the status page shows only the totals. If port 53 is taken, see
+[Free port 53](docs/install.md#free-port-53).
 
 ## What it blocks
 
-The default lists are the [AdGuard DNS filter](https://github.com/AdguardTeam/AdGuardSDNSFilter)
-(the AdGuard Home default), [HaGeZi Pro](https://github.com/hagezi/dns-blocklists) (ads, trackers,
-telemetry), HaGeZi Threat Intelligence Feeds mini (malware, phishing, scam) and
-[URLhaus](https://gitlab.com/malware-filter/urlhaus-filter) (hosts that serve malware; it is also
-a default list of uBlock Origin).
+Four lists are on by default, and picoguard keeps them fresh:
 
-We replayed 52,137 real DNS queries from a home network through AdGuard's own matching engine with
-each candidate list set (2026-10-26):
+| List | Blocks |
+|---|---|
+| [AdGuard DNS filter](https://github.com/AdguardTeam/AdGuardSDNSFilter) | Ads and trackers |
+| [HaGeZi Pro](https://github.com/hagezi/dns-blocklists) | More ads, trackers and app telemetry |
+| HaGeZi Threat Intelligence Feeds mini | Malware, phishing and scams |
+| [URLhaus](https://gitlab.com/malware-filter/urlhaus-filter) | Hosts that serve malware |
 
-| Lists | Names blocked | picoguard memory, empty cache |
-|---|---|---|
-| AdGuard DNS filter only (the AdGuard Home default) | 2,225 | — |
-| HaGeZi Pro + TIF mini | 2,525, but misses 84 that AdGuard blocks | 8.2 MB |
-| **AdGuard DNS + HaGeZi Pro + TIF mini (default)** | **2,606, misses none** | **11.4 MB (15 to 16.5 MB with a full cache)** |
-| OISD big, OISD small or StevenBlack alone | 450 to 1,135 | — |
-
-The replay and the memory figures above were measured with the first three lists. URLhaus came
-after: it has about 19,000 domain rules and 17,000 address rules, and adds about 0.2 MB.
-
-So on the same lists picoguard blocks exactly what AdGuard Home blocks. With its default lists it
-blocks more: about 380 extra names, mostly telemetry and trackers. DNS blocking cannot remove ads
-that are served from the same names as the content (YouTube video ads, for example); no DNS
-blocker can.
-
-picoguard also keeps devices from skipping it: it answers the names that make Firefox and iCloud
-Private Relay switch to encrypted DNS of their own, and the DDR names of `resolver.arpa` (the
-`block_bypass_signals` key, on by default).
-
-Six list formats are read and detected per list: adblock/AdGuard DNS syntax, hosts, plain
-domains, wildcard domains, dnsmasq and RPZ. To change lists, see
+In 52,137 DNS queries of a real home, the first three blocked 2,606 names. The default list of
+AdGuard Home blocked 2,225 of them. For other lists, see
 [Choose lists for your board](docs/configuration.md#choose-lists-for-your-board).
 
-## Memory and speed
-
-On the same lists (about 450k rules), the same 10,000-entry cache and the same replay of 52,137
-real queries (x86_64 container, 2026-10-25):
-
-| | picoguard | numa v0.25.0 (another small DNS blocker) |
-|---|---|---|
-| Steady memory (RSS) | 16.2 MB | 45.3 MB |
-| Peak memory | 16.3 MB | 58.5 MB |
-| CPU for the replay | 8.4 s | 66.1 s |
-
-These are v0.1.0 figures. A later change keeps each cache entry in one allocation, which saves
-up to about 5 MB with a full cache, depending on the run.
-
-For a rough idea, AdGuard Home v0.107.79 with only the AdGuard DNS filter was seen at 80–93 MB in
-everyday use (a different workload, so not a benchmark). Details and method:
-[docs/benchmarks.md](docs/benchmarks.md).
-
-## Replacing AdGuard Home
-
-What stays the same:
-
-- The block and allow decisions on the same lists. This was checked on 16 popular lists and
-  13.5 million queries against AdGuard's own engine, with zero differences.
-- Blocked names get `0.0.0.0` / `::` like AdGuard Home's default blocking mode. CNAME targets and
-  answer addresses are checked too (this catches CNAME cloaking).
-- Encrypted upstreams (DoH, DoT) with several servers, a cache, local names via your router, and a
-  status page with the query log and a pause button.
-
-Move your settings from `AdGuardHome.yaml` to `/etc/picoguard/picoguard.toml`:
-
-| AdGuard Home | picoguard |
-|---|---|
-| `filters` | `[[lists]]` with `url` |
-| `whitelist_filters` | `[[allowlists]]` |
-| `user_rules` | `rules = [...]` |
-| `upstream_dns` | `[upstream] servers` |
-| `local_ptr_upstreams`, private domains | `[local] resolver` |
-
-Not included: DHCP (your router does it), serving DoH/DoT to your devices, per-client settings,
-parental control, query log on disk (the statistics are saved, the log is not), DNSSEC validation,
-editing the other settings from the web page (edit the TOML file). Blocked services use AdGuard's catalog from its HostlistsRegistry,
-downloaded at run time and never shipped with picoguard.
-
-For redundancy, run two picoguard instances (for example two containers, or a board and a
-container) and give both addresses to your router as primary and secondary DNS.
+**What no DNS blocker can do:** remove ads that come from the same address as the content, such as
+YouTube video ads.
 
 ## Features
 
-- DNS on UDP and TCP port 53, for all record types.
-- Encrypted upstreams: DoH and DoT, load balanced with failover, bootstrapped from fixed IPs. On
-  CPUs without hardware AES it prefers ChaCha20-Poly1305.
-- Lists download on a schedule with ETag / If-Modified-Since, and a new list takes effect without
-  a restart. A failed download, a list that is too big, or a list that blocks everything keeps the
-  last good copy.
-- Status page: totals and list status for everyone on the LAN; query log, top lists, upstream
-  servers (answers, failures, average time) and pause only with the password. Block or Allow a
-  name from the query log (saved on the device, beside the config file, never in it), and Check a
-  name: which list and rule decide it. Change the upstream servers and the cache from the
-  Settings tab, and add, turn off, remove and reschedule lists from the Lists tab; they apply at
-  once, without a restart, and are saved the same way. A list that would pass the memory budget
-  (`[limits] memory_mb`) is refused before it is used.
-- DNS rewrites: answer a name (or every name under it) with your own addresses or with another
-  name's addresses, also for names under your local domains. SafeSearch: one switch forces safe
-  search on Google, Bing and DuckDuckGo and restricted mode on YouTube. Both from the config file
-  or the Settings tab.
-- Blocked services: switch off a whole service (TikTok, YouTube, a game, ...) from the Settings
-  tab or the config file; picoguard blocks every name it uses, from AdGuard's catalog of services,
-  downloaded at run time and refreshed daily.
-- The status page shows the version and, once a day, whether a newer release exists, and installs
-  it with one click: the release is checked against a built-in signature key, a small root
-  installer swaps the binary, and the old version comes back if the new one does not answer DNS.
-  Turn the check and the button off with `[update] check = false`.
-- Statistics that last: the chart shows 24 hours, 7, 30 or 90 days, counted in your time zone. The
-  counters, history, top lists and upstream tallies are saved to `stats.json`, so a restart or an
-  update keeps them, and "Clear statistics" and "Clear query log" start again. The query log is in
-  memory only.
-- Almost no disk writes: the routine writes are the last good copy of a list, only when it
-  changed, and `stats.json`, at most once an hour and only when the statistics changed (plus once
-  when picoguard stops). Both can be turned off. Changes made on the status page are written only
-  when you make them.
-- Hardened service: its own system user, port 53 as the only privilege, and a systemd sandbox.
-- Static binaries for ARMv7, ARM64 and x86_64 Linux. One TOML file for all settings.
+- **Status page** with a chart, top domains and clients, and a query log you can search. Block or
+  allow a name with one click, ask why a name is blocked, or pause blocking for a while.
+- **Catches disguised trackers.** It also checks where a name leads (CNAME and address), and keeps
+  Firefox and iCloud Private Relay from going around it.
+- **Blocks whole services** such as TikTok or a game, and forces SafeSearch, with one switch each.
+- **Encrypted DNS** (DoH and DoT) to several servers, with failover and a cache.
+- **Your own names**, such as `nas.lan`, and the device names your router knows.
+- **Any common list format:** AdGuard, hosts, plain domains, wildcards, dnsmasq and RPZ.
+- **Safe updates.** Releases are signed and checked. A bad list or a failed download never replaces
+  a good one.
+- **Kind to SD cards.** It writes a list only when it changed, and statistics at most once an hour.
+- **Locked down.** It runs as its own user, with port 53 as its only extra right.
+
+Not included: DHCP, settings per device, parental control, DNSSEC validation, a query log on disk,
+and serving DoH or DoT to your devices.
+
+## Screenshots
+
+| Query log | Lists and rules |
+|---|---|
+| ![The query log with search and filters](https://raw.githubusercontent.com/risan/picoguard/main/assets/query-log.webp) | ![Block lists, your own rules and the domain check](https://raw.githubusercontent.com/risan/picoguard/main/assets/lists.webp) |
+
+## Memory and speed
+
+The same lists (about 450,000 rules) and the same 52,137 queries on x86_64:
+
+| | picoguard | numa v0.25.0, another small DNS blocker |
+|---|---|---|
+| Memory | 16 MB | 45 MB |
+| Peak memory | 16 MB | 59 MB |
+| CPU time | 8 s | 66 s |
+
+These numbers are from v0.1.0. AdGuard Home used 80 to 93 MB in everyday use in one home, with only
+its default list; that was not a controlled test. How we measured: [benchmarks](docs/benchmarks.md).
+
+## Coming from AdGuard Home
+
+On the same lists you get the same decisions: 16 popular lists and 13.5 million queries showed no
+difference. [Move from AdGuard Home](docs/adguard-home.md) shows where each setting goes, and the
+few cases where picoguard differs on purpose.
 
 ## Documentation
 
-- [docs/install.md](docs/install.md): the three install paths, a manual install, pointing your
-  network at picoguard, making the SD card last, troubleshooting.
-- [docs/configuration.md](docs/configuration.md): every config key, the list formats, and which
-  lists fit 256 MB, 512 MB and 1 GB.
-- [docs/benchmarks.md](docs/benchmarks.md): measurements and method.
-- [docs/releasing.md](docs/releasing.md): how a release is made and signed. The release public key
-  (`dist/release-key.der`) has the SHA-256 fingerprint
-  `5724aad59c1a5c73be060aaffe293b0b56e5092b71ebb0073e19b1c4238656cf`.
-- [dist/](dist/): example config, systemd unit, OpenRC script, Docker config.
-- [tools/README.md](tools/README.md): the AdGuard Home oracle tools behind the compatibility tests.
+- [Install](docs/install.md): every install path, updates, router setup, SD cards, troubleshooting
+- [Configuration](docs/configuration.md): every setting, the list formats and the API
+- [Move from AdGuard Home](docs/adguard-home.md)
+- [Benchmarks](docs/benchmarks.md)
+- [Releasing](docs/releasing.md): how releases are built and signed. The SHA-256 fingerprint of the
+  release key is `5724aad59c1a5c73be060aaffe293b0b56e5092b71ebb0073e19b1c4238656cf`
 
-## Status
-
-Version 0.9.0 is released. Measured on x86_64 so far; numbers from a real ARM board
-are still to come.
-
-## Known differences from AdGuard Home
-
-picoguard makes the same block/pass decision as AdGuard Home v0.107.79 on the same lists
-(checked against the AdGuard Home binary, see `tools/README.md`), with these exceptions. The
-first four are on purpose, for safety on a small board.
-
-- A hosts line with a real address (`203.0.113.7 name`) in a downloaded list (`url`) blocks the
-  name like `0.0.0.0 name` instead of answering with that address, so a compromised list cannot
-  redirect names. AdGuard Home answers with the address. Set `allow_redirects = true` on the list
-  to get that back; lists with `path` and the `rules` key always answer with the address.
-- A list in `[[lists]]` that blocks any of three made-up names (`||*^`, `/./`) is refused and the
-  last good copy stays; AdGuard Home would install it and block everything.
-- A list with more than `max_rules` rules (default 1.5 million) or more slow rules than
-  `slow_rule_budget` allows is refused and the last good copy stays. AdGuard Home has no limit.
-- Wildcard, dnsmasq and RPZ files are read by what their format means. AdGuard Home reads every
-  file as adblock syntax and so blocks much less with them (nothing at all with dnsmasq and RPZ
-  files). Adblock-format lists, the common case, give the same result in both.
-- Overlapping `$badfilter` rules. urlfilter v0.23.4 brings a rule back when two badfilter
-  rules match the same name, so the badfilter stops working. picoguard disables every
-  targeted rule.
-- `$denyallow=name.*` (a top-level-domain wildcard) checks the suffix against a short built-in
-  list of public suffixes, where urlfilter uses the full ICANN list.
-- `$dnsrewrite` and `$respgeo` rules are counted and ignored, and `$client` / `$ctag` rules
-  match as for a client without a name or tag (restrictions with `~` apply, permitted values
-  never do).
-- IP addresses of a host rule that appears on several lines of one list are answered grouped
-  by address, not in line order.
-- Non-ASCII input names are compared after lowercase only. Go folds case with the Unicode
-  simple folding table (`σ` and `ς`, `ſ` and `s` match each other in a `(?i)` rule); picoguard
-  does not. DNS names arrive as ASCII (punycode), so this only affects rules written in Unicode.
+To work on picoguard, install Rust and run `scripts/check.sh`. It runs every check and test.
 
 ## License
 
-Licensed under either of
-
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
-- MIT license ([LICENSE-MIT](LICENSE-MIT))
-
-at your option.
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), your choice. picoguard is not connected to
+AdGuard. The blocklists belong to their authors and are downloaded when picoguard runs.

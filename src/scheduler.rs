@@ -29,7 +29,9 @@ use crate::lists::{Downloader, Limits, Refresh, RefreshError, Updated, Validator
 use crate::memory::{self, ListBytes, Memory};
 use crate::pipeline::Pipeline;
 use crate::policy::Policy;
-use crate::services::{self, MAX_SELECTED_RULES, ServiceList, Services, ServicesView, Wanted};
+use crate::services::{
+    self, MAX_SELECTED_RULES, ServiceList, ServiceSet, Services, ServicesView, Wanted,
+};
 use crate::settings::{
     self, ChangeError, ListRole, PageChange, PageList, SaveError, Saved, Settings,
 };
@@ -229,8 +231,7 @@ pub struct Explained {
     pub rule: String,
 }
 
-/// Where a list of the engine comes from, so explain can name it. The lists of the blocked
-/// services follow these in the engine.
+/// Where a list of the engine comes from, so explain can name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ListId {
     ConfigRules,
@@ -248,7 +249,7 @@ struct Assembly {
     /// can build the next engine without it.
     main: Vec<InForce>,
     allowlists: Vec<InForce>,
-    /// The lists of the blocked services in force, after `main` in the engine.
+    /// The lists of the blocked services in force.
     services: Vec<ServiceList>,
     /// The page lists in force; `None` for a side without rules.
     block: Option<Arc<CompiledList>>,
@@ -317,19 +318,21 @@ impl Assembly {
         services: &[ServiceList],
         worker: &CompileWorker,
     ) -> Result<Engine, CompileError> {
-        let main: Vec<Arc<CompiledList>> = main
-            .iter()
-            .map(|(_, list)| Arc::clone(list))
-            .chain(services.iter().map(|service| Arc::clone(&service.list)))
-            .collect();
+        let main: Vec<Arc<CompiledList>> = main.iter().map(|(_, list)| Arc::clone(list)).collect();
         let allow = allowlists
             .iter()
             .map(|(_, list)| Arc::clone(list))
             .collect();
+        let services = services
+            .iter()
+            .map(|service| Arc::clone(&service.list))
+            .collect();
         let (page_block, page_allow) = self.page_lists();
 
         worker
-            .run(move || Engine::new(main, allow).with_pinned(page_block, page_allow))
+            .run(move || {
+                Engine::with_services(main, allow, services).with_pinned(page_block, page_allow)
+            })
             .await
     }
 }
@@ -518,14 +521,15 @@ impl ListControl {
     /// on downloads the catalog once and compiles the services that have no list yet, within
     /// the room the memory budget leaves while the lists in force are held, and the new set
     /// must fit with the others and a cache of `cache_max_bytes`, the cache of the same change
-    /// (plan D8); one switched off drops its list. Nothing is in force before
-    /// `put_services_in_force`. The caller holds the settings and admission locks.
+    /// (plan D8); one switched off drops its list. A service switched on that has no usable
+    /// rules refuses the change. Nothing is in force before `put_services_in_force`. The caller
+    /// holds the settings and admission locks.
     pub(crate) async fn prepare_services(
         &self,
         old: &[String],
         new: &[String],
         cache_max_bytes: usize,
-    ) -> Result<Vec<ServiceList>, ChangeError> {
+    ) -> Result<ServiceSet, ChangeError> {
         let added: Vec<&String> = new.iter().filter(|id| !old.contains(id)).collect();
         let unknown = |state: &services::State| {
             let index = state.index.as_ref()?;
@@ -546,14 +550,17 @@ impl ListControl {
             .filter_map(|id| in_force.iter().find(|list| *list.id == **id).cloned())
             .collect();
         drop(in_force);
-        let wanted = if added.is_empty() {
+        let missing: Vec<String> = if added.is_empty() {
             Vec::new()
         } else {
-            let missing: Vec<String> = new
-                .iter()
+            new.iter()
                 .filter(|id| !kept.iter().any(|list| *list.id == ***id))
                 .cloned()
-                .collect();
+                .collect()
+        };
+        let wanted = if missing.is_empty() {
+            Vec::new()
+        } else {
             let wanted = self.services.fetch(&missing).await.map_err(|error| {
                 ChangeError::Unavailable(format!(
                     "could not download the catalog of the blocked services: {error}"
@@ -566,7 +573,34 @@ impl ListControl {
             wanted
         };
 
-        self.compile_services(kept, wanted, cache_max_bytes).await
+        let mut set = self.compile_services(kept, wanted, cache_max_bytes).await?;
+        let has_list = |id: &str| set.lists.iter().any(|list| *list.id == *id);
+        if let Some(id) = added.iter().find(|id| !has_list(id)) {
+            if let Some(worker) = self.services.worker() {
+                worker.discard(set.lists);
+            }
+
+            return Err(ChangeError::Unavailable(format!(
+                "the catalog has no usable rules for {id}"
+            )));
+        }
+
+        // A service that was not looked up now stays as it was.
+        let before = self.services.state.lock().unwrap().unavailable.clone();
+        let unavailable = new
+            .iter()
+            .filter(|id| {
+                if missing.contains(id) {
+                    !has_list(id)
+                } else {
+                    before.contains(id)
+                }
+            })
+            .cloned()
+            .collect();
+        set.unavailable = unavailable;
+
+        Ok(set)
     }
 
     /// `kept` and the lists of `wanted`, each compiled within the room the budget leaves while
@@ -575,14 +609,15 @@ impl ListControl {
     /// `cache_max_bytes` in place of the cache in force it must fit the budget in place of the
     /// services in force, unless that leaves the estimate no higher than now; else the reason.
     /// A service that does not compile (it blocks a canary name) refuses the whole set, so a
-    /// refresh never drops a service that stays switched on. The caller holds the admission
-    /// lock.
+    /// refresh never drops a service that stays switched on. One whose rules compile to nothing
+    /// keeps the list it has in force, if any, and is named as unavailable.
+    /// The caller holds the admission lock.
     async fn compile_services(
         &self,
         kept: Vec<ServiceList>,
         wanted: Vec<Wanted>,
         cache_max_bytes: usize,
-    ) -> Result<Vec<ServiceList>, ChangeError> {
+    ) -> Result<ServiceSet, ChangeError> {
         let Some(worker) = self.services.worker() else {
             return Err(ChangeError::Unavailable(
                 "the blocked services are not running".to_string(),
@@ -594,22 +629,32 @@ impl ListControl {
                 .iter()
                 .map(|(_, _, rules)| rules.lines().count())
                 .sum::<usize>();
-        if rules > MAX_SELECTED_RULES {
-            return Err(ChangeError::Invalid(format!(
+        let over_the_cap = |rules: usize| {
+            ChangeError::Invalid(format!(
                 "the services switched on would hold {rules} rules, more than {MAX_SELECTED_RULES}"
-            )));
+            ))
+        };
+        if rules > MAX_SELECTED_RULES {
+            return Err(over_the_cap(rules));
         }
 
         let fixed = self.fixed_bytes;
         let cache = self.cache_max_bytes.load(Ordering::Relaxed);
         let mut held = self.list_bytes();
         let mut lists = kept;
+        let mut unavailable = Vec::new();
         for (id, name, rules) in wanted {
             let left = self
                 .budget_bytes
                 .saturating_sub(memory::steady_bytes(fixed, cache, &held));
             let count = rules.lines().count();
             match services::compile(worker, rules, left).await {
+                Ok(compiled) if compiled.list.rule_count() == 0 => {
+                    let in_force = &self.assembly.lock().await.services;
+                    lists.extend(in_force.iter().find(|list| list.id == id).cloned());
+                    unavailable.push(id.into_string());
+                }
+
                 Ok(compiled) => {
                     let list = ServiceList {
                         id,
@@ -642,6 +687,14 @@ impl ListControl {
             }
         }
 
+        // A list kept in place of an unusable one may hold more rules than the catalog had.
+        let rules = lists.iter().map(|list| list.rules).sum();
+        if rules > MAX_SELECTED_RULES {
+            worker.discard(lists);
+
+            return Err(over_the_cap(rules));
+        }
+
         let mut after = self.list_bytes();
         *after.last_mut().expect("the services are counted last") = group_bytes(&lists);
         let estimate = memory::estimate(fixed, cache_max_bytes, &after);
@@ -660,18 +713,19 @@ impl ListControl {
             )));
         }
 
-        Ok(lists)
+        Ok(ServiceSet { lists, unavailable })
     }
 
-    /// Puts `lists` in force as the blocked services `selection`, and frees the lists they
+    /// Puts `set` in force as the blocked services `selection`, and frees the lists they
     /// replace off the DNS thread. `downloaded`: the catalog was read for them now. The caller
     /// holds the admission lock.
     pub(crate) async fn put_services_in_force(
         &self,
-        lists: Vec<ServiceList>,
+        set: ServiceSet,
         selection: Vec<String>,
         downloaded: bool,
     ) {
+        let ServiceSet { lists, unavailable } = set;
         let Some(worker) = self.services.worker() else {
             return;
         };
@@ -685,7 +739,7 @@ impl ListControl {
             Ok(engine) => {
                 let old_engine = self.policy.swap_engine(Arc::new(engine));
                 let old_lists = std::mem::replace(&mut assembly.services, lists);
-                self.services_in_force(bytes, selection, downloaded);
+                self.services_in_force(bytes, selection, unavailable, downloaded);
 
                 (Some(old_engine), old_lists)
             }
@@ -713,10 +767,10 @@ impl ListControl {
             return;
         }
 
-        let mut unavailable = Vec::new();
+        let mut missing = Vec::new();
         let refreshed = match self.services.fetch(&selection).await {
             Ok(wanted) => {
-                unavailable = selection
+                missing = selection
                     .iter()
                     .filter(|id| !wanted.iter().any(|(wanted_id, _, _)| **wanted_id == **id))
                     .cloned()
@@ -727,7 +781,7 @@ impl ListControl {
                     .await
                     .services
                     .iter()
-                    .filter(|list| unavailable.iter().any(|id| **id == *list.id))
+                    .filter(|list| missing.iter().any(|id| **id == *list.id))
                     .cloned()
                     .collect();
 
@@ -745,7 +799,14 @@ impl ListControl {
         };
 
         match refreshed {
-            Ok(lists) => {
+            Ok(mut set) => {
+                set.unavailable.extend(missing);
+                if !set.unavailable.is_empty() {
+                    let reason = services::no_usable_rules(&set.unavailable);
+                    log::warn!("blocked services: {reason}");
+                }
+
+                let lists = &set.lists;
                 let in_force = self.assembly.lock().await;
                 let same = in_force.services.len() == lists.len()
                     && in_force.services.iter().all(|old| {
@@ -756,23 +817,14 @@ impl ListControl {
                 drop(in_force);
 
                 if same {
-                    self.services_checked();
+                    self.services_checked(set.unavailable);
                     if let Some(worker) = self.services.worker() {
-                        worker.discard(lists);
+                        worker.discard(set.lists);
                         let _ = worker.run(|| ()).await;
                     }
                 } else {
                     log::info!("blocked services: {} lists", lists.len());
-                    self.put_services_in_force(lists, selection, true).await;
-                }
-
-                if !unavailable.is_empty() {
-                    let message = format!(
-                        "the catalog has no usable rules for {}; a list already in force stays",
-                        unavailable.join(", ")
-                    );
-                    log::warn!("blocked services: {message}");
-                    self.services.state.lock().unwrap().error = Some(message);
+                    self.put_services_in_force(set, selection, true).await;
                 }
             }
 
@@ -794,7 +846,13 @@ impl ListControl {
     }
 
     /// The lists of the blocked services `selection`, which count `bytes`, are in force.
-    fn services_in_force(&self, bytes: ListBytes, selection: Vec<String>, downloaded: bool) {
+    fn services_in_force(
+        &self,
+        bytes: ListBytes,
+        selection: Vec<String>,
+        unavailable: Vec<String>,
+        downloaded: bool,
+    ) {
         let mut state = self.services.state.lock().unwrap();
         state.bytes = bytes;
         state.next_check = if selection.is_empty() {
@@ -807,12 +865,14 @@ impl ListControl {
             state.next_check.or_else(|| Some(Instant::now()))
         };
         state.selection = selection;
+        state.unavailable = unavailable;
     }
 
     /// The catalog was read and its lists are in force: the next check is a refresh interval
     /// away.
-    fn services_checked(&self) {
+    fn services_checked(&self, unavailable: Vec<String>) {
         let mut state = self.services.state.lock().unwrap();
+        state.unavailable = unavailable;
         state.failures = 0;
         state.next_check = Some(Instant::now() + jittered(self.services.interval));
     }
@@ -837,13 +897,11 @@ impl ListControl {
         let list = match explanation.side {
             Side::PinnedAllow | Side::PinnedBlock => "your rules".to_string(),
             Side::Allowlists => self.list_name(assembly.allowlists.get(at).map(|(id, _)| id)),
-            Side::Main => match assembly.main.get(at) {
-                Some((id, _)) => self.list_name(Some(id)),
-                None => assembly
-                    .services
-                    .get(at - assembly.main.len())
-                    .map_or_else(String::new, |service| service.label.clone()),
-            },
+            Side::Main => self.list_name(assembly.main.get(at).map(|(id, _)| id)),
+            Side::Services => assembly
+                .services
+                .get(at)
+                .map_or_else(String::new, |service| service.label.clone()),
         };
 
         Some(Explained {

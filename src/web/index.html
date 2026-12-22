@@ -172,7 +172,7 @@ td.name, td.who { overflow-wrap: anywhere; }
 #queries td.name { min-width: 12rem; white-space: normal; }
 #queries td.who { white-space: normal; }
 #queries td { padding-top: 5px; padding-bottom: 5px; }
-#queries td:last-child { text-align: right; }
+#queries td:last-child, #rule-table td:last-child { text-align: right; }
 .filters { margin-bottom: 12px; }
 #log-more { margin-top: 12px; }
 #queries tr:hover td { background: var(--sunk); }
@@ -252,6 +252,9 @@ td.name, td.who { overflow-wrap: anywhere; }
   #list-table td.switch-cell { order: -1; }
   #list-table td.err { flex-basis: 100%; color: var(--bad); }
   #list-table td:last-child { margin-left: auto; }
+  #list-table td.rules::after { content: " rules"; }
+  #rule-form input { flex-basis: 100%; }
+  #rule-form button { flex: 1; }
 }
 @media (pointer: coarse) {
   button, input, select, button.sm { height: 40px; }
@@ -516,7 +519,7 @@ td.name, td.who { overflow-wrap: anywhere; }
         <div class="tools"><button id="safe_search-reset" class="ghost sm" data-reset="safe_search" hidden>Reset to config file</button></div>
       </div>
       <label class="toggle"><input id="safe-search" class="switch" type="checkbox">
-        <span>Force SafeSearch <small>Google, Bing and DuckDuckGo show only safe results, and YouTube uses Restricted Mode. Off while blocking is paused.</small></span></label>
+        <span>Force SafeSearch <small>Google, Bing, DuckDuckGo, Ecosia and Pixabay show only safe results, and YouTube uses Restricted Mode. Off while blocking is paused.</small></span></label>
       <p id="safe_search-note" class="err" role="alert" hidden></p>
     </section>
 
@@ -1180,7 +1183,7 @@ function showMemory(m) {
 
 // A card is left alone by the refresh while it is edited (true) and until that is saved ("saving").
 const editing = { upstream: false, cache: false, rewrites: false, safe_search: false, services: false, stats: false };
-// Counts the edits of a card, so the answer to a save does not undo what was typed since.
+// Counts the edits of a card, so the answer to an older save is told apart.
 const edits = { upstream: 0, cache: 0, rewrites: 0, safe_search: 0, services: 0, stats: 0 };
 
 function edited(key) {
@@ -1194,8 +1197,9 @@ let rewrites = [];
 let chosen = new Set();
 let catalog = [];
 let catalogAt = null;
-// The list of services changes once a day at most, so a page reads it until it is there.
-let catalogDone = false;
+// The list of services changes once a day at most: once it is there, it is read again each minute.
+const CATALOG_REFRESH_MS = 60000;
+let catalogReadAt = 0;
 const timers = {};
 
 // Several changes in a row are saved once, when they stop.
@@ -1263,16 +1267,16 @@ function showSaving(saving) {
 
 // The catalog is read on the first visit of the Settings tab, not before.
 async function loadServices() {
-  if (catalogDone) {
+  if (Date.now() - catalogReadAt < CATALOG_REFRESH_MS) {
     return;
   }
 
   const v = await api("/api/services");
   const state = $("services-state");
-  catalogDone = Boolean(v.loaded_at) && !v.loading && !v.error;
+  catalogReadAt = v.loaded_at && !v.loading && !v.error ? Date.now() : 0;
   state.className = v.error ? "err" : "empty";
   state.textContent = v.loading ? "Loading the list of services\u2026"
-    : v.error ? "The list of services could not be downloaded: " + v.error
+    : v.error ? (v.unavailable.length ? "" : "The list of services could not be downloaded: ") + v.error
     : v.loaded_at ? "List of services downloaded " + when(v.loaded_at) + "." : "";
 
   if (catalogAt !== v.loaded_at || catalog.length !== v.services.length) {
@@ -1352,14 +1356,26 @@ function showServers() {
 // Every change is saved at once; `value` null goes back to the config file. A refused change
 // shows why in its card, and the next refresh puts the card back as it is saved.
 function saveSetting(key, value, done) {
+  clearTimeout(timers[key]);
   edited(key);
   editing[key] = "saving";
   const revision = edits[key];
-  const settle = () => {
-    editing[key] = edits[key] !== revision;
+  // The answer to a save that a newer edit replaced changes nothing here: the card shows the newer
+  // one, and the next refresh what is in force.
+  const settled = () => {
+    if (edits[key] !== revision) {
+      return false;
+    }
+
+    editing[key] = false;
+
+    return true;
   };
   act("/api/settings", { [key]: value }, (data) => {
-    settle();
+    if (!settled()) {
+      return;
+    }
+
     note(key, "");
     showSettings(data);
     toast(LABELS[key] + (value === null ? ": back to the config file" : ": saved"));
@@ -1368,8 +1384,9 @@ function saveSetting(key, value, done) {
       done();
     }
   }, (message) => {
-    settle();
-    note(key, "Not saved: " + message);
+    if (settled()) {
+      note(key, "Not saved: " + message);
+    }
   });
 }
 
@@ -1384,7 +1401,7 @@ function saveCache() {
 }
 
 function showExplain(data) {
-  const lines = [["Domain", data.name], ["Decision", el("span", data.decision, "pill d-" + data.decision)]];
+  const lines = [["Domain", data.name], ["Decision", el("span", data.decision === "none" ? "not blocked" : data.decision, "pill d-" + data.decision)]];
 
   if (data.decision === "none") {
     lines.push(["Rule", "No list or rule matches this name. It can still be blocked when its answer leads to a blocked name or address."]);
@@ -2067,7 +2084,7 @@ $("service-groups").addEventListener("change", (event) => {
   edited("services");
   chosen[event.target.checked ? "add" : "delete"](event.target.value);
   showServicesCount();
-  saveSoon("services", () => saveSetting("services", [...chosen]));
+  saveSoon("services", () => saveSetting("services", [...chosen], () => { catalogReadAt = 0; }));
 });
 $("check-form").addEventListener("submit", (event) => {
   event.preventDefault();

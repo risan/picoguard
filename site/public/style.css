@@ -47,7 +47,7 @@ code { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; 
 .hero { background: var(--sky); color: var(--sky-ink); overflow: clip; }
 .pitch { padding: clamp(20px, 3.200vw, 44px) var(--gutter) 0; }
 .lead { max-width: 60ch; margin-top: 18px; font-size: clamp(18px, 1.500vw, 21px); }
-.install { max-width: 860px; margin-top: 26px; }
+.install { max-width: 920px; margin-top: 26px; }
 .tabs { display: flex; gap: 4px; }
 .tabs button { min-height: 44px; padding: 0 16px; font: inherit; font-size: 15px; font-weight: 600; color: inherit;
   background: none; border: 0; border-radius: 4px 4px 0 0; cursor: pointer; }
@@ -79,6 +79,10 @@ code { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; 
 .lane { position: absolute; inset: auto 0 9px; height: 36px; }
 .tag { position: absolute; bottom: 0; padding: 6px 12px; font-size: 15px; font-weight: 600; line-height: 24px; white-space: nowrap;
   color: #17181c; background: #fff; border-radius: 3px; will-change: transform; }
+/* Where the names stand when nothing may move. */
+.lane:not(.moving) .tag:nth-child(1) { left: 34%; }
+.lane:not(.moving) .tag:nth-child(2) { left: 49%; }
+.lane:not(.moving) .tag:nth-child(3) { left: 80%; }
 .tag.bad { color: #fff; background: var(--red); text-decoration: line-through; text-decoration-thickness: 2px; }
 
 .band { padding: clamp(48px, 6.500vw, 96px) var(--gutter); }
@@ -108,6 +112,8 @@ figcaption strong { font-size: 21px; color: var(--ink); }
 details { border-top: 1px solid var(--line); }
 summary { padding: 16px 0; font-size: 19px; font-weight: 700; cursor: pointer; }
 details p { max-width: 74ch; padding: 0 0 20px; color: var(--soft); }
+.missing { display: grid; justify-items: center; align-content: center; gap: 20px; min-height: 100vh; padding: 24px; text-align: center;
+  background: var(--sky); color: var(--sky-ink); }
 footer { display: grid; gap: 16px; padding: 40px var(--gutter) 48px; background: var(--sky); color: var(--sky-ink); font-size: 16px; }
 footer nav { display: flex; flex-wrap: wrap; gap: 6px 26px; }
 footer nav a { padding: 6px 0; }
@@ -119,6 +125,8 @@ footer nav a { padding: 6px 0; }
   .scene { height: 240px; }
   .post { left: 66%; }
   .tag { padding: 6px 9px; font-size: 13px; }
+  .lane:not(.moving) .tag:nth-child(1) { display: none; }
+  .lane:not(.moving) .tag:nth-child(2) { left: 22%; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

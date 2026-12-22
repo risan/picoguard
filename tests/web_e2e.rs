@@ -4815,6 +4815,40 @@ async fn blocked_services_are_switched_on_and_off_and_reset_from_the_page() {
 }
 
 #[tokio::test]
+async fn a_service_judges_the_name_asked_and_not_the_answer_and_an_allow_rule_beats_it() {
+    let (site, catalog, _upstream) = services_site(&[], day_long_timing(), |config| {
+        config.rules = vec!["@@||ok.chat.example^".to_string()].into();
+    })
+    .await;
+    // The upstream answers every name with 9.9.9.9.
+    catalog.serve(
+        CATALOG_PATH,
+        &CATALOG.replace("||chatcdn.example^", "||9.9.9.9^"),
+        None,
+    );
+    let reply = site
+        .send(post("/api/settings", "{\"services\": [\"chat\"]}"))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+
+    assert!(is_blocked(&site, "chat.example.").await);
+    assert!(!is_blocked(&site, "unrelated.example.").await);
+    assert!(!is_blocked(&site, "ok.chat.example.").await);
+    let explained = site
+        .send(get("/api/explain?name=ok.chat.example"))
+        .await
+        .json();
+    assert_eq!(explained["decision"], "allowed");
+    assert_eq!(explained["list"], "config rules");
+
+    let reply = site
+        .send(post("/api/rules", &rule_body("chat.example", "allow")))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(!is_blocked(&site, "chat.example.").await);
+}
+
+#[tokio::test]
 async fn services_from_the_config_file_are_loaded_once_at_start_and_pause_turns_them_off() {
     let (site, catalog, _upstream) = {
         let catalog_delay = Duration::from_millis(300);
@@ -4974,6 +5008,119 @@ async fn a_service_grown_over_the_rule_cap_keeps_its_list() {
     assert!(grown.contains("video2000.example"));
 
     assert_video_stays_blocked_after(&grown).await;
+}
+
+#[tokio::test]
+async fn a_service_whose_rules_compile_to_nothing_keeps_its_list() {
+    let unusable = CATALOG.replace("||video.example^", "||video.example^$client=tv");
+
+    assert_video_stays_blocked_after(&unusable).await;
+}
+
+#[tokio::test]
+async fn a_service_with_only_dnsrewrite_rules_blocks_and_one_without_usable_rules_is_refused() {
+    let (site, catalog, _upstream) = services_site(&[], day_long_timing(), |_| {}).await;
+    catalog.serve(
+        CATALOG_PATH,
+        &CATALOG
+            .replace("||video.example^", "||video.example^$dnsrewrite=NXDOMAIN;;")
+            .replace("||games.example^", "||games.example^$client=tv"),
+        None,
+    );
+
+    let reply = site
+        .send(post("/api/settings", "{\"services\": [\"video\"]}"))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(is_blocked(&site, "video.example.").await);
+
+    let before = saved_settings(&site);
+    let reply = site
+        .send(post(
+            "/api/settings",
+            "{\"services\": [\"video\", \"games\"]}",
+        ))
+        .await;
+    assert_eq!(reply.status, 502, "{}", reply.body);
+    assert_eq!(
+        reply.json()["error"],
+        "the catalog has no usable rules for games"
+    );
+    assert_eq!(saved_settings(&site), before);
+    assert_eq!(switched_on(&loaded_services(&site).await), ["video"]);
+}
+
+#[tokio::test]
+async fn a_kept_service_list_counts_in_the_rule_cap_and_past_it_every_list_stays() {
+    let (site, catalog, _upstream) = services_site(&[], fast_timing(), |config| {
+        config.services.refresh_hours = 1;
+    })
+    .await;
+    catalog.serve(CATALOG_PATH, &catalog_of(11, 1000), None);
+    let reply = site
+        .send(post("/api/settings", &services_body(0..11)))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+
+    // 19,501 rules in the catalog, and 20,500 with the list that s10 keeps.
+    let unusable = "{\"blocked_services\": [{\"id\": \"s10\", \"name\": \"S10\", \"group\": \"g\", \
+                    \"rules\": [\"||r0.s10.example^$client=tv\"]}, ";
+    let grown = catalog_of(10, 1950).replacen("{\"blocked_services\": [", unusable, 1);
+    catalog.serve(CATALOG_PATH, &grown, None);
+    let services = wait_for_services_error_naming(&site, "20500").await;
+
+    assert_eq!(
+        services["error"],
+        "the services switched on would hold 20500 rules, more than 20000"
+    );
+    assert_eq!(switched_on(&services).len(), 11);
+    assert!(is_blocked(&site, "r999.s0.example.").await);
+    assert!(is_blocked(&site, "r999.s10.example.").await);
+    assert!(!is_blocked(&site, "r1949.s0.example.").await);
+}
+
+#[tokio::test]
+async fn a_service_stays_unavailable_until_its_rules_compile_or_it_is_switched_off() {
+    let catalog = ListServer::start().await;
+    let unusable = CATALOG.replace("||games.example^", "||games.example^$client=tv");
+    catalog.serve(CATALOG_PATH, &unusable, None);
+    let (site, _unused, _upstream) =
+        services_site(&["games", "missing"], day_long_timing(), |config| {
+            config.services.catalog_url = catalog.url(CATALOG_PATH);
+        })
+        .await;
+    let switch = async |ids: &str| {
+        let reply = site
+            .send(post("/api/settings", &format!("{{\"services\": {ids}}}")))
+            .await;
+        assert_eq!(reply.status, 200, "{}", reply.body);
+
+        site.send(get("/api/services")).await.json()
+    };
+    let services = wait_for_services_error_naming(&site, "games").await;
+    assert_eq!(
+        services["unavailable"],
+        serde_json::json!(["games", "missing"])
+    );
+
+    // Another service switched on reads the catalog again.
+    let services = switch("[\"games\", \"missing\", \"video\"]").await;
+    assert_eq!(
+        services["unavailable"],
+        serde_json::json!(["games", "missing"])
+    );
+    assert!(services["error"].as_str().unwrap().contains("games"));
+
+    let services = switch("[\"games\", \"video\"]").await;
+    assert_eq!(services["unavailable"], serde_json::json!(["games"]));
+    assert!(services["error"].as_str().unwrap().contains("games"));
+    assert!(!is_blocked(&site, "games.example.").await);
+
+    catalog.serve(CATALOG_PATH, CATALOG, None);
+    let services = switch("[\"games\", \"video\", \"chat\"]").await;
+    assert_eq!(services["unavailable"], serde_json::json!([]));
+    assert_eq!(services["error"], Value::Null);
+    assert!(is_blocked(&site, "games.example.").await);
 }
 
 #[tokio::test]

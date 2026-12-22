@@ -1,5 +1,5 @@
 //! The status page as source: what must hold for every version of it. `web_e2e` has the test
-//! that the server sends this exact text, and `scripts/test-page.mjs` runs the page's script.
+//! that the server sends this exact text.
 
 use std::collections::BTreeSet;
 
@@ -9,7 +9,7 @@ const PAGE: &str = include_str!("../src/web/index.html");
 const PAGE_BUDGET_BYTES: usize = 96 * 1024;
 
 /// Every text between `start` and the next `end`.
-fn between<'a>(start: &'a str, end: char) -> impl Iterator<Item = &'a str> {
+fn between(start: &str, end: char) -> impl Iterator<Item = &str> {
     PAGE.split(start)
         .skip(1)
         .filter_map(move |rest| rest.split(end).next())
