@@ -1856,8 +1856,8 @@ mod tests {
 
     use super::*;
     use crate::dns::test_util::{
-        OPT_BEFORE_ADDITIONALS_FIRST_START, OPT_BEFORE_ADDITIONALS_OPT_START, QuerySpec,
-        ResponseSpec, a, parse, response_with_opt_before_other_additionals, soa,
+        QuerySpec, ResponseSpec, a, parse, response_pointing_into_its_opt,
+        response_with_opt_before_other_additionals, soa,
     };
     use crate::dns::wire::{HEADER_LEN, skip_name};
     use crate::filter::engine::{CompiledList, Engine};
@@ -3687,15 +3687,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_record_pointing_into_the_upstream_opt_is_a_servfail_and_is_not_cached() {
-        let (address, _) = scripted_dns(|request| {
-            let mut reply = response_with_opt_before_other_additionals();
-            let second_start = OPT_BEFORE_ADDITIONALS_FIRST_START + 19;
-            reply[second_start] = 0xC0;
-            reply[second_start + 1] = OPT_BEFORE_ADDITIONALS_OPT_START as u8;
-
-            answering(request, reply)
-        })
-        .await;
+        let (address, _) =
+            scripted_dns(|request| answering(request, response_pointing_into_its_opt())).await;
         let pipeline =
             Pipeline::new(&config_for_upstream(address), Arc::new(Policy::new())).unwrap();
         let spec = edns_query("www.example.com.");
