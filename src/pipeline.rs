@@ -3535,6 +3535,35 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn an_edns_client_can_read_a_reply_that_had_bytes_after_its_last_record() {
+        let (address, _) = scripted_dns(|request| {
+            let spec = QuerySpec::new("www.example.com.", RecordType::A);
+            let reply = ResponseSpec {
+                answers: vec![a("www.example.com.", 300, Ipv4Addr::new(192, 0, 2, 1))],
+                ..ResponseSpec::default()
+            };
+            let mut bytes = answering(request, reply.bytes(&spec));
+            bytes.extend_from_slice(&[0xAB; 7]);
+
+            bytes
+        })
+        .await;
+        let pipeline =
+            Pipeline::new(&config_for_upstream(address), Arc::new(Policy::new())).unwrap();
+        let spec = edns_query("www.example.com.");
+
+        let first = answer_over_udp(&pipeline, &spec).await;
+        let mut hit = Vec::new();
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut hit), Quick::Replied);
+
+        for reply in [first, hit] {
+            let message = parse(&reply);
+            assert_eq!(message.answers.len(), 1);
+            assert_eq!(message.edns.unwrap().max_payload(), pipeline.udp_size);
+        }
+    }
+
     fn reply_with_extended_rcode(request: &[u8]) -> Vec<u8> {
         let spec = QuerySpec::new("ext.example.com.", RecordType::A);
         let mut reply = ResponseSpec {
