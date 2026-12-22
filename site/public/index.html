@@ -133,7 +133,7 @@
      "name": "How do updates work?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "If you used the Linux or Proxmox installer, press Update on the status page. The new version is checked first, and the old one comes back if the new one does not answer. With Docker, you build the image again."
+      "text": "If you used the Linux or Proxmox installer, sign in to the status page and press Update. The new version is checked first, and the old one comes back if the new one does not answer. With Docker, you build the image again."
      }
     },
     {
@@ -318,7 +318,7 @@
         <li><b>Take a break.</b> Pause blocking for five minutes, an hour or a day.</li>
         <li><b>Use your own names.</b> Reach your server at nas.lan, for example.</li>
         <li><b>Change lists and DNS servers.</b> No restart needed.</li>
-        <li><b>Update with one click</b> if you used the installer. The old version returns if the new one does not start well.</li>
+        <li><b>Update with one click</b> if you used the installer and set a password. The old version returns if the new one does not start well.</li>
       </ul>
     </div>
     <div class="screens">
@@ -362,7 +362,7 @@
         </div>
         <div role="tabpanel" id="p-linux" aria-labelledby="t-linux" data-name="Linux or Raspberry Pi"><div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div></div>
         <div role="tabpanel" id="p-proxmox" aria-labelledby="t-proxmox" data-name="Proxmox"><div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/proxmox-lxc.sh | bash</code><button type="button" class="copy">Copy</button></div><p class="fine">Run it on the Proxmox host. It makes a small container.</p></div>
-        <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" data-name="Docker"><div class="cmd"><code tabindex="0">git clone https://github.com/risan/picoguard &amp;&amp; cd picoguard &amp;&amp; cp dist/picoguard.docker.toml picoguard.toml &amp;&amp; docker compose run --rm --build picoguard --hash-password</code><button type="button" class="copy">Copy</button></div><p class="fine">It asks for a password for the status page and prints a line. <a href="https://github.com/risan/picoguard#docker">Put that line in the config and start picoguard</a>.</p></div>
+        <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" data-name="Docker"><div class="cmd"><code tabindex="0">git clone https://github.com/risan/picoguard &amp;&amp; cd picoguard &amp;&amp; cp dist/picoguard.docker.toml picoguard.toml &amp;&amp; docker compose run --rm --build picoguard --hash-password</code><button type="button" class="copy">Copy</button></div><p class="fine">It asks for a password for the status page and prints a line. <a href="https://github.com/risan/picoguard#docker">Put that line and the user name in the config, then start picoguard</a>.</p></div>
       </li>
       <li><h3>Tell your router</h3>
         <p>First give the device a fixed address in your router. If that address changes later, your home has no DNS. Then set it as the DNS server in the DHCP settings. Devices follow when they reconnect.</p>
@@ -394,7 +394,7 @@
       <details><summary>Who answers the names that are not blocked?</summary><p>The DNS servers you choose. The default ones are Cloudflare and Quad9, asked over an encrypted connection. They see those names, as any DNS server would.</p></details>
       <details><summary>Will it wear out my SD card?</summary><p>It writes very little. A blocklist is saved only when it changed, and statistics about once an hour and when picoguard stops.</p></details>
       <details><summary>What happens when the device is off?</summary><p>Names stop resolving, so websites do not load. For a backup, run a second picoguard on another device and give your router both addresses.</p></details>
-      <details><summary>How do updates work?</summary><p>If you used the Linux or Proxmox installer, press Update on the status page. The new version is checked first, and the old one comes back if the new one does not answer. With Docker, you build the image again.</p></details>
+      <details><summary>How do updates work?</summary><p>If you used the Linux or Proxmox installer, sign in to the status page and press Update. The new version is checked first, and the old one comes back if the new one does not answer. With Docker, you build the image again.</p></details>
       <details><summary>Is it really free?</summary><p>Yes. It is open source under the MIT or Apache 2.0 license. There is no paid version and no account.</p></details>
     </div>
   </section>

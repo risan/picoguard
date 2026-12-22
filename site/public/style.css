@@ -301,6 +301,7 @@ footer { padding-top: 56px; background: var(--pink); overflow: hidden; }
   .install ol, .hardware, .faq { grid-template-columns: minmax(0, 1fr); }
   .install li { padding-left: 0; padding-top: 64px; }
   .install li::before { top: 0; font-size: 52px; }
+  html:not(.playable) :is(.play, .tally), html:not(.tabbed) .tabs { display: none; }
   /* The table reads as one block for each row. */
   table { min-width: 0; }
   thead { display: none; }
@@ -318,5 +319,5 @@ html:not(.tabbed) [role=tabpanel]::before { content: attr(data-name); display: b
 .halt .fill, .halt .bed svg { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .seen .fill, .bed svg { animation: none; }
+  .seen .fill, .playable .bed svg { animation: none; }
 }

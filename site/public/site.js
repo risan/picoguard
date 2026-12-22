@@ -41,7 +41,11 @@ function openLinked(hash) {
 }
 
 // The click opens the tab first, so that the browser can then go to it.
-document.querySelectorAll('a[href^="#p-"]').forEach((link) => link.addEventListener("click", () => openLinked(link.hash)));
+document.querySelectorAll('a[href^="#p-"]').forEach((link) => link.addEventListener("click", (event) => {
+  if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    openLinked(link.hash);
+  }
+}));
 addEventListener("hashchange", () => openLinked(location.hash)?.scrollIntoView());
 openLinked(location.hash)?.scrollIntoView();
 

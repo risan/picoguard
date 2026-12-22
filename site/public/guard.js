@@ -449,8 +449,11 @@
     }
 
     if (encore) {
-      // One wave on request, while the animation is paused. Then it rests again.
-      if (!waiting.length && !trapUntil && !pico.talk && !tags.some((tag) => tag.live)) {
+      // One wave on request, while the animation is paused. It rests again when every name lies
+      // still and nothing else is left in the crowd: no shout, and no name on its way out.
+      const resting = tags.every((tag) => !tag.live && clock > tag.down) && crowd.childElementCount === tags.length;
+
+      if (resting && !waiting.length && !trapUntil && !pico.talk && !pico.y) {
         encore = false;
         update();
       }
@@ -502,14 +505,14 @@
     owed = Math.min(owed + now - last, STEP * 3);
     last = now;
 
-    while (owed >= STEP) {
+    // A step can end the show.
+    while (frame && owed >= STEP) {
       owed -= STEP;
       tick();
     }
 
     draw();
 
-    // The last step can have ended the show.
     if (frame) {
       frame = requestAnimationFrame(loop);
     }
@@ -538,7 +541,7 @@
 
     // The legs, the eyes and everything that is on its way out stop and go with the names.
     scene.getAnimations({ subtree: true }).forEach((animation) => (run ? animation.play() : animation.pause()));
-    document.documentElement.classList.toggle("halt", !playing);
+    document.documentElement.classList.toggle("halt", paused);
     $("rest").textContent = !playing ? "Play the animation" : "Pause the animation";
   }
 
@@ -589,7 +592,12 @@
       Object.assign(pointer, point(event));
     }
   });
-  ["pointerup", "pointercancel", "blur"].forEach((name) => addEventListener(name, () => { pointer = null; }));
+  ["pointerup", "pointercancel"].forEach((name) => addEventListener(name, (event) => {
+    if (pointer?.id === event.pointerId) {
+      pointer = null;
+    }
+  }));
+  addEventListener("blur", () => { pointer = null; });
 
   function poke() {
     encore = paused;
