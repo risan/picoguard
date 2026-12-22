@@ -111,7 +111,7 @@
       </figure>
       <figure>
         <figcaption><strong>AdGuard Home</strong> <span>80 to 93 MB, with its one default list</span></figcaption>
-        <svg viewBox="0 0 640 40" role="img" aria-label="80 to 93 of 256 squares are filled"><rect width="640" height="40" fill="url(#free)"/><rect width="200" height="40" fill="url(#used)"/><rect x="200" width="30" height="40" fill="url(#used)" opacity=".45"/></svg>
+        <svg viewBox="0 0 640 40" role="img" aria-label="80 to 93 of 256 squares are filled"><rect width="640" height="40" fill="url(#free)"/><rect width="200" height="40" fill="url(#used)"/><g opacity=".45"><rect x="200" width="30" height="40" fill="url(#used)"/><rect x="230" width="10" height="10" fill="url(#used)"/></g></svg>
       </figure>
     </div>
     <p class="note">The AdGuard Home figure was seen in everyday use in one home, not in a controlled test. The <a href="https://github.com/risan/picoguard/blob/main/docs/benchmarks.md">benchmarks</a> explain how picoguard was measured.</p>
@@ -126,7 +126,7 @@
       <div><dt>Disguised trackers</dt><dd>Some trackers borrow a name from the site you visit. picoguard also checks where that name leads.</dd></div>
       <div><dt>Whole services</dt><dd>Turn off TikTok, YouTube or a game for the whole house with one tick. SafeSearch is one switch.</dd></div>
     </dl>
-    <p class="versus"><b>2,606</b> names blocked with picoguard's default lists, <b>2,225</b> with the AdGuard Home default, in the same 52,137 DNS queries from a real home.</p>
+    <p class="versus"><b>2,606</b> names blocked with three of picoguard's four default lists, <b>2,225</b> with the AdGuard Home default, in the same 52,137 DNS queries from a real home.</p>
     <p class="note">DNS blocking has a limit: it cannot remove ads that come from the same address as the content. YouTube video ads are the best-known example. No DNS blocker can stop those.</p>
   </section>
 
@@ -150,7 +150,7 @@
     <ol class="steps">
       <li><h3>Run the installer</h3><p>Use the command <a href="#get">at the top of this page</a>. It picks the right file for your CPU, checks it, asks a few questions and starts the service.</p></li>
       <li><h3>Point your router at it</h3><p>In the DHCP settings of your router, set the DNS server to the address the installer printed. Devices follow when they reconnect.</p></li>
-      <li><h3>Open the status page</h3><p>Go to that address on port 8080 and sign in with the password the installer printed. Blocked names show up right away.</p></li>
+      <li><h3>Open the status page</h3><p>Go to that address on port 8080 and sign in with the password the installer printed. With Docker, <a href="https://github.com/risan/picoguard#docker">set one yourself</a> first.</p></li>
     </ol>
     <p><a class="button" href="https://github.com/risan/picoguard/blob/main/docs/install.md">Read the install guide</a></p>
   </section>
@@ -161,7 +161,7 @@
       <details open><summary>What hardware do I need?</summary><p>Any Linux device that stays on, with an x86_64, ARM64 or ARMv7 CPU and 256 MB of memory. A Raspberry Pi 2 or newer, an Orange Pi Zero, an old TV box with Armbian, a Proxmox container or a home server with Docker all work. The Raspberry Pi 1 and the first Zero do not.</p></details>
       <details><summary>How is it different from Pi-hole or AdGuard Home?</summary><p>It does one job in one small program. On the same lists it makes the same decisions as AdGuard Home, checked on 13.5 million queries. It has no DHCP server, no settings per device and no parental control. If you need those, AdGuard Home is the better choice.</p></details>
       <details><summary>Will it break websites?</summary><p>The default lists are chosen to avoid that, but no list is perfect. The query log shows what was blocked, and one click allows it again. You can also pause blocking for a few minutes to check.</p></details>
-      <details><summary>Does it see or send my browsing data?</summary><p>picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. Names that are not blocked go encrypted to the DNS servers you choose, such as Cloudflare or Quad9.</p></details>
+      <details><summary>Does it see or send my browsing data?</summary><p>picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. The statistics, with the most asked names and the busiest devices, are saved on the device, and you can turn that off. Names that are not blocked go to the DNS servers you choose. The default ones, Cloudflare and Quad9, are asked over an encrypted connection.</p></details>
       <details><summary>Will it wear out my SD card?</summary><p>It writes very little: a blocklist only when it changed, and its statistics at most once an hour. You can turn off both.</p></details>
       <details><summary>What happens when the device is off?</summary><p>Names stop resolving, so websites do not load. For a backup, run a second picoguard on another device and give your router both addresses.</p></details>
     </div>

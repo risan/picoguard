@@ -421,7 +421,7 @@ Forms of a server: `https://IP/path` (DoH by IP), `https://host/path` (DoH by na
 `bootstrap`), `tls://IP#name` (DoT), `udp://IP:port`, `tcp://IP:port`.
 
 - A query that fails is asked once more, on the next best server. So is a SERVFAIL or REFUSED when
-  there is another server; if that one fails, the client gets the first reply.
+  another server is up; if that one fails, the client gets the first reply.
 - A failed server is skipped for 1 second, doubling up to 60 while it keeps failing. Then one query
   tries it, and the others follow once it answers.
 - Over `udp://` a query without an answer is sent again after 0.5 and 1.5 seconds.
@@ -450,7 +450,7 @@ seconds. Loopback and public addresses are never looked up.
 
 Blocklists are `[[lists]]` tables. Allowlists (names that are never blocked) are
 `[[allowlists]]` with the same keys. If the file has no `[[lists]]` at all, picoguard uses the
-AdGuard DNS filter, HaGeZi Pro and HaGeZi Threat Intelligence mini. As soon as you write one
+AdGuard DNS filter, HaGeZi Pro, HaGeZi Threat Intelligence mini and URLhaus. As soon as you write one
 `[[lists]]`, only your lists are used. One `url` or `path` may appear once among the `[[lists]]`,
 and once among the `[[allowlists]]`.
 
@@ -574,8 +574,8 @@ block = ["tiktok", "youtube"]
   whose rules cannot be used (they would block nearly every name) keeps all the lists in force,
   shows why in `GET /api/services` `error`, and tries again later, with the same waits as a list.
 - A service that stays switched on but is missing from a refreshed catalog, or has no usable rules
-  there (over a cap, or no rule picoguard can use), keeps the list it had; `error` names it, and the
-  page lists it as on under "Unavailable" until it is switched off. A service with no list yet
+  there (over a cap, or no rule picoguard can use), keeps the list it had, and `error` names it. The
+  page lists one that is missing from the catalog under "Unavailable" until it is switched off. A service with no list yet
   stays unblocked, and `error` names it too.
 - Each service switched on is a list of its own, named "Blocked service: <name>": **Check a
   name** names it, a pause turns it off like every list, and an allowlist, an Allow from the page
@@ -738,8 +738,8 @@ stay "since the last clear" and are not per range.
 `GET /api/querylog?limit=50&search=phone&result=blocked` (signed-in only) returns the newest queries
 first. `limit` is 1 to 1000 (default 100). `search` keeps the queries whose domain, device name or IP
 address contains the text; upper and lower case are the same. `result` is `blocked` or `allowed`
-(everything that was not blocked). Both filters look through all the queries in memory
-(`web.query_log_entries`).
+(everything that was not blocked). Both filters look through the newest 1000 queries in
+memory.
 
 Two buttons clear, both signed-in only and both asking for confirmation:
 

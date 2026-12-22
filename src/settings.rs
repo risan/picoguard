@@ -10,6 +10,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::net::IpAddr;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -468,7 +469,7 @@ impl Saved {
         let replaces_unusable = self.error().is_some();
         let written = tokio::task::spawn_blocking(move || {
             if replaces_unusable {
-                keep_unusable(&dir);
+                keep_unusable(&dir)?;
             }
 
             atomic::write_file(&dir, FILE_NAME, &bytes, before_rename.as_deref())
@@ -771,43 +772,47 @@ fn upstream_in_force<'a>(
 
 /// Keeps the settings file that could not be used, which the next save replaces, under the
 /// first of its free names. The user may still repair it: a typo in a hand edit, or a file of
-/// a newer picoguard, would lose every rule and list of the page otherwise. A failure is only
-/// logged. Links and special files are not kept.
-fn keep_unusable(dir: &Path) {
+/// a newer picoguard, would lose every rule and list of the page otherwise. Where no hard link
+/// can be made (a file of another user, or a file system without links) it is renamed. An
+/// error stops the save. Links and special files are not kept.
+fn keep_unusable(dir: &Path) -> io::Result<()> {
     let path = dir.join(FILE_NAME);
-    if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
-        return;
+    let Ok(unusable) = fs::symlink_metadata(&path) else {
+        return Ok(());
+    };
+    if !unusable.is_file() {
+        return Ok(());
     }
 
-    let mut linked = Ok(());
     for number in 0..MAX_KEPT_FILES {
         let name = match number {
-            0 => format!("{FILE_NAME}.bad"),
-            _ => format!("{FILE_NAME}.bad.{number}"),
+            0 => dir.join(format!("{FILE_NAME}.bad")),
+            _ => dir.join(format!("{FILE_NAME}.bad.{number}")),
         };
-        linked = fs::hard_link(&path, dir.join(&name));
 
-        match &linked {
-            Ok(()) => {
-                log::warn!(
-                    "the settings that could not be used are kept as {}",
-                    dir.join(&name).display()
-                );
-
-                return;
+        match fs::symlink_metadata(&name) {
+            // Kept by an earlier save, which then failed.
+            Ok(kept) if (kept.dev(), kept.ino()) == (unusable.dev(), unusable.ino()) => {
+                return Ok(());
             }
 
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(_) => break,
+            Ok(_) => {}
+
+            Err(_) => {
+                fs::hard_link(&path, &name).or_else(|_| fs::rename(&path, &name))?;
+                log::warn!(
+                    "the settings that could not be used are kept as {}",
+                    name.display()
+                );
+
+                return Ok(());
+            }
         }
     }
 
-    if let Err(error) = linked {
-        log::warn!(
-            "cannot keep a copy of {}, which this save replaces: {error}",
-            path.display()
-        );
-    }
+    Err(io::Error::other(format!(
+        "delete the old {FILE_NAME}.bad files, there is no room for one more"
+    )))
 }
 
 /// Counts what is written to it, and keeps nothing.
@@ -1536,10 +1541,22 @@ mod tests {
             fs::write(dir.path().join(format!("settings.json.bad.{number}")), "").unwrap();
         }
 
+        // With no free name left the save is refused, and the file stays.
         let saved = bad_start("{one too many");
+        let error = saved.save(&Settings::default()).await.unwrap_err();
+        assert!(error.to_string().contains("settings.json.bad"), "{error}");
+        assert_eq!(read_file(FILE_NAME).as_deref(), Some("{one too many"));
+
+        // Kept by a save that failed after it: the next one takes no second name.
+        let kept = dir.path().join("settings.json.bad.5");
+        fs::remove_file(&kept).unwrap();
+        fs::hard_link(dir.path().join(FILE_NAME), &kept).unwrap();
         saved.save(&Settings::default()).await.unwrap();
         assert_eq!(saved.error(), None);
-        assert!(!dir.path().join("settings.json.bad.10").exists());
+        assert_eq!(
+            read_file("settings.json.bad.5").as_deref(),
+            Some("{one too many")
+        );
     }
 
     #[tokio::test]

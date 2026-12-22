@@ -339,6 +339,14 @@ impl Upstream {
         result
     }
 
+    fn is_backing_off(&self, now: Instant) -> bool {
+        self.health
+            .lock()
+            .unwrap()
+            .retry_at
+            .is_some_and(|retry_at| retry_at > now)
+    }
+
     /// The try that began at `started` was answered; `timed` when its time counts for the speed.
     fn record_success(&self, started: Instant, timed: bool) {
         let mut health = self.health.lock().unwrap();
@@ -516,8 +524,8 @@ impl Upstreams {
     }
 
     /// Sends `request` to the best server and, if that fails, once more to the next best. A
-    /// SERVFAIL or REFUSED is also asked once more when there is another server, and is
-    /// returned when that one fails. The ID in `request` is replaced by the one in the returned
+    /// SERVFAIL or REFUSED is also asked once more when another server is not backing off, and
+    /// is returned when that one fails. The ID in `request` is replaced by the one in the returned
     /// reply. The first try gets half of the timeout so the second still has time. The reply
     /// comes with its charge on `budget`, taken while it was received, so that no reply bytes
     /// are held without being counted. A reply that does not fit the budget is
@@ -540,11 +548,12 @@ impl Upstreams {
         limit: Duration,
     ) -> Result<Answered, UpstreamError> {
         let started = Instant::now();
-        let has_another = self.servers.len() > 1;
         let first = self.pick(None, random_unit(), limit);
+        // A server that is down would only hold a refusal back until the timeout.
+        let retries_refusal = self.has_healthy_besides(first);
 
         let first_attempt = self.servers[first]
-            .query(request, budget, started + limit / 2, has_another)
+            .query(request, budget, started + limit / 2, retries_refusal)
             .await;
         let refusal = match first_attempt {
             Ok((reply, charge)) => {
@@ -553,7 +562,7 @@ impl Upstreams {
                     charge,
                     server: first,
                 };
-                if !has_another || !is_refusal(&answered.reply) {
+                if !retries_refusal || !is_refusal(&answered.reply) {
                     return Ok(answered);
                 }
 
@@ -593,6 +602,15 @@ impl Upstreams {
         })
     }
 
+    fn has_healthy_besides(&self, index: usize) -> bool {
+        let now = Instant::now();
+
+        self.servers
+            .iter()
+            .enumerate()
+            .any(|(other, server)| other != index && !server.is_backing_off(now))
+    }
+
     /// Weighted random choice among servers that are not backing off, by the inverse square of
     /// the smoothed RTT: twice as fast gets four times the queries. `roll` is in `[0, 1)`. A
     /// server whose backoff has ended is picked by one query at a time: the others keep off it
@@ -609,11 +627,7 @@ impl Upstreams {
         let healthy: Vec<usize> = candidates
             .iter()
             .copied()
-            .filter(|index| {
-                let health = self.servers[*index].health.lock().unwrap();
-
-                health.retry_at.is_none_or(|retry_at| retry_at <= now)
-            })
+            .filter(|index| !self.servers[*index].is_backing_off(now))
             .collect();
 
         if healthy.is_empty() {
@@ -857,6 +871,11 @@ mod tests {
     fn back_off(upstreams: &Upstreams, server: usize) {
         upstreams.servers[server].health.lock().unwrap().retry_at =
             Some(Instant::now() + MAX_BACKOFF);
+    }
+
+    /// The other servers are picked first, although this one is healthy.
+    fn make_slow(upstreams: &Upstreams, server: usize) {
+        upstreams.servers[server].health.lock().unwrap().srtt_ms = 1e9;
     }
 
     fn upstreams(servers: Vec<String>, timeout_ms: u64) -> Upstreams {
@@ -1666,8 +1685,7 @@ mod tests {
             let refusing = refusing_udp(code).await;
             let good = good_udp().await;
             let upstreams = upstreams(vec![udp_url(&refusing), udp_url(&good)], 1000);
-            // The refusing server is the first pick.
-            back_off(&upstreams, 1);
+            make_slow(&upstreams, 1);
 
             let answered = upstreams
                 .query_charged(&mut query_for("example.com."), &Budget::new(usize::MAX))
@@ -1699,7 +1717,7 @@ mod tests {
         for other in [closed_udp_url().await, udp_url(&garbled)] {
             let refusing = refusing_udp(rcode::REFUSED).await;
             let upstreams = upstreams(vec![udp_url(&refusing), other], 1000);
-            back_off(&upstreams, 1);
+            make_slow(&upstreams, 1);
             let budget = Budget::new(10_000);
             let mut request = query_for("example.com.");
 
@@ -1714,6 +1732,22 @@ mod tests {
             assert_eq!(answered.reply[0..2], request[0..2], "the ID");
             assert_eq!(budget.used(), answered.reply.len());
         }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_does_not_wait_for_a_server_that_is_down() {
+        let refusing = refusing_udp(rcode::SERVFAIL).await;
+        let good = good_udp().await;
+        let upstreams = upstreams(vec![udp_url(&refusing), udp_url(&good)], 1000);
+        back_off(&upstreams, 1);
+
+        let answered = upstreams
+            .query_charged(&mut query_for("example.com."), &Budget::new(usize::MAX))
+            .await
+            .unwrap();
+
+        assert_eq!(answered.server, 0);
+        assert_eq!(good.received.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

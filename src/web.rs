@@ -724,7 +724,8 @@ impl Web {
             Read::QueryLog => {
                 let wanted = LogQuery::parse(query)?;
                 let is_filtered = wanted.is_filtered();
-                // A filter looks at every entry, but only the matches are sent.
+                // A filter looks at the newest entries up to the cap, so that a long log is never
+                // copied whole on a small board.
                 let read = if is_filtered {
                     MAX_QUERY_LOG_ANSWER
                 } else {
@@ -1307,7 +1308,7 @@ impl LogQuery {
             }
         }
 
-        wanted.limit = wanted.limit.min(MAX_QUERY_LOG_ANSWER);
+        wanted.limit = wanted.limit.clamp(1, MAX_QUERY_LOG_ANSWER);
 
         Ok(wanted)
     }

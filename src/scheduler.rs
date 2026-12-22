@@ -871,6 +871,8 @@ impl ListControl {
         let mut state = self.services.state.lock().unwrap();
         state.bytes = bytes;
         state.next_check = if selection.is_empty() {
+            state.error = None;
+
             None
         } else if downloaded {
             state.failures = 0;
@@ -1697,7 +1699,12 @@ impl Scheduler {
         // Every list in force stays held until the new set is, so a compile has the room
         // they leave; the set after the change counts only the lists that stay.
         let mut held = control.list_bytes();
-        let mut after: Vec<ListBytes> = kept.iter().flatten().map(|at| held[*at]).collect();
+        let mut after: Vec<ListBytes> = wanted
+            .iter()
+            .zip(&kept)
+            .filter(|(entry, _)| entry.enabled)
+            .filter_map(|(_, at)| at.map(|at| held[at]))
+            .collect();
         after.push(control.services_bytes());
         let mut admitted_copies = Vec::new();
         for (index, entry) in wanted.iter().enumerate() {

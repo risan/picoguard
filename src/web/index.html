@@ -460,7 +460,7 @@ td.name, td.who { overflow-wrap: anywhere; }
     </section>
   </div>
 
-  <div class="grid" role="tabpanel" id="panel-settings" data-panel="settings" aria-labelledby="tab-settings" hidden>
+  <div class="grid" role="tabpanel" id="panel-settings" data-panel="settings" aria-labelledby="tab-settings" hidden inert>
     <div id="settings-top" class="wide">
       <p id="settings-file"></p>
       <p id="settings-note" class="err" role="alert" hidden></p>
@@ -615,6 +615,8 @@ const LOG_MOST = 1000;
 let logLimit = LOG_PAGE;
 let logResult = "";
 let logTimer = 0;
+// Counts the reads of the log: only the newest one is shown.
+let logTurn = 0;
 // The button a request started from does nothing more until the answer is here.
 let pressed = null;
 
@@ -637,12 +639,12 @@ function el(tag, text, className) {
 // back to the control that had it.
 function redraw(id, ...nodes) {
   const box = $(id);
-  const key = (node) => ["act", "name", "role", "source"].map((k) => node.dataset[k]).join("|");
+  const key = (node) => ["act", "name", "role", "source", "search"].map((k) => node.dataset[k]).join("|");
   const focused = box.contains(document.activeElement) ? key(document.activeElement) : null;
   box.replaceChildren(...nodes);
 
   if (focused) {
-    const again = [...box.querySelectorAll("[data-act]")].find((node) => key(node) === focused);
+    const again = [...box.querySelectorAll("[data-act], [data-search]")].find((node) => key(node) === focused);
 
     if (again) {
       again.focus({ preventScroll: true });
@@ -789,6 +791,7 @@ async function api(path, body) {
 
 function showLogin(note) {
   authEpoch++;
+  dropEdits();
   signedIn = false;
   document.body.classList.add("signed-out");
   $("login").hidden = false;
@@ -1083,10 +1086,10 @@ async function loadLog(forced) {
     return;
   }
 
-  const path = logPath();
-  const data = await api(path);
+  const turn = ++logTurn;
+  const data = await api(logPath());
 
-  if (path === logPath() && (forced || !logInUse())) {
+  if (turn === logTurn && (forced || !logInUse())) {
     showQueries(data.entries);
   }
 }
@@ -1163,6 +1166,8 @@ function showSettings(s) {
     + ". They win over the config file until you reset them.";
   showMemory(s.memory);
   showSettingCards(s);
+  // Until now the cards were empty, and a change would have replaced what they stand for.
+  $("panel-settings").inert = false;
 }
 
 function megabytes(bytes) {
@@ -1197,10 +1202,31 @@ let rewrites = [];
 let chosen = new Set();
 let catalog = [];
 let catalogAt = null;
+// The services that are on without a usable rule in the catalog.
+let unusable = [];
 // The list of services changes once a day at most: once it is there, it is read again each minute.
 const CATALOG_REFRESH_MS = 60000;
 let catalogReadAt = 0;
 const timers = {};
+// A field of the cache card was changed and is not saved yet.
+let cacheChanged = false;
+// The save on its way for a card, with the one that follows it.
+let saves = {};
+// Counts the starts and ends of saves: settings read before one of them are out of date.
+let settingsTurn = 0;
+
+// The cards show what is in force again: no answer of an ended session comes in any more.
+function dropEdits() {
+  Object.values(timers).forEach(clearTimeout);
+  cacheChanged = false;
+  saves = {};
+  settingsTurn++;
+  $("panel-settings").inert = true;
+  Object.keys(editing).forEach((key) => {
+    editing[key] = false;
+    edits[key]++;
+  });
+}
 
 // Several changes in a row are saved once, when they stop.
 function saveSoon(key, save) {
@@ -1279,8 +1305,9 @@ async function loadServices() {
     : v.error ? (v.unavailable.length ? "" : "The list of services could not be downloaded: ") + v.error
     : v.loaded_at ? "List of services downloaded " + when(v.loaded_at) + "." : "";
 
-  if (catalogAt !== v.loaded_at || catalog.length !== v.services.length) {
+  if (catalogAt !== v.loaded_at || catalog.length !== v.services.length || !same(unusable, v.unavailable)) {
     catalog = v.services;
+    unusable = v.unavailable;
     catalogAt = v.loaded_at;
     showServiceSwitches();
   }
@@ -1304,6 +1331,11 @@ function showServiceSwitches() {
     box.value = x.id;
     box.checked = chosen.has(x.id);
     label.append(box, x.name);
+
+    if (unusable.includes(x.id)) {
+      label.append(el("small", "no usable rules"));
+    }
+
     groups.set(x.group, [...(groups.get(x.group) || []), label]);
   });
   $("service-groups").replaceChildren(...[...groups].flatMap(([group, labels]) => {
@@ -1359,11 +1391,24 @@ function saveSetting(key, value, done) {
   clearTimeout(timers[key]);
   edited(key);
   editing[key] = "saving";
+
+  // One save per card at a time: the newest of those made meanwhile goes out after it.
+  if (saves[key]) {
+    saves[key].next = { value, done };
+  } else {
+    sendSetting(key, value, done);
+  }
+}
+
+async function sendSetting(key, value, done) {
+  const save = { next: null };
   const revision = edits[key];
-  // The answer to a save that a newer edit replaced changes nothing here: the card shows the newer
-  // one, and the next refresh what is in force.
+  saves[key] = save;
+  // False when the card shows a newer edit, which this answer must not touch.
   const settled = () => {
-    if (edits[key] !== revision) {
+    settingsTurn++;
+
+    if (save.next || edits[key] !== revision) {
       return false;
     }
 
@@ -1371,23 +1416,49 @@ function saveSetting(key, value, done) {
 
     return true;
   };
-  act("/api/settings", { [key]: value }, (data) => {
-    if (!settled()) {
-      return;
-    }
+  settingsTurn++;
+  const turn = settingsTurn;
 
-    note(key, "");
-    showSettings(data);
-    toast(LABELS[key] + (value === null ? ": back to the config file" : ": saved"));
+  await act("/api/settings", { [key]: value }, (data) => {
+    const isNewest = turn === settingsTurn;
+
+    if (settled()) {
+      note(key, "");
+      toast(LABELS[key] + (value === null ? ": back to the config file" : ": saved"));
+    }
 
     if (done) {
       done();
+    }
+
+    if (isNewest) {
+      showSettings(data);
     }
   }, (message) => {
     if (settled()) {
       note(key, "Not saved: " + message);
     }
   });
+
+  // The session ended meanwhile, which dropped every edit.
+  if (saves[key] !== save) {
+    return;
+  }
+
+  delete saves[key];
+
+  if (save.next) {
+    sendSetting(key, save.next.value, save.next.done);
+  } else if (edits[key] === revision) {
+    editing[key] = false;
+  }
+}
+
+// Empties the field of a saved value, unless something else was typed since.
+function clearSaved(id, value) {
+  if ($(id).value.trim() === value) {
+    $(id).value = "";
+  }
 }
 
 function saveServers(list, done) {
@@ -1395,6 +1466,7 @@ function saveServers(list, done) {
 }
 
 function saveCache() {
+  cacheChanged = false;
   const cache = { optimistic: $("c-optimistic").checked };
   CACHE_FIELDS.forEach(([id, key, unit]) => { cache[key] = Math.round(Number($(id).value) * unit); });
   saveSetting("cache", cache);
@@ -1423,6 +1495,9 @@ function showExplain(data) {
   $("check-result").append(el("dt", "Your rule"), dd);
 }
 
+// The name asked last: a late answer about another one is not shown.
+let checking = null;
+
 async function checkName() {
   const name = $("check-name").value.trim();
 
@@ -1431,18 +1506,19 @@ async function checkName() {
   }
 
   const epoch = authEpoch;
+  checking = name;
   $("check-result").replaceChildren(el("dt", "Domain"), el("dd", name + ": checking\u2026"));
 
   try {
     const data = await api("/api/explain?name=" + encodeURIComponent(name));
 
-    if (epoch !== authEpoch) {
+    if (epoch !== authEpoch || checking !== name) {
       return;
     }
 
     showExplain(data);
   } catch (error) {
-    if (epoch !== authEpoch) {
+    if (epoch !== authEpoch || checking !== name) {
       return;
     }
 
@@ -1708,6 +1784,7 @@ async function update() {
 
       const rules = $("panel-lists").hidden ? null : await api("/api/rules");
       // The Lists tab shows the memory estimate and the saved-settings warning too.
+      const turn = settingsTurn;
       const saved = $("panel-settings").hidden && $("panel-lists").hidden ? null : await api("/api/settings");
 
       if (epoch !== authEpoch) {
@@ -1718,12 +1795,12 @@ async function update() {
         showRules(rules);
       }
 
-      if (saved) {
+      if (saved && turn === settingsTurn) {
         showSettings(saved);
+      }
 
-        if (!$("panel-settings").hidden) {
-          await loadServices();
-        }
+      if (!$("panel-settings").hidden) {
+        await loadServices();
       }
     }
 
@@ -1755,10 +1832,6 @@ async function act(path, body, done, failed) {
   const button = pressed;
 
   if (button) {
-    if (button.ariaBusy === "true") {
-      return;
-    }
-
     button.ariaBusy = "true";
   }
 
@@ -1808,9 +1881,19 @@ function setRule(name, action, done) {
   });
 }
 
-// Seen before any other listener, and forgotten when nothing was sent.
+// Seen before any other listener, and forgotten when nothing was sent. Enter in a form presses
+// its button too, so a second press while the first one is sent never reaches the page's code.
 document.addEventListener("click", (event) => {
   pressed = event.target.closest("button");
+
+  if (pressed && pressed.ariaBusy === "true") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    pressed = null;
+
+    return;
+  }
+
   setTimeout(() => { pressed = null; });
 }, true);
 
@@ -1863,7 +1946,8 @@ $("list-table").addEventListener("change", (event) => {
   if (node && node.dataset.act === "enabled") {
     editList(node, "edit", { enabled: node.checked });
   } else if (node && node.dataset.act === "hours") {
-    saveSoon(node.dataset.source, () => editList(node, "edit", { refresh_hours: Number(node.value) }));
+    const hours = Number(node.value);
+    saveSoon("hours " + node.dataset.role + " " + node.dataset.source, () => editList(node, "edit", { refresh_hours: hours }));
   }
 });
 $("list-table").addEventListener("click", (event) => {
@@ -1890,6 +1974,7 @@ $("list-form").addEventListener("submit", (event) => {
 });
 $("lists-reset").addEventListener("click", () => {
   if (confirm("Go back to the lists in the config file? Lists added on this page are removed.")) {
+    Object.keys(timers).filter((key) => key.startsWith("hours ")).forEach((key) => clearTimeout(timers[key]));
     act("/api/lists/reset", {}, showLists);
   }
 });
@@ -1902,7 +1987,11 @@ $("clear-cache").addEventListener("click", () => {
 });
 $("clear-log").addEventListener("click", () => {
   if (confirm("Clear the query log? It is kept in memory only.")) {
-    act("/api/querylog/clear", {}, () => toast("Query log cleared"));
+    act("/api/querylog/clear", {}, () => {
+      logTurn++;
+      showQueries([]);
+      toast("Query log cleared");
+    });
   }
 });
 $("stats-clear").addEventListener("click", () => {
@@ -2019,23 +2108,35 @@ $("upstream-add").addEventListener("submit", (event) => {
   const server = $("upstream-new").value.trim();
 
   if (server) {
-    saveServers([...servers, server], () => { $("upstream-new").value = ""; });
+    servers = [...servers, server];
+    showServers();
+    saveServers(servers, () => clearSaved("upstream-new", server));
   }
 });
 $("bootstrap").addEventListener("input", () => edited("upstream"));
 $("bootstrap").addEventListener("change", () => saveServers(servers));
-$("cache-card").addEventListener("input", () => edited("cache"));
+// All fields are saved together, so typing in one holds back the save of the one before it.
+$("cache-card").addEventListener("input", () => {
+  clearTimeout(timers.cache);
+  edited("cache");
+});
 $("cache-card").addEventListener("change", () => {
-  editing.cache = "saving";
+  cacheChanged = true;
   saveSoon("cache", saveCache);
 });
-// Text put back as it was fires no change event, so leaving the card ends the edit.
-[["bootstrap", "upstream"], ["cache-card", "cache"]].forEach(([id, key]) =>
-  $(id).addEventListener("focusout", () => {
-    if (editing[key] !== "saving") {
-      editing[key] = false;
-    }
-  }));
+// Text put back as it was fires no change event, so leaving the field ends the edit.
+$("cache-card").addEventListener("focusout", () => {
+  if (cacheChanged) {
+    saveSoon("cache", saveCache);
+  } else if (editing.cache !== "saving") {
+    editing.cache = false;
+  }
+});
+$("bootstrap").addEventListener("focusout", () => {
+  if (editing.upstream !== "saving") {
+    editing.upstream = false;
+  }
+});
 $("rewrite-table").addEventListener("click", (event) => {
   const button = event.target.closest("button");
 
@@ -2051,9 +2152,11 @@ $("rewrite-add").addEventListener("submit", (event) => {
   const answer = $("rewrite-answer").value.trim();
 
   if (name && answer) {
-    saveSetting("rewrites", [...rewrites, { name, answer }], () => {
-      $("rewrite-name").value = "";
-      $("rewrite-answer").value = "";
+    rewrites = [...rewrites, { name, answer }];
+    showRewrites();
+    saveSetting("rewrites", rewrites, () => {
+      clearSaved("rewrite-name", name);
+      clearSaved("rewrite-answer", answer);
     });
   }
 });
@@ -2072,8 +2175,9 @@ $("retention").addEventListener("change", () => {
 });
 document.querySelectorAll("[data-reset]").forEach((button) => button.addEventListener("click", () => {
   const key = button.dataset.reset;
+  const loss = key === "stats" ? " If the config file keeps fewer days of history, older days are deleted for good." : "";
 
-  if (confirm("Reset " + LABELS[key] + " to the config file? What you changed on this page is dropped.")) {
+  if (confirm("Reset " + LABELS[key] + " to the config file? What you changed on this page is dropped." + loss)) {
     histories = {};
     saveSetting(key, null);
   }
