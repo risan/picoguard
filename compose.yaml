@@ -5,7 +5,9 @@
 #
 # Port 53 must be free on the host. On Ubuntu, systemd-resolved holds it; see
 # docs/install.md. The status page is at http://HOST_IP:8080/. Set web.user and
-# web.password in picoguard.toml.
+# web.password_hash in picoguard.toml; this prints the hash of a password you type:
+#
+#   docker compose run --rm --build picoguard --hash-password
 #
 # The ports are published on IPv4 only (0.0.0.0, or the address in PICOGUARD_BIND,
 # for example PICOGUARD_BIND=192.168.1.53 docker compose up -d). Docker's proxy turns
@@ -32,7 +34,13 @@ services:
       - "${PICOGUARD_BIND:-0.0.0.0}:53:53/tcp"
       - "${PICOGUARD_BIND:-0.0.0.0}:8080:8080"
     volumes:
-      - ./picoguard.toml:/etc/picoguard/picoguard.toml:ro
+      # Fails when the file is missing. The short form would make a folder with that name.
+      - type: bind
+        source: ./picoguard.toml
+        target: /etc/picoguard/picoguard.toml
+        read_only: true
+        bind:
+          create_host_path: false
       - picoguard-state:/var/lib/picoguard
     read_only: true
     cap_drop:

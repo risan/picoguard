@@ -2,6 +2,7 @@
 //! downloaded at run time and never shipped. Only the index (id, name, group) is kept, and one
 //! compiled list for each service switched on; the body and its parse are freed at once.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -26,9 +27,9 @@ const MAX_RULES_PER_SERVICE: usize = 2000;
 const MAX_RULE_BYTES: usize = 256;
 /// The services switched on together; AdGuard's whole catalog held 2,406 in 2026.
 pub const MAX_SELECTED_RULES: usize = 20_000;
-/// How long the page waits before it asks for a catalog that failed to download again.
 /// The group the page lists a switched-on service under when the catalog no longer has it.
 const DROPPED_GROUP: &str = "unavailable";
+/// How long the page waits before it asks for a catalog that failed to download again.
 const INDEX_RETRY: Duration = Duration::from_secs(60);
 
 /// The compiled list of one service switched on, put in force like any list.
@@ -468,7 +469,7 @@ impl<'de> Visitor<'de> for EntrySeed {
 
 /// The rules of one service, one per line; `None` when they are over a cap. Exceptions and
 /// rules that would reach into other lists (`$badfilter`, `$important`) are left out: a
-/// service only blocks.
+/// service only blocks, also by a rule that asks for an answer of its own (`$dnsrewrite`).
 struct RulesSeed;
 
 impl<'de> DeserializeSeed<'de> for RulesSeed {
@@ -544,11 +545,32 @@ impl Visitor<'_> for &mut Rules {
             return Ok(());
         }
 
-        self.text.push_str(rule);
+        self.text.push_str(&without_dnsrewrite(rule));
         self.text.push('\n');
 
         Ok(())
     }
+}
+
+/// The rule without its `$dnsrewrite` modifier. AdGuard Home only asks whether a rule of a
+/// service matches, so there it blocks like the others.
+fn without_dnsrewrite(rule: &str) -> Cow<'_, str> {
+    let Some((pattern, modifiers)) = rule
+        .rsplit_once('$')
+        .filter(|(_, modifiers)| modifiers.contains("dnsrewrite"))
+    else {
+        return Cow::Borrowed(rule);
+    };
+
+    let kept: Vec<&str> = modifiers
+        .split(',')
+        .filter(|modifier| *modifier != "dnsrewrite" && !modifier.starts_with("dnsrewrite="))
+        .collect();
+    if kept.is_empty() {
+        return Cow::Borrowed(pattern);
+    }
+
+    Cow::Owned(format!("{pattern}${}", kept.join(",")))
 }
 
 /// The catalog at `url`, at most `MAX_CATALOG_BYTES`, through the list downloader (its TLS and
@@ -738,6 +760,31 @@ mod tests {
         assert_eq!(
             catalog.rules[0].1,
             "||a.example^\n||e.example^$dnstype=~CNAME\n/^f[0-9]+\\.example$/\n"
+        );
+    }
+
+    #[test]
+    fn a_rule_with_a_dnsrewrite_blocks_like_the_others() {
+        let catalog = parse(
+            &body(vec![entry(
+                "icloud_private_relay",
+                "iCloud Private Relay",
+                "privacy",
+                &[
+                    "||mask.icloud.com^$dnsrewrite=NXDOMAIN;;",
+                    "||a.example^$dnstype=A,dnsrewrite=NXDOMAIN;;",
+                    "||b.example^$dnsrewrite,dnstype=A",
+                    "||c.example^$dnstype=A",
+                    "/^d$/",
+                ],
+            )]),
+            &wanted(&["icloud_private_relay"]),
+        )
+        .unwrap();
+
+        assert_eq!(
+            catalog.rules[0].1,
+            "||mask.icloud.com^\n||a.example^$dnstype=A\n||b.example^$dnstype=A\n||c.example^$dnstype=A\n/^d$/\n"
         );
     }
 

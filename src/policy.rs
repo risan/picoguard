@@ -37,7 +37,8 @@ impl PolicyView {
     }
 
     /// Step 6: the decision for an upstream reply. The records of the answer section are
-    /// checked in order and the first blocked one decides. While paused everything passes.
+    /// checked in order and the first blocked one decides. The blocked services judge only the
+    /// name that was asked, not its answer. While paused everything passes.
     pub fn check_response(&self, parts: ReplyParts<'_>) -> Decision {
         if self.paused {
             return Decision::Pass;
@@ -401,6 +402,35 @@ mod tests {
         assert!(matches!(
             response_decision(&view, &bytes),
             Decision::Block { .. }
+        ));
+    }
+
+    #[test]
+    fn a_name_whose_answer_points_at_a_blocked_service_passes() {
+        let (list, _) =
+            CompiledList::from_text(ListFormat::Adblock, "||cdn.example^\n||203.0.113.7^\n");
+        let policy = Policy::with_engine(Arc::new(Engine::with_services(
+            Vec::new(),
+            Vec::new(),
+            vec![Arc::new(list)],
+        )));
+        let view = policy.view(Instant::now());
+        let answers = vec![
+            test_util::cname("q.example.", 60, "x.cdn.example."),
+            test_util::a("x.cdn.example.", 60, ip("203.0.113.7")),
+        ];
+
+        assert_eq!(
+            request_decision(&view, "q.example.", RecordType::A),
+            Verdict::NoMatch
+        );
+        assert_eq!(
+            response_decision(&view, &reply(answers, Vec::new())),
+            Decision::Pass
+        );
+        assert!(matches!(
+            request_decision(&view, "x.cdn.example.", RecordType::A),
+            Verdict::Block { .. }
         ));
     }
 

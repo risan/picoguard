@@ -123,7 +123,16 @@ impl<'q, 'a> Reply<'q, 'a> {
 
     /// NOERROR without answers, and a SOA for negative caching, whatever the type asked.
     pub fn no_data(&self, ttl: u32, out: &mut Vec<u8>) {
-        self.begin(rcode::NOERROR, out);
+        self.negative(rcode::NOERROR, ttl, out);
+    }
+
+    /// NXDOMAIN with a SOA for negative caching.
+    pub fn nxdomain(&self, ttl: u32, out: &mut Vec<u8>) {
+        self.negative(rcode::NXDOMAIN, ttl, out);
+    }
+
+    fn negative(&self, rcode: u8, ttl: u32, out: &mut Vec<u8>) {
+        self.begin(rcode, out);
         self.push_soa(ttl, out);
         self.end(out, 0);
     }
