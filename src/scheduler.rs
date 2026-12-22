@@ -241,7 +241,7 @@ type InForce = (ListId, Arc<CompiledList>);
 
 /// What every swap after boot reads and writes under one lock.
 #[derive(Default)]
-struct Assembly {
+pub(crate) struct Assembly {
     /// The lists as the scheduler last put them in force, so a change of the blocked services
     /// can build the next engine without it.
     main: Vec<InForce>,
@@ -251,6 +251,12 @@ struct Assembly {
     /// The page lists in force; `None` for a side without rules.
     block: Option<Arc<CompiledList>>,
     allow: Option<Arc<CompiledList>>,
+}
+
+/// The lists of the blocked services and the engine with them, not in force yet.
+pub(crate) struct BuiltServices {
+    lists: Vec<ServiceList>,
+    engine: Arc<Engine>,
 }
 
 enum Edit {
@@ -509,7 +515,7 @@ impl ListControl {
     /// the room the memory budget leaves while the lists in force are held, and the new set
     /// must fit with the others and a cache of `cache_max_bytes`, the cache of the same change
     /// (plan D8); one switched off drops its list. A service switched on that has no usable
-    /// rules refuses the change. Nothing is in force before `put_services_in_force`. The caller
+    /// rules refuses the change. Nothing is in force before `install_services`. The caller
     /// holds the change and admission locks.
     pub(crate) async fn prepare_services(
         &self,
@@ -676,43 +682,60 @@ impl ListControl {
         Ok((lists, unusable))
     }
 
-    /// Puts `lists` in force as the blocked services `selection`, and frees the lists they
-    /// replace off the DNS thread. `downloaded`: the catalog was read for them now. The caller
-    /// holds the admission lock.
-    pub(crate) async fn put_services_in_force(
+    /// The assembly lock (see `admission`). The caller holds the admission lock too when it
+    /// changes the lists.
+    pub(crate) async fn assembly(&self) -> tokio::sync::MutexGuard<'_, Assembly> {
+        self.assembly.lock().await
+    }
+
+    /// Builds the engine with `lists` as the blocked services. It fits only while the caller
+    /// holds the lock of `assembly`.
+    pub(crate) async fn build_services(
         &self,
+        assembly: &Assembly,
         lists: Vec<ServiceList>,
-        selection: Vec<String>,
-        downloaded: bool,
-    ) {
+    ) -> Result<BuiltServices, ChangeError> {
         let Some(worker) = self.services.worker() else {
-            return;
+            return Err(ChangeError::NotApplied);
         };
 
-        let bytes = group_bytes(&lists);
-        let mut assembly = self.assembly.lock().await;
-        let replaced = match assembly
+        match assembly
             .engine(&assembly.main, &assembly.allowlists, &lists, worker)
             .await
         {
-            Ok(engine) => {
-                let old_engine = self.policy.swap_engine(Arc::new(engine));
-                let old_lists = std::mem::replace(&mut assembly.services, lists);
-                self.services_in_force(bytes, selection, downloaded);
-
-                (Some(old_engine), old_lists)
-            }
+            Ok(engine) => Ok(BuiltServices {
+                lists,
+                engine: Arc::new(engine),
+            }),
 
             Err(error) => {
                 log::warn!("cannot build the filter with the blocked services: {error:?}");
+                worker.discard(lists);
 
-                (None, lists)
+                Err(ChangeError::NotApplied)
             }
+        }
+    }
+
+    /// Puts `built` in force as the blocked services `selection`, and returns what it replaces,
+    /// to be freed off the DNS thread. `downloaded`: the catalog was read for them now. The
+    /// caller holds the admission lock.
+    pub(crate) fn install_services(
+        &self,
+        assembly: &mut Assembly,
+        built: BuiltServices,
+        selection: Vec<String>,
+        downloaded: bool,
+    ) -> BuiltServices {
+        let bytes = group_bytes(&built.lists);
+        let replaced = BuiltServices {
+            engine: self.policy.swap_engine(built.engine),
+            lists: std::mem::replace(&mut assembly.services, built.lists),
         };
-        drop(assembly);
+        self.services_in_force(bytes, selection, downloaded);
         self.services.changed.notify_one();
-        worker.discard(replaced);
-        let _ = worker.run(|| ()).await;
+
+        replaced
     }
 
     /// Downloads the catalog again and puts the lists of the services switched on in force,
@@ -777,7 +800,12 @@ impl ListControl {
                     }
                 } else {
                     log::info!("blocked services: {} lists", lists.len());
-                    self.put_services_in_force(lists, selection, true).await;
+                    let mut assembly = self.assembly.lock().await;
+                    if let Ok(built) = self.build_services(&assembly, lists).await {
+                        let replaced = self.install_services(&mut assembly, built, selection, true);
+                        drop(assembly);
+                        drop_off_runtime(replaced).await;
+                    }
                 }
 
                 if !unavailable.is_empty() {
@@ -1061,19 +1089,14 @@ impl ListControl {
             blocklists: config.lists,
             allowlists: config.allowlists,
             from_page: next.lists.is_some(),
-            settings: Arc::clone(&next),
+            settings: next,
             reply,
         };
         if self.commands.send(command).await.is_err() {
             return Err(ListError::NotApplied);
         }
 
-        let outcome = replied.await.unwrap_or(Err(ListError::NotApplied));
-        if outcome.is_ok() {
-            self.saved.publish(next);
-        }
-
-        outcome
+        replied.await.unwrap_or(Err(ListError::NotApplied))
     }
 
     /// Runs `change` with the change lock held, one at a time. Waiting for the lock ends with
@@ -1173,12 +1196,25 @@ impl ListControl {
             .engine(&main, &allow, &assembly.services, worker)
             .await?;
 
-        let old_engine = self.policy.swap_engine(Arc::new(engine));
-        let old_main = std::mem::replace(&mut assembly.main, main);
-        let old_allow = std::mem::replace(&mut assembly.allowlists, allow);
-        worker.discard((old_engine, old_main, old_allow));
+        worker.discard(self.swap_lists(&mut assembly, Arc::new(engine), main, allow));
 
         Ok(())
+    }
+
+    /// Puts `engine`, built from `main` and `allow`, in force. What it replaces is returned, to
+    /// be freed off the DNS thread.
+    fn swap_lists(
+        &self,
+        assembly: &mut Assembly,
+        engine: Arc<Engine>,
+        main: Vec<InForce>,
+        allow: Vec<InForce>,
+    ) -> (Arc<Engine>, Vec<InForce>, Vec<InForce>) {
+        (
+            self.policy.swap_engine(engine),
+            std::mem::replace(&mut assembly.main, main),
+            std::mem::replace(&mut assembly.allowlists, allow),
+        )
     }
 }
 
@@ -1562,7 +1598,7 @@ impl Scheduler {
                 }
 
                 Some(command) = command => {
-                    let outcome = self.replace(command.blocklists, command.allowlists, command.from_page, &command.settings, &downloader).await;
+                    let outcome = self.replace(command.blocklists, command.allowlists, command.from_page, command.settings, &downloader).await;
                     let _ = command.reply.send(outcome);
 
                     continue;
@@ -1600,13 +1636,14 @@ impl Scheduler {
     /// name or refresh interval changes only that. A list that is new, or on again, is
     /// downloaded and compiled within the room the memory budget leaves, and its copy must
     /// fit the budget; any that cannot be refuses the whole change. A list that is off or
-    /// gone is dropped. Nothing is in force before the settings are saved.
+    /// gone is dropped. Nothing is in force before the settings are saved, and whatever can
+    /// fail fails before that. The sender holds the change lock.
     async fn replace(
         &mut self,
         blocklists: Vec<ListConfig>,
         allowlists: Vec<ListConfig>,
         from_page: bool,
-        settings: &Settings,
+        settings: Arc<Settings>,
         downloader: &Downloader,
     ) -> Result<(), ListError> {
         let control = Arc::clone(&self.control);
@@ -1655,12 +1692,49 @@ impl Scheduler {
             }
         }
 
-        if let Err(error) = control.saved.save(settings).await {
-            self.worker.discard((wanted, admitted_copies));
-            let _ = self.worker.run(|| ()).await;
+        let (main, allow) = self.engine_lists(wanted.iter().enumerate().map(|(index, entry)| {
+            let list = match kept[index] {
+                Some(at) if entry.enabled => self.list(at),
+                Some(_) => None,
+                None => admitted_copies
+                    .iter()
+                    .find(|(at, _)| *at == index)
+                    .map(|(_, updated)| &updated.compiled.list),
+            };
 
-            return Err(ListError::NotSaved(error));
-        }
+            (entry.role, list)
+        }));
+        let mut assembly = control.assembly.lock().await;
+        let built = match assembly
+            .engine(&main, &allow, &assembly.services, &self.worker)
+            .await
+        {
+            Ok(engine) => control
+                .saved
+                .save(&settings)
+                .await
+                .map(|()| Arc::new(engine))
+                .map_err(ListError::NotSaved),
+
+            Err(error) => {
+                log::warn!("cannot build the filter with the changed lists: {error:?}");
+
+                Err(ListError::NotApplied)
+            }
+        };
+        let engine = match built {
+            Ok(engine) => engine,
+
+            Err(error) => {
+                drop(assembly);
+                self.worker.discard((wanted, admitted_copies, main, allow));
+                let _ = self.worker.run(|| ()).await;
+
+                return Err(error);
+            }
+        };
+
+        // Nothing can fail from here, and nothing waits until the settings are published.
 
         let mut old: Vec<Option<Entry>> = self.entries.drain(..).map(Some).collect();
         let mut turned_off = Vec::new();
@@ -1699,18 +1773,16 @@ impl Scheduler {
             self.entries.push(entry);
         }
 
-        let (main, allow) = self.lists_in_force(None);
-        if let Err(error) = control.put_in_force(main, allow, &self.worker).await {
-            log::warn!("cannot build the filter with the changed lists: {error:?}");
-        }
-
+        let replaced = control.swap_lists(&mut assembly, engine, main, allow);
         control.lists_on_page.store(from_page, Ordering::Relaxed);
         self.publish_all();
+        control.saved.publish(settings);
+        drop(assembly);
         for (index, snapshot) in snapshots {
             self.save(index, snapshot, 0).await;
         }
 
-        self.worker.discard((old, turned_off));
+        self.worker.discard((old, turned_off, replaced));
         let _ = self.worker.run(|| ()).await;
         drop(admitted);
 
@@ -2112,6 +2184,22 @@ impl Scheduler {
         &self,
         replacing: Option<(usize, Arc<CompiledList>)>,
     ) -> (Vec<InForce>, Vec<InForce>) {
+        self.engine_lists(self.entries.iter().enumerate().map(|(index, entry)| {
+            let list = match &replacing {
+                Some((replaced, list)) if *replaced == index => Some(list),
+                _ => self.list(index),
+            };
+
+            (entry.role, list)
+        }))
+    }
+
+    /// The main lists, the config's own rules first, and the allowlists of an engine with
+    /// `lists`: for each entry its role and its copy, if it has one.
+    fn engine_lists<'a>(
+        &self,
+        lists: impl Iterator<Item = (Role, Option<&'a Arc<CompiledList>>)>,
+    ) -> (Vec<InForce>, Vec<InForce>) {
         let mut main: Vec<InForce> = self
             .user_rules
             .iter()
@@ -2119,19 +2207,15 @@ impl Scheduler {
             .collect();
         let mut allow = Vec::new();
 
-        for (index, entry) in self.entries.iter().enumerate() {
-            let list = match &replacing {
-                Some((replaced, list)) if *replaced == index => Some(Arc::clone(list)),
-                _ => entry.loaded.as_ref().map(|loaded| Arc::clone(&loaded.list)),
-            };
+        for (index, (role, list)) in lists.enumerate() {
             let Some(list) = list else {
                 continue;
             };
 
-            let id = ListId::Configured(index);
-            match entry.role {
-                Role::Blocklist => main.push((id, list)),
-                Role::Allowlist => allow.push((id, list)),
+            let list = (ListId::Configured(index), Arc::clone(list));
+            match role {
+                Role::Blocklist => main.push(list),
+                Role::Allowlist => allow.push(list),
             }
         }
 

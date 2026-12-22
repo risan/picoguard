@@ -23,9 +23,8 @@ use crate::pipeline::Pipeline;
 use crate::release;
 use crate::rewrites::Rewrites;
 use crate::scheduler::{
-    ButtonRule, ListControl, MAX_BUTTON_RULES, drop_off_runtime, normalized_name,
+    BuiltServices, ButtonRule, ListControl, MAX_BUTTON_RULES, drop_off_runtime, normalized_name,
 };
-use crate::services::ServiceList;
 use crate::upstream::Upstreams;
 
 pub const FILE_NAME: &str = "settings.json";
@@ -555,7 +554,7 @@ struct Prepared {
     cache: Option<CacheConfig>,
     rewrites: Option<Arc<Rewrites>>,
     safe_search: bool,
-    services: Option<Vec<ServiceList>>,
+    services: Option<BuiltServices>,
     retention_days: Option<u32>,
 }
 
@@ -616,35 +615,41 @@ pub(crate) async fn apply(
             return;
         }
     };
-    let mut ready = Ok(());
-    if services_change {
-        match control
-            .prepare_services(old_services, new_services, new_max_bytes)
-            .await
-        {
-            Ok(lists) => prepared.services = Some(lists),
-            Err(error) => ready = Err(error),
+    let saved_change = async {
+        let lists = if services_change {
+            let lists = control.prepare_services(old_services, new_services, new_max_bytes);
+
+            Some(lists.await?)
+        } else {
+            None
+        };
+        let assembly = control.assembly().await;
+        if let Some(lists) = lists {
+            prepared.services = Some(control.build_services(&assembly, lists).await?);
         }
+
+        saved.save(&next).await.map_err(ChangeError::NotSaved)?;
+
+        Ok(assembly)
     }
+    .await;
+    let mut assembly = match saved_change {
+        Ok(assembly) => assembly,
 
-    if ready.is_ok() {
-        ready = saved.save(&next).await.map_err(ChangeError::NotSaved);
-    }
+        Err(error) => {
+            drop_off_runtime(prepared).await;
+            let _ = answer.send(Err(error));
 
-    if let Err(error) = ready {
-        drop_off_runtime(prepared).await;
-        let _ = answer.send(Err(error));
+            return;
+        }
+    };
 
-        return;
-    }
-
-    if let Some(lists) = prepared.services {
+    // Nothing can fail from here, and nothing waits until the settings are published.
+    let replaced_services = prepared.services.map(|built| {
         let downloaded = new_services.iter().any(|id| !old_services.contains(id));
-        control
-            .put_services_in_force(lists, new_services.clone(), downloaded)
-            .await;
-    }
 
+        control.install_services(&mut assembly, built, new_services.clone(), downloaded)
+    });
     let replaced_upstreams = prepared
         .upstreams
         .map(|upstreams| pipeline.upstreams().replace(upstreams));
@@ -658,12 +663,20 @@ pub(crate) async fn apply(
     }
 
     control.set_cache_max_bytes(new_max_bytes);
-    drop(saved.publish(next));
-    let _ = answer.send(Ok(()));
+    saved.publish(next);
+    drop(assembly);
 
     // The locks are held until the replaced cache is freed, so changes never stack copies.
-    drop_off_runtime((replaced_upstreams, replaced_cache, replaced_rewrites, old)).await;
+    drop_off_runtime((
+        replaced_services,
+        replaced_upstreams,
+        replaced_cache,
+        replaced_rewrites,
+        old,
+    ))
+    .await;
     drop(admitted);
+    let _ = answer.send(Ok(()));
 }
 
 /// Whether `a` and `b` switch on the same services, in any order.
