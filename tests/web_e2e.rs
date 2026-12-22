@@ -4777,6 +4777,40 @@ async fn blocked_services_are_switched_on_and_off_and_reset_from_the_page() {
 }
 
 #[tokio::test]
+async fn a_service_judges_the_name_asked_and_not_the_answer_and_an_allow_rule_beats_it() {
+    let (site, catalog, _upstream) = services_site(&[], day_long_timing(), |config| {
+        config.rules = vec!["@@||ok.chat.example^".to_string()].into();
+    })
+    .await;
+    // The upstream answers every name with 9.9.9.9.
+    catalog.serve(
+        CATALOG_PATH,
+        &CATALOG.replace("||chatcdn.example^", "||9.9.9.9^"),
+        None,
+    );
+    let reply = site
+        .send(post("/api/settings", "{\"services\": [\"chat\"]}"))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+
+    assert!(is_blocked(&site, "chat.example.").await);
+    assert!(!is_blocked(&site, "unrelated.example.").await);
+    assert!(!is_blocked(&site, "ok.chat.example.").await);
+    let explained = site
+        .send(get("/api/explain?name=ok.chat.example"))
+        .await
+        .json();
+    assert_eq!(explained["decision"], "allowed");
+    assert_eq!(explained["list"], "config rules");
+
+    let reply = site
+        .send(post("/api/rules", &rule_body("chat.example", "allow")))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(!is_blocked(&site, "chat.example.").await);
+}
+
+#[tokio::test]
 async fn services_from_the_config_file_are_loaded_once_at_start_and_pause_turns_them_off() {
     let (site, catalog, _upstream) = {
         let catalog_delay = Duration::from_millis(300);

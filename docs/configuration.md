@@ -557,8 +557,11 @@ block = ["tiktok", "youtube"]
   page lists it as on under "Unavailable" until it is switched off. A service with no list yet
   stays unblocked, and `error` names it too.
 - Each service switched on is a list of its own, named "Blocked service: <name>": **Check a
-  name** names it, a pause turns it off like every list, and an allowlist or an Allow rule wins
-  over it as over any list.
+  name** names it, a pause turns it off like every list, and an allowlist, an Allow from the page
+  or an `@@` rule wins over it as over any list. A `$badfilter` rule in another list does not
+  change it.
+- A service blocks only the names that are asked, as in AdGuard Home. An answer is not checked
+  against it: with "Amazon" on, a site whose CNAME points at `cloudfront.net` still works.
 - No copy of the catalog or of the services' lists is ever written to disk.
 - Caps: a catalog of at most 2 MiB, read once and freed at once; at most 1000 services; an id and
   a name of at most 64 bytes, a group of at most 32, at most 2000 rules of at most 256 bytes per

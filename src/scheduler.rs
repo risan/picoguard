@@ -229,8 +229,7 @@ pub struct Explained {
     pub rule: String,
 }
 
-/// Where a list of the engine comes from, so explain can name it. The lists of the blocked
-/// services follow these in the engine.
+/// Where a list of the engine comes from, so explain can name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ListId {
     ConfigRules,
@@ -248,7 +247,7 @@ struct Assembly {
     /// can build the next engine without it.
     main: Vec<InForce>,
     allowlists: Vec<InForce>,
-    /// The lists of the blocked services in force, after `main` in the engine.
+    /// The lists of the blocked services in force.
     services: Vec<ServiceList>,
     /// The page lists in force; `None` for a side without rules.
     block: Option<Arc<CompiledList>>,
@@ -317,19 +316,21 @@ impl Assembly {
         services: &[ServiceList],
         worker: &CompileWorker,
     ) -> Result<Engine, CompileError> {
-        let main: Vec<Arc<CompiledList>> = main
-            .iter()
-            .map(|(_, list)| Arc::clone(list))
-            .chain(services.iter().map(|service| Arc::clone(&service.list)))
-            .collect();
+        let main: Vec<Arc<CompiledList>> = main.iter().map(|(_, list)| Arc::clone(list)).collect();
         let allow = allowlists
             .iter()
             .map(|(_, list)| Arc::clone(list))
             .collect();
+        let services = services
+            .iter()
+            .map(|service| Arc::clone(&service.list))
+            .collect();
         let (page_block, page_allow) = self.page_lists();
 
         worker
-            .run(move || Engine::new(main, allow).with_pinned(page_block, page_allow))
+            .run(move || {
+                Engine::with_services(main, allow, services).with_pinned(page_block, page_allow)
+            })
             .await
     }
 }
@@ -837,13 +838,11 @@ impl ListControl {
         let list = match explanation.side {
             Side::PinnedAllow | Side::PinnedBlock => "your rules".to_string(),
             Side::Allowlists => self.list_name(assembly.allowlists.get(at).map(|(id, _)| id)),
-            Side::Main => match assembly.main.get(at) {
-                Some((id, _)) => self.list_name(Some(id)),
-                None => assembly
-                    .services
-                    .get(at - assembly.main.len())
-                    .map_or_else(String::new, |service| service.label.clone()),
-            },
+            Side::Main => self.list_name(assembly.main.get(at).map(|(id, _)| id)),
+            Side::Services => assembly
+                .services
+                .get(at)
+                .map_or_else(String::new, |service| service.label.clone()),
         };
 
         Some(Explained {
