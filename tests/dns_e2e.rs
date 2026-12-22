@@ -786,6 +786,90 @@ async fn an_ipv6_client_outside_allow_from_is_refused_and_inside_is_served() {
     assert!(from_allowed.is_some());
 }
 
+// ----------------------------------------------- the address a reply comes from
+
+/// A client that only hears replies from `server`, as a resolver library does.
+async fn client_of(server: SocketAddr) -> UdpSocket {
+    let any = if server.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+    let client = UdpSocket::bind(any).await.unwrap();
+    client.connect(server).await.unwrap();
+
+    client
+}
+
+async fn hears_reply(client: &UdpSocket) -> Option<Message> {
+    let mut buffer = [0u8; 4096];
+    let received = tokio::time::timeout(PATIENT, client.recv(&mut buffer)).await;
+    let length = received.ok()?.unwrap();
+
+    Some(Message::from_vec(&buffer[..length]).unwrap())
+}
+
+#[tokio::test]
+async fn a_wildcard_socket_replies_from_the_address_that_was_asked() {
+    let upstream = answering_upstream(ANSWER.octets(), Duration::from_millis(200)).await;
+    let mut config = config_for(&upstream);
+    config.server.bind = vec!["0.0.0.0".parse().unwrap()];
+    let server = start(config).await;
+    let mut clients = Vec::new();
+
+    for host in [1u8, 2, 3] {
+        let address = SocketAddr::from(([127, 0, 0, host], server.udp.port()));
+        clients.push((host, client_of(address).await));
+    }
+
+    // All wait for the upstream at the same time, then ask again for the cached answer.
+    for from in ["the upstream", "the cache"] {
+        for (host, client) in &clients {
+            let ask = Ask::new(&format!("n{host}.example."), RecordType::A);
+            client.send(&ask.bytes()).await.unwrap();
+        }
+
+        for (host, client) in &clients {
+            let reply = hears_reply(client).await;
+            let reply = reply.unwrap_or_else(|| panic!("127.0.0.{host}, from {from}"));
+
+            assert_eq!(
+                reply.queries[0].name().to_ascii(),
+                format!("n{host}.example.")
+            );
+            assert_eq!(first_a(&reply), ANSWER);
+        }
+    }
+
+    assert_eq!(upstream.count(), 3);
+}
+
+#[tokio::test]
+async fn an_ipv6_wildcard_socket_replies_to_the_client() {
+    if std::net::UdpSocket::bind("[::1]:0").is_err() {
+        eprintln!("skipped: this machine has no ::1");
+
+        return;
+    }
+
+    let upstream = answering_upstream(ANSWER.octets(), Duration::ZERO).await;
+    let mut config = config_for(&upstream);
+    config.server.bind = vec!["::".parse().unwrap()];
+    let server = start(config).await;
+    let client = client_of(SocketAddr::from((
+        std::net::Ipv6Addr::LOCALHOST,
+        server.udp.port(),
+    )))
+    .await;
+
+    client
+        .send(&Ask::new("six.example.", RecordType::A).bytes())
+        .await
+        .unwrap();
+
+    assert_eq!(first_a(&hears_reply(&client).await.unwrap()), ANSWER);
+}
+
 // ------------------------------------------------------------- overload
 
 #[tokio::test]

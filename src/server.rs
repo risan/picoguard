@@ -15,6 +15,7 @@ use tokio::time::timeout;
 use crate::budget::{Budget, Charge};
 use crate::config::{Cidr, Config, ServerConfig, is_allowed};
 use crate::dns::build::Protocol;
+use crate::dns_socket::{DnsSocket, Peer};
 use crate::pipeline::{Pipeline, Prepared, Quick};
 
 const UDP_RECEIVE_BUFFER: usize = 4096;
@@ -22,7 +23,7 @@ const TCP_BACKLOG: i32 = 128;
 const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 
 pub struct Listeners {
-    udp: Vec<UdpSocket>,
+    udp: Vec<DnsSocket>,
     tcp: Vec<TcpListener>,
 }
 
@@ -77,13 +78,13 @@ impl Listeners {
     }
 }
 
-fn bind_both(address: SocketAddr) -> io::Result<(UdpSocket, TcpListener)> {
+fn bind_both(address: SocketAddr) -> io::Result<(DnsSocket, TcpListener)> {
     Ok((bind_udp(address)?, bind_tcp(address)?))
 }
 
 // IPV6_V6ONLY keeps `::` from also taking IPv4, so `0.0.0.0` and `::` can
 // share a port.
-fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
+fn bind_udp(address: SocketAddr) -> io::Result<DnsSocket> {
     let socket = Socket::new(
         Domain::for_address(address),
         Type::DGRAM,
@@ -96,7 +97,7 @@ fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
     socket.set_nonblocking(true)?;
     socket.bind(&address.into())?;
 
-    UdpSocket::from_std(socket.into())
+    DnsSocket::new(UdpSocket::from_std(socket.into())?)
 }
 
 pub(crate) fn bind_tcp(address: SocketAddr) -> io::Result<TcpListener> {
@@ -158,26 +159,29 @@ pub fn spawn(listeners: Listeners, pipeline: Arc<Pipeline>, config: &Config) {
     }
 }
 
-async fn serve_udp(socket: UdpSocket, pipeline: Arc<Pipeline>, allowed: Arc<[Cidr]>) {
+/// UDP replies are never queued (D21): a socket that cannot take the datagram
+/// right now loses it, as the network may. Waiting would hold the reply, and
+/// the task holding it, outside every limit.
+async fn serve_udp(socket: DnsSocket, pipeline: Arc<Pipeline>, allowed: Arc<[Cidr]>) {
     let socket = Arc::new(socket);
     let mut buffer = vec![0u8; UDP_RECEIVE_BUFFER];
     let mut out = Vec::with_capacity(512);
 
     loop {
-        let Ok((length, peer)) = socket.recv_from(&mut buffer).await else {
+        let Ok((length, peer)) = socket.receive(&mut buffer).await else {
             tokio::time::sleep(ACCEPT_ERROR_PAUSE).await;
 
             continue;
         };
 
-        if !is_allowed(&allowed, peer.ip()) {
+        if !is_allowed(&allowed, peer.address.ip()) {
             continue;
         }
 
         let request = &buffer[..length];
-        match pipeline.answer_quickly(request, Protocol::Udp, peer.ip(), &mut out) {
+        match pipeline.answer_quickly(request, Protocol::Udp, peer.address.ip(), &mut out) {
             Quick::Replied => {
-                send_now(&socket, &out, peer);
+                socket.try_send(&out, peer);
             }
 
             Quick::Dropped => {}
@@ -194,26 +198,14 @@ async fn serve_udp(socket: UdpSocket, pipeline: Arc<Pipeline>, allowed: Arc<[Cid
     }
 }
 
-/// UDP replies are never queued (D21): a socket that cannot take the datagram
-/// right now loses it, as the network may. Waiting would hold the reply, and
-/// the task holding it, outside every limit.
-fn send_now(socket: &UdpSocket, reply: &[u8], peer: SocketAddr) -> bool {
-    socket.try_send_to(reply, peer).is_ok()
-}
-
-async fn answer_udp(
-    pipeline: Arc<Pipeline>,
-    socket: Arc<UdpSocket>,
-    request: Vec<u8>,
-    peer: SocketAddr,
-) {
+async fn answer_udp(pipeline: Arc<Pipeline>, socket: Arc<DnsSocket>, request: Vec<u8>, peer: Peer) {
     let mut out = Vec::new();
 
     if pipeline
-        .answer(request, Protocol::Udp, peer.ip(), &mut out)
+        .answer(request, Protocol::Udp, peer.address.ip(), &mut out)
         .await
     {
-        send_now(&socket, &out, peer);
+        socket.try_send(&out, peer);
     }
 }
 
@@ -588,34 +580,6 @@ mod tests {
             .unwrap();
 
         assert!(error.contains("no address"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn a_reply_the_socket_is_not_ready_for_is_dropped_not_waited_for() {
-        let std_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        std_socket.set_nonblocking(true).unwrap();
-        let receiver_that_never_reads = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        let peer = receiver_that_never_reads.local_addr().unwrap();
-        // A full send buffer cannot be forced on every kernel (a GitHub runner's loopback
-        // never pushes back), but a socket the reactor has not yet seen as writable takes
-        // the same would-block path. Nothing awaits before the first send.
-        let socket = UdpSocket::from_std(std_socket).unwrap();
-
-        assert!(
-            !send_now(&socket, &[0u8; 1000], peer),
-            "a socket that is not ready drops"
-        );
-
-        socket.writable().await.unwrap();
-
-        assert!(
-            send_now(&socket, &[0u8; 1000], peer),
-            "a ready socket sends"
-        );
-        assert!(
-            !send_now(&socket, &vec![0u8; 70_000], peer),
-            "a datagram the socket refuses is dropped"
-        );
     }
 
     #[test]

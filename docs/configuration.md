@@ -390,7 +390,7 @@ Memory: 1000 rewrites of home names hold about 80 KB, and 1000 of the longest na
 
 | Key | Default | Meaning |
 |---|---|---|
-| `bind` | `["0.0.0.0", "::"]` | Addresses to listen on, UDP and TCP. `::` is IPv6 only, so both entries can share the port. |
+| `bind` | `["0.0.0.0", "::"]` | Addresses to listen on, UDP and TCP. `::` is IPv6 only, so both entries can share the port. On a machine with several addresses, a reply leaves from the one the query was sent to. |
 | `port` | `53` | DNS port. |
 | `allow_from` | private ranges (see below) | Only these networks may query. Others get no answer. |
 | `udp_size` | `1232` | EDNS UDP payload size advertised to clients and upstreams (512 to 4096). |
