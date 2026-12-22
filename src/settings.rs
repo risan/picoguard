@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
+use xxhash_rust::xxh3::xxh3_64;
 
 use crate::atomic;
 use crate::config::{CacheConfig, Config, ConfigError, ListConfig, Rewrite};
@@ -494,6 +495,56 @@ impl Saved {
     }
 }
 
+/// A short text for each value of the page that changes whenever the value in force, or where it
+/// comes from, does. A client sends back the ones it saw, so a change that replaces a whole
+/// list is refused when it was made to an older one.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Versions {
+    upstream: Option<String>,
+    cache: Option<String>,
+    rewrites: Option<String>,
+    safe_search: Option<String>,
+    services: Option<String>,
+    stats: Option<String>,
+}
+
+impl Versions {
+    pub fn of(page: &Settings, file: &Config) -> Versions {
+        fn version(page: impl Serialize, file: impl Serialize) -> Option<String> {
+            let text = serde_json::to_vec(&(page, file)).unwrap_or_default();
+
+            Some(format!("{:016x}", xxh3_64(&text)))
+        }
+
+        Versions {
+            upstream: version(
+                &page.upstream,
+                (&file.upstream.servers, &file.upstream.bootstrap),
+            ),
+            cache: version(&page.cache, CacheSettings::of(&file.cache)),
+            rewrites: version(&page.rewrites, &file.rewrites),
+            safe_search: version(page.safe_search, file.safe_search),
+            services: version(&page.services, &file.services.block),
+            stats: version(page.stats, file.stats.retention_days),
+        }
+    }
+
+    /// Whether every version a client sent is still the current one.
+    fn are_current(&self, current: &Versions) -> bool {
+        [
+            (&self.upstream, &current.upstream),
+            (&self.cache, &current.cache),
+            (&self.rewrites, &current.rewrites),
+            (&self.safe_search, &current.safe_search),
+            (&self.services, &current.services),
+            (&self.stats, &current.stats),
+        ]
+        .iter()
+        .all(|(seen, current)| seen.is_none() || seen == current)
+    }
+}
+
 /// A change of the page's upstream, cache, rewrite, SafeSearch, blocked services and
 /// statistics settings. For each key,
 /// `None` leaves it as it is, `Some(None)` goes back to the config file's value and
@@ -506,6 +557,8 @@ pub struct PageChange {
     pub safe_search: Option<Option<bool>>,
     pub services: Option<Option<Vec<String>>>,
     pub stats: Option<Option<StatsPageSettings>>,
+    /// The versions the change was made to; the ones left out are not checked.
+    pub versions: Versions,
 }
 
 impl PageChange {
@@ -544,6 +597,8 @@ impl PageChange {
 pub enum ChangeError {
     /// The change before this one is still being applied.
     Busy,
+    /// The value was changed after the client read it.
+    Outdated,
     /// The settings were refused, with the reason.
     Invalid(String),
     /// Two replaced upstream pools are still in use by queries that started before them.
@@ -581,9 +636,18 @@ pub(crate) async fn apply(
 ) {
     let saved = control.saved();
     let old = saved.settings();
+    let is_current = change
+        .versions
+        .are_current(&Versions::of(&old, saved.file_config()));
     let next = Arc::new(change.over(&old));
     if next == old {
         let _ = answer.send(Ok(()));
+
+        return;
+    }
+
+    if !is_current {
+        let _ = answer.send(Err(ChangeError::Outdated));
 
         return;
     }

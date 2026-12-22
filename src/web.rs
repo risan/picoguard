@@ -50,7 +50,7 @@ use crate::scheduler::{
 use crate::server::bind_tcp;
 use crate::settings::{
     CacheSettings, ChangeError, ListRole, PageChange, SaveError, StatsPageSettings,
-    UpstreamSettings,
+    UpstreamSettings, Versions,
 };
 use crate::stage::{Refused, Stager};
 use crate::stats::{Counters, DailyBucket, HourlyBucket, QueryLogEntry, QueryResult, TopEntry};
@@ -870,6 +870,7 @@ impl Web {
                         .map_or(file.stats.retention_days, |stats| stats.retention_days),
                     from: Source::of(&settings.stats),
                 },
+                versions: Versions::of(&settings, file),
                 memory: self.lists.memory(),
             },
         )
@@ -1110,6 +1111,7 @@ impl Web {
                     safe_search: request.safe_search,
                     services: request.services,
                     stats: request.stats,
+                    versions: request.versions,
                 };
                 self.lists
                     .change_settings(&self.pipeline, change)
@@ -1685,6 +1687,8 @@ struct SettingsRequest {
     services: Option<Option<Vec<String>>>,
     #[serde(default, deserialize_with = "set_or_reset")]
     stats: Option<Option<StatsPageSettings>>,
+    #[serde(default)]
+    versions: Versions,
 }
 
 fn rule_rejection(error: RuleError) -> Rejection {
@@ -1708,6 +1712,10 @@ fn change_rejection(error: &ChangeError) -> Rejection {
     match error {
         ChangeError::Invalid(reason) => Rejection::new(StatusCode::BAD_REQUEST, reason.clone()),
         ChangeError::Busy => Rejection::new(StatusCode::CONFLICT, CHANGE_BUSY),
+        ChangeError::Outdated => Rejection::new(
+            StatusCode::CONFLICT,
+            "this was changed meanwhile; look at it again and repeat the change",
+        ),
         ChangeError::UpstreamBusy => Rejection::new(
             StatusCode::CONFLICT,
             "the previous upstream change is still finishing; try again in a few seconds",
@@ -1806,6 +1814,7 @@ struct SettingsView<'a> {
     safe_search: SafeSearchSetting,
     services: ServicesSetting<'a>,
     stats: StatsSetting,
+    versions: Versions,
     /// The estimate of the whole process and the budget it is admitted against (plan D6).
     memory: Memory,
 }

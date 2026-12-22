@@ -3552,8 +3552,11 @@ async fn the_settings_show_each_value_with_where_it_comes_from_and_no_web_value(
 
     assert_eq!(reply.status, 200);
     let file = site.state.join(settings::FILE_NAME);
+    let mut shown = reply.json();
+    let versions = shown.as_object_mut().unwrap().remove("versions").unwrap();
+    assert_eq!(versions.as_object().unwrap().len(), 6);
     assert_eq!(
-        reply.json(),
+        shown,
         serde_json::json!({
             "file": file.display().to_string(),
             "error": null,
@@ -3617,6 +3620,57 @@ async fn the_settings_say_why_the_saved_file_is_not_used_until_a_save_replaces_i
             "page_rules": [{"name": "ads.example", "action": "allow"}],
         })
     );
+}
+
+#[tokio::test]
+async fn a_settings_change_made_to_an_older_version_is_refused() {
+    let (site, _upstream) = plain_site().await;
+    let rewrites = |name: &str, versions: &Value| {
+        serde_json::json!({
+            "rewrites": [{"name": name, "answer": "192.0.2.1"}],
+            "versions": versions,
+        })
+        .to_string()
+    };
+    let first = site.send(get("/api/settings")).await.json()["versions"].clone();
+
+    let change = rewrites(
+        "a.example",
+        &serde_json::json!({"rewrites": first["rewrites"]}),
+    );
+    let changed = site.send(post("/api/settings", &change)).await;
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    let second = changed.json()["versions"].clone();
+    assert_ne!(second["rewrites"], first["rewrites"]);
+    assert_eq!(second["cache"], first["cache"]);
+
+    let outdated = rewrites(
+        "b.example",
+        &serde_json::json!({"rewrites": first["rewrites"]}),
+    );
+    let refused = site.send(post("/api/settings", &outdated)).await;
+    assert_eq!(refused.status, 409);
+    assert!(
+        refused.body.contains("changed meanwhile"),
+        "{}",
+        refused.body
+    );
+
+    // The same change again, after an answer that was lost, is no conflict.
+    let repeated = site.send(post("/api/settings", &change)).await;
+    assert_eq!(repeated.status, 200);
+    let entries = &repeated.json()["rewrites"]["entries"];
+    assert_eq!(entries[0]["name"], "a.example");
+
+    // Another value changed meanwhile, or no version sent: nothing to refuse.
+    let other_value =
+        serde_json::json!({"safe_search": true, "versions": {"safe_search": first["safe_search"]}});
+    for body in [
+        other_value.to_string(),
+        rewrites("c.example", &serde_json::json!({})),
+    ] {
+        assert_eq!(site.send(post("/api/settings", &body)).await.status, 200);
+    }
 }
 
 #[tokio::test]
@@ -3882,11 +3936,14 @@ async fn new_upstream_servers_answer_at_once_and_a_reset_goes_back_to_the_config
         [(udp(&second), 0), (udp(&first), 1)],
         "a server kept keeps its counts"
     );
-    for index in 0..20 {
-        let reply = ask(&site.dns, &format!("n{index}.example."), RecordType::A).await;
-        assert_eq!(reply.response_code, ResponseCode::NoError);
-    }
-    assert!(second.count() > 0, "the new server is used");
+
+    // Alone, because which of two servers gets a query is up to chance.
+    let changed = site
+        .send(post("/api/settings", &upstream_body(&[udp(&second)])))
+        .await;
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    let reply = ask(&site.dns, "new.example.", RecordType::A).await;
+    assert_eq!(addresses(&reply), ["8.8.8.8"]);
 
     let reset = site
         .send(post("/api/settings", "{\"upstream\": null}"))

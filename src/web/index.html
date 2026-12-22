@@ -1198,7 +1198,8 @@ function showSettings(s) {
   $("settings-file").textContent = "Changes apply at once and are saved in " + s.file
     + ". They win over the config file until you reset them.";
   showMemory(s.memory);
-  Object.keys(CARDS).forEach((key) => showCard(key, s[key]));
+  inForce = s;
+  Object.keys(CARDS).forEach(showCard);
   // Until now the cards were empty, and a change would have replaced what they stand for. They
   // stay locked while a sign-out is on its way.
   $("panel-settings").inert = authBusy;
@@ -1305,18 +1306,20 @@ const CARDS = {
     $("retention").value = v.retention_days;
   },
 };
-// The settings in force, as last read.
-const inForce = {};
+// The settings in force, as last read, and the version of what each card shows.
+let inForce = null;
+const shownVersions = {};
 
-function showCard(key, value) {
+function showCard(key) {
+  const value = inForce[key];
   const page = value.from === "page";
-  inForce[key] = value;
   $(key + "-from").textContent = page ? "Changed on this page" : "From the config file";
   $(key + "-from").className = page ? "chip" : "meta";
   $(key + "-reset").hidden = !page;
 
   if (!editing[key]) {
     CARDS[key](value);
+    shownVersions[key] = inForce.versions[key];
   }
 }
 
@@ -1435,8 +1438,9 @@ async function saveSetting(key, value, done) {
   card.inert = true;
   settingsTurn++;
 
-  await act("/api/settings", { [key]: value }, (data) => {
-    inForce[key] = data[key];
+  // picoguard refuses a change that was made to an older version of the card.
+  await act("/api/settings", { [key]: value, versions: { [key]: shownVersions[key] } }, (data) => {
+    inForce = { ...inForce, [key]: data[key], versions: { ...inForce.versions, [key]: data.versions[key] } };
     note(key, "");
     toast(LABELS[key] + (value === null ? ": back to the config file" : ": saved"));
 
@@ -1453,7 +1457,7 @@ async function saveSetting(key, value, done) {
   settingsTurn++;
   editing[key] = false;
   card.inert = false;
-  showCard(key, inForce[key]);
+  showCard(key);
 
   if (focused && document.activeElement === document.body) {
     focused.focus();

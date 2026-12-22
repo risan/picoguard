@@ -56,6 +56,7 @@ comes from (`"from": "page"` or `"file"`), and nothing of `[web]`:
  "safe_search": {"on": false, "from": "file"},
  "services": {"block": [], "from": "file"},
  "stats": {"retention_days": 30, "from": "file"},
+ "versions": {"upstream": "8f3a5c0e1b7d2946", "cache": "...", "rewrites": "...", "safe_search": "...", "services": "...", "stats": "..."},
  "memory": {"estimate_bytes": 26535936, "budget_bytes": 50331648}}
 ```
 
@@ -112,6 +113,10 @@ downloaded or a service's rules cannot be used, or 503 when the file cannot be s
 ```
 
 A change that leaves the saved values as they are writes nothing.
+
+`versions` is optional: send back the versions of the values you change, as `GET` gave them, such
+as `"versions": {"services": "8f3a5c0e1b7d2946"}`. When one was changed meanwhile, by another
+browser tab for example, the answer is 409 and nothing changes. The page always sends them.
 
 ### Statistics retention from the page
 
