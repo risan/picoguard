@@ -40,6 +40,9 @@ use crate::upstream::{SharedUpstreams, Upstreams};
 
 pub const MAX_PIECE_BYTES: usize = 64 * 1024;
 
+/// How long one address of a host may take to connect, TLS included, before the next is tried.
+const ADDRESS_TIMEOUT: Duration = Duration::from_secs(8);
+
 /// Pieces queued between the download and the compile worker.
 pub const PIECE_QUEUE: usize = 4;
 
@@ -494,6 +497,8 @@ pub struct Downloader {
     full_suites: Mutex<HashSet<String>>,
     /// Which addresses a redirect may not lead to; a test replaces it.
     is_local: fn(IpAddr) -> bool,
+    /// `ADDRESS_TIMEOUT`; a test shortens it.
+    address_timeout: Duration,
 }
 
 /// A response whose body has not been read yet, and whether the server is on a local address.
@@ -533,6 +538,7 @@ impl Downloader {
             tls,
             full_suites: Mutex::new(HashSet::new()),
             is_local: is_local_address,
+            address_timeout: ADDRESS_TIMEOUT,
         }
     }
 
@@ -636,22 +642,22 @@ impl Downloader {
     ) -> Result<Response, FetchError> {
         let request = build_request(target, previous)?;
         let idle = limits.idle_timeout;
+        let deadline = Instant::now() + idle;
+        let addresses = timeout_at(
+            deadline,
+            self.addresses(resolver, &target.host, refuse_local),
+        )
+        .await
+        .map_err(|_| FetchError::Timeout)??;
 
         if target.https {
-            let stream = self
-                .connect_tls(resolver, target, idle, refuse_local)
-                .await?;
+            let stream = self.connect_tls(target, &addresses, deadline).await?;
             let is_local = self.is_server_local(stream.get_ref().0);
 
             return exchange(stream, request, idle, is_local).await;
         }
 
-        let stream = timeout(
-            idle,
-            self.connect_tcp(resolver, &target.host, target.port, refuse_local),
-        )
-        .await
-        .map_err(|_| FetchError::Timeout)??;
+        let stream = self.connect(target, &addresses, deadline, ready).await?;
         let is_local = self.is_server_local(&stream);
 
         exchange(stream, request, idle, is_local).await
@@ -663,16 +669,15 @@ impl Downloader {
             .is_ok_and(|peer| (self.is_local)(peer.ip()))
     }
 
-    /// Connects to the first address of `host` that answers. With `refuse_local`, addresses
-    /// of this machine or its network are skipped, and a host with only such addresses is an
-    /// error, so a name that is made to resolve there is no way in.
-    async fn connect_tcp(
+    /// The addresses of `host`. With `refuse_local`, addresses of this machine or its network
+    /// are left out, and a host with only such addresses is an error, so a name that is made
+    /// to resolve there is no way in.
+    async fn addresses(
         &self,
         resolver: &Resolver,
         host: &str,
-        port: u16,
         refuse_local: bool,
-    ) -> Result<TcpStream, FetchError> {
+    ) -> Result<Vec<IpAddr>, FetchError> {
         let mut addresses = match host.parse::<IpAddr>() {
             Ok(address) => vec![address],
 
@@ -688,13 +693,52 @@ impl Downloader {
             }
         }
 
-        let mut last_error = FetchError::Resolve(format!("{host}: no addresses"));
-        for address in addresses {
-            match TcpStream::connect((address, port)).await {
-                Ok(stream) => return Ok(stream),
+        Ok(addresses)
+    }
 
-                Err(error) => {
-                    last_error = FetchError::Connect(error);
+    /// Runs `attempt` on a connection to the first of `addresses` that opens one and answers
+    /// `attempt`, which holds everything that can make an address unusable. An address that is
+    /// silent, in TCP or in `attempt`, leaves the others their time.
+    async fn connect<T, F>(
+        &self,
+        target: &Target,
+        addresses: &[IpAddr],
+        deadline: Instant,
+        attempt: impl Fn(TcpStream) -> F,
+    ) -> Result<T, FetchError>
+    where
+        F: Future<Output = Result<T, FetchError>>,
+    {
+        let mut last_error = FetchError::Resolve(format!("{}: no addresses", target.host));
+
+        for (index, address) in addresses.iter().enumerate() {
+            let address_deadline = if index + 1 == addresses.len() {
+                deadline
+            } else {
+                deadline.min(Instant::now() + self.address_timeout)
+            };
+            let connecting = async {
+                let stream = TcpStream::connect((*address, target.port))
+                    .await
+                    .map_err(FetchError::Connect)?;
+
+                attempt(stream).await
+            };
+
+            match timeout_at(address_deadline, connecting).await {
+                Ok(Ok(connected)) => return Ok(connected),
+
+                // The next address would say the same: the caller offers more suites instead.
+                Ok(Err(FetchError::Tls(error))) if lacks_shared_cipher(&error) => {
+                    return Err(FetchError::Tls(error));
+                }
+
+                Ok(Err(error)) => {
+                    last_error = error;
+                }
+
+                Err(_) => {
+                    last_error = FetchError::Timeout;
                 }
             }
         }
@@ -704,15 +748,14 @@ impl Downloader {
 
     async fn connect_tls(
         &self,
-        resolver: &Resolver,
         target: &Target,
-        idle: Duration,
-        refuse_local: bool,
+        addresses: &[IpAddr],
+        deadline: Instant,
     ) -> Result<TlsStream<TcpStream>, FetchError> {
         let full_suites = self.full_suites.lock().unwrap().contains(&target.host);
 
         match self
-            .handshake(resolver, target, full_suites, idle, refuse_local)
+            .handshake(target, addresses, full_suites, deadline)
             .await
         {
             Err(FetchError::Tls(error)) if !full_suites && lacks_shared_cipher(&error) => {
@@ -724,8 +767,7 @@ impl Downloader {
                     );
                 }
 
-                self.handshake(resolver, target, true, idle, refuse_local)
-                    .await
+                self.handshake(target, addresses, true, deadline).await
             }
 
             result => result,
@@ -734,28 +776,27 @@ impl Downloader {
 
     async fn handshake(
         &self,
-        resolver: &Resolver,
         target: &Target,
+        addresses: &[IpAddr],
         full_suites: bool,
-        idle: Duration,
-        refuse_local: bool,
+        deadline: Instant,
     ) -> Result<TlsStream<TcpStream>, FetchError> {
         let name = ServerName::try_from(target.host.clone())
             .map_err(|_| FetchError::BadUrl(target.host.clone()))?;
         let connector = TlsConnector::from(self.tls.config(Alpn::Http1, full_suites));
 
-        let connect = async {
-            let tcp = self
-                .connect_tcp(resolver, &target.host, target.port, refuse_local)
-                .await?;
+        self.connect(target, addresses, deadline, |tcp| {
+            let handshake = connector.connect(name.clone(), tcp);
 
-            connector.connect(name, tcp).await.map_err(FetchError::Tls)
-        };
-
-        timeout(idle, connect)
-            .await
-            .map_err(|_| FetchError::Timeout)?
+            async { handshake.await.map_err(FetchError::Tls) }
+        })
+        .await
     }
+}
+
+/// Plain HTTP needs nothing beyond the open connection.
+async fn ready(stream: TcpStream) -> Result<TcpStream, FetchError> {
+    Ok(stream)
 }
 
 fn build_request(
@@ -911,6 +952,24 @@ impl Download {
         timeout_at(self.deadline, self.read_body(sink))
             .await
             .map_err(|_| FetchError::DeadlinePassed)?
+    }
+
+    /// The whole body in memory, for a small file that is not a list.
+    pub async fn collect(self) -> Result<Vec<u8>, FetchError> {
+        let (sender, mut receiver) = mpsc::channel(PIECE_QUEUE);
+        // The pumping future owns the only sender, so the collector cannot wait for ever.
+        let pumping = async move { self.pump(&sender).await };
+        let collecting = async {
+            let mut body = Vec::new();
+            while let Some(Piece::Data(data)) = receiver.recv().await {
+                body.extend_from_slice(&data);
+            }
+
+            body
+        };
+        let (pumped, body) = tokio::join!(pumping, collecting);
+
+        pumped.map(|()| body)
     }
 
     async fn read_body(mut self, sink: &PieceSender) -> Result<(), FetchError> {
@@ -2415,6 +2474,60 @@ mod tests {
             Names::Resolver(localhost_resolver()),
             Arc::new(Tls::with_roots(pki.roots(), has_aes)),
         )
+    }
+
+    /// The kernel accepts connections to it, and nothing is ever read or sent.
+    async fn silent_server_beside(address: SocketAddr) -> (TcpListener, IpAddr) {
+        let silent = TcpListener::bind(("127.0.0.2", address.port()))
+            .await
+            .unwrap();
+        let ip = silent.local_addr().unwrap().ip();
+
+        (silent, ip)
+    }
+
+    #[tokio::test]
+    async fn an_address_that_is_silent_in_tls_leaves_the_next_one_its_time() {
+        let pki = TestPki::new();
+        let https = https_server(&pki, ring_provider()).await;
+        let address = https.server.address;
+        let (_silent, silent_ip) = silent_server_beside(address).await;
+        let resolver = fake_resolver(vec![silent_ip, address.ip()], Arc::default());
+        let mut downloader = Downloader::new(
+            Names::Resolver(resolver),
+            Arc::new(Tls::with_roots(pki.roots(), true)),
+        );
+        downloader.address_timeout = Duration::from_millis(200);
+        let url = format!("https://localhost:{}/list", address.port());
+
+        let pumped = fetch_body(&downloader, &url, &Limits::default()).await;
+
+        assert!(pumped.result.is_ok(), "{:?}", pumped.result);
+        assert_eq!(pumped.text(), b"secure");
+    }
+
+    #[tokio::test]
+    async fn silent_addresses_alone_time_out_within_the_time_to_connect() {
+        let pki = TestPki::new();
+        let https = https_server(&pki, ring_provider()).await;
+        let address = https.server.address;
+        let (_silent, silent_ip) = silent_server_beside(address).await;
+        let mut downloader = Downloader::new(
+            Names::Resolver(fake_resolver(vec![silent_ip; 3], Arc::default())),
+            Arc::new(Tls::with_roots(pki.roots(), true)),
+        );
+        downloader.address_timeout = Duration::from_millis(400);
+        let limits = Limits {
+            idle_timeout: Duration::from_millis(600),
+            ..Limits::default()
+        };
+        let url = format!("https://localhost:{}/list", address.port());
+        let started = Instant::now();
+
+        let error = fetch_error(&downloader, &url, &limits).await;
+
+        assert!(matches!(error, FetchError::Timeout), "{error:?}");
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
     #[tokio::test]

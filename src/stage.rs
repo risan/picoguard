@@ -645,35 +645,10 @@ impl Stager {
             Err(error) => return Err(network_error(file, &error)),
         };
 
-        let (sender, mut receiver) = mpsc::channel(PIECE_QUEUE);
-        // The pumping future owns the only sender, so the collector cannot wait for ever.
-        let pumping = async move {
-            let result = download.pump(&sender).await;
-            drop(sender);
-
-            result
-        };
-        let collecting = async {
-            let mut body = Vec::new();
-
-            while let Some(piece) = receiver.recv().await {
-                match piece {
-                    Piece::Data(data) => body.extend_from_slice(&data),
-                    Piece::End => return (body, true),
-                }
-            }
-
-            (body, false)
-        };
-        let (pumped, (body, complete)) = tokio::join!(pumping, collecting);
-
-        pumped.map_err(|error| network_error(file, &error))?;
-
-        if !complete {
-            return Err(StageError::Network(file));
-        }
-
-        Ok(body)
+        download
+            .collect()
+            .await
+            .map_err(|error| network_error(file, &error))
     }
 }
 
