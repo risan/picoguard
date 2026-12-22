@@ -20,17 +20,19 @@ impl Budget {
 
     /// Reserves `bytes`, or returns `None` when that would pass the capacity.
     pub fn try_charge(self: &Arc<Budget>, bytes: usize) -> Option<Charge> {
+        self.reserve(bytes).then(|| Charge {
+            budget: Arc::clone(self),
+            bytes,
+        })
+    }
+
+    fn reserve(&self, bytes: usize) -> bool {
         self.used
             .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
                 used.checked_add(bytes)
                     .filter(|total| *total <= self.capacity)
             })
-            .ok()?;
-
-        Some(Charge {
-            budget: Arc::clone(self),
-            bytes,
-        })
+            .is_ok()
     }
 
     pub fn used(&self) -> usize {
@@ -56,14 +58,7 @@ impl Charge {
     /// Reserves `more` bytes on top of this charge, or returns false and
     /// changes nothing when that would pass the capacity.
     pub fn grow(&mut self, more: usize) -> bool {
-        let grown = self
-            .budget
-            .used
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                used.checked_add(more)
-                    .filter(|total| *total <= self.budget.capacity)
-            })
-            .is_ok();
+        let grown = self.budget.reserve(more);
         if grown {
             self.bytes += more;
         }

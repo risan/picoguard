@@ -4,6 +4,7 @@ pub mod cache;
 pub mod config;
 pub mod dns;
 pub mod dns_check;
+mod dns_socket;
 pub mod filter;
 pub mod lists;
 pub mod log;

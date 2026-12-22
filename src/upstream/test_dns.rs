@@ -1,5 +1,6 @@
 //! DNS messages for the upstream tests.
 
+use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -135,7 +136,8 @@ impl FakeRouter {
 }
 
 /// A PTR question named in `ptr_answers` (owner, target, TTL) gets one PTR record, any other
-/// NXDOMAIN. With `ptr_silent`, no PTR question is answered.
+/// NXDOMAIN. With `ptr_silent`, no PTR question is answered. The resend of a question, which has
+/// the same source port and ID, is not recorded again.
 pub async fn fake_router(ptr_answers: &[(&str, &str, u32)], ptr_silent: bool) -> FakeRouter {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let address = socket.local_addr().unwrap();
@@ -147,11 +149,16 @@ pub async fn fake_router(ptr_answers: &[(&str, &str, u32)], ptr_silent: bool) ->
         .collect();
 
     tokio::spawn(async move {
+        let mut exchanges = HashSet::new();
         let mut buffer = [0u8; 512];
         while let Ok((length, peer)) = socket.recv_from(&mut buffer).await {
             let Ok(query) = Message::from_vec(&buffer[..length]) else {
                 continue;
             };
+
+            if !exchanges.insert((peer, query.metadata.id)) {
+                continue;
+            }
 
             let question = query.queries[0].clone();
             let mut reply = Message::new(query.metadata.id, MessageType::Response, OpCode::Query);

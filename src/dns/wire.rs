@@ -785,10 +785,12 @@ struct AuthoritySoa {
 
 impl ResponseInfo {
     /// Parses `msg` after taking the upstream's OPT record out of it, which every delivery
-    /// replaces with our own. `extended_rcode` keeps what the OPT said. Fails like
-    /// `remove_opt`.
+    /// replaces with our own, and any bytes after the last record, which would end up in
+    /// front of our OPT. `extended_rcode` keeps what the OPT said. Fails like `remove_opt`.
     pub fn parse_dropping_opt(msg: &mut Vec<u8>) -> Result<ResponseInfo, WireError> {
-        let info = ResponseInfo::parse(msg)?;
+        let (info, end) = ResponseInfo::parse_with_end(msg)?;
+        msg.truncate(end);
+
         let Some(opt_start) = info.opt_start else {
             return Ok(info);
         };
@@ -803,6 +805,11 @@ impl ResponseInfo {
     }
 
     pub fn parse(msg: &[u8]) -> Result<ResponseInfo, WireError> {
+        Ok(ResponseInfo::parse_with_end(msg)?.0)
+    }
+
+    /// `parse`, and the offset at which the last record ends.
+    fn parse_with_end(msg: &[u8]) -> Result<(ResponseInfo, usize), WireError> {
         if msg.len() > MAX_MESSAGE_LEN {
             return Err(WireError::Malformed);
         }
@@ -819,7 +826,8 @@ impl ResponseInfo {
             soas: Vec::new(),
         };
 
-        for record in Records::new(msg)? {
+        let mut records = Records::new(msg)?;
+        for record in records.by_ref() {
             let record = record?;
 
             if record.rtype == rtype::OPT {
@@ -854,7 +862,7 @@ impl ResponseInfo {
 
         info.is_negative = is_negative(msg, &header)?;
 
-        Ok(info)
+        Ok((info, records.position))
     }
 }
 
@@ -1972,6 +1980,25 @@ mod tests {
 
         assert_eq!(bytes.len(), opt_start);
         assert!(parse_with_oracle(&bytes).edns.is_none());
+    }
+
+    #[test]
+    fn bytes_after_the_last_record_are_cut_with_and_without_an_opt_or_any_record() {
+        let without_records =
+            ResponseSpec::default().bytes(&QuerySpec::new("example.com.", RecordType::A));
+        let with_opt = response_with_opt_before_other_additionals();
+
+        for clean in [without_records, with_opt] {
+            let mut expected = clean.clone();
+            let expected_info = ResponseInfo::parse_dropping_opt(&mut expected).unwrap();
+            let mut padded = clean;
+            padded.extend_from_slice(&[0xAB; 7]);
+
+            let info = ResponseInfo::parse_dropping_opt(&mut padded).unwrap();
+
+            assert_eq!(padded, expected);
+            assert_eq!(info, expected_info);
+        }
     }
 
     #[test]
