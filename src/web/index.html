@@ -1389,6 +1389,12 @@ function showServers() {
 // shows why in its card, and the next refresh puts the card back as it is saved.
 function saveSetting(key, value, done) {
   clearTimeout(timers[key]);
+
+  // A reset drops the change that waits, too.
+  if (key === "cache") {
+    cacheChanged = false;
+  }
+
   edited(key);
   editing[key] = "saving";
 
@@ -1466,7 +1472,6 @@ function saveServers(list, done) {
 }
 
 function saveCache() {
-  cacheChanged = false;
   const cache = { optimistic: $("c-optimistic").checked };
   CACHE_FIELDS.forEach(([id, key, unit]) => { cache[key] = Math.round(Number($(id).value) * unit); });
   saveSetting("cache", cache);
