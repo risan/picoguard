@@ -12,6 +12,7 @@ use common::harness::{
     Running, a_record, answering_upstream, config_for, fake_upstream, name, reply_to,
     silent_upstream, start_with_policy, until,
 };
+use common::loopback::connect_from;
 use hickory_proto::op::{Edns, Message, Query, ResponseCode};
 use hickory_proto::rr::rdata::opt::{ClientSubnet, EdnsOption};
 use hickory_proto::rr::rdata::{SOA, TXT};
@@ -785,6 +786,90 @@ async fn an_ipv6_client_outside_allow_from_is_refused_and_inside_is_served() {
     assert!(from_allowed.is_some());
 }
 
+// ----------------------------------------------- the address a reply comes from
+
+/// A client that only hears replies from `server`, as a resolver library does.
+async fn client_of(server: SocketAddr) -> UdpSocket {
+    let any = if server.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+    let client = UdpSocket::bind(any).await.unwrap();
+    client.connect(server).await.unwrap();
+
+    client
+}
+
+async fn hears_reply(client: &UdpSocket) -> Option<Message> {
+    let mut buffer = [0u8; 4096];
+    let received = tokio::time::timeout(PATIENT, client.recv(&mut buffer)).await;
+    let length = received.ok()?.unwrap();
+
+    Some(Message::from_vec(&buffer[..length]).unwrap())
+}
+
+#[tokio::test]
+async fn a_wildcard_socket_replies_from_the_address_that_was_asked() {
+    let upstream = answering_upstream(ANSWER.octets(), Duration::from_millis(200)).await;
+    let mut config = config_for(&upstream);
+    config.server.bind = vec!["0.0.0.0".parse().unwrap()];
+    let server = start(config).await;
+    let mut clients = Vec::new();
+
+    for host in [1u8, 2, 3] {
+        let address = SocketAddr::from(([127, 0, 0, host], server.udp.port()));
+        clients.push((host, client_of(address).await));
+    }
+
+    // All wait for the upstream at the same time, then ask again for the cached answer.
+    for from in ["the upstream", "the cache"] {
+        for (host, client) in &clients {
+            let ask = Ask::new(&format!("n{host}.example."), RecordType::A);
+            client.send(&ask.bytes()).await.unwrap();
+        }
+
+        for (host, client) in &clients {
+            let reply = hears_reply(client).await;
+            let reply = reply.unwrap_or_else(|| panic!("127.0.0.{host}, from {from}"));
+
+            assert_eq!(
+                reply.queries[0].name().to_ascii(),
+                format!("n{host}.example.")
+            );
+            assert_eq!(first_a(&reply), ANSWER);
+        }
+    }
+
+    assert_eq!(upstream.count(), 3);
+}
+
+#[tokio::test]
+async fn an_ipv6_wildcard_socket_replies_to_the_client() {
+    if std::net::UdpSocket::bind("[::1]:0").is_err() {
+        eprintln!("skipped: this machine has no ::1");
+
+        return;
+    }
+
+    let upstream = answering_upstream(ANSWER.octets(), Duration::ZERO).await;
+    let mut config = config_for(&upstream);
+    config.server.bind = vec!["::".parse().unwrap()];
+    let server = start(config).await;
+    let client = client_of(SocketAddr::from((
+        std::net::Ipv6Addr::LOCALHOST,
+        server.udp.port(),
+    )))
+    .await;
+
+    client
+        .send(&Ask::new("six.example.", RecordType::A).bytes())
+        .await
+        .unwrap();
+
+    assert_eq!(first_a(&hears_reply(&client).await.unwrap()), ANSWER);
+}
+
 // ------------------------------------------------------------- overload
 
 #[tokio::test]
@@ -926,24 +1011,15 @@ async fn tcp_connections_over_the_limit_are_closed_at_once() {
     let mut config = config_for(&upstream);
     config.limits.tcp_max_connections = 2;
     let server = start(config).await;
-    let mut first = TcpStream::connect(server.tcp).await.unwrap();
-    let mut second = TcpStream::connect(server.tcp).await.unwrap();
+    let mut first = connect_from(1, server.tcp).await;
+    let mut second = connect_from(2, server.tcp).await;
     write_framed(&mut first, &Ask::new("c1.example.", RecordType::A).bytes()).await;
     write_framed(&mut second, &Ask::new("c2.example.", RecordType::A).bytes()).await;
     assert!(read_framed(&mut first).await.is_some());
     assert!(read_framed(&mut second).await.is_some());
 
-    let mut third = TcpStream::connect(server.tcp).await.unwrap();
-    let _ = third
-        .write_all(&Ask::new("c3.example.", RecordType::A).bytes())
-        .await;
-    let mut byte = [0u8; 1];
-    let third_read = tokio::time::timeout(PATIENT, third.read(&mut byte)).await;
-
-    assert!(
-        matches!(third_read, Ok(Ok(0)) | Ok(Err(_))),
-        "{third_read:?}"
-    );
+    let mut third = connect_from(3, server.tcp).await;
+    assert_closed_at_once(&mut third).await;
     drop(first);
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
@@ -951,6 +1027,40 @@ async fn tcp_connections_over_the_limit_are_closed_at_once() {
             .await
             .is_some()
     );
+}
+
+/// The server closes a connection it does not admit before it reads from it.
+async fn assert_closed_at_once(stream: &mut TcpStream) {
+    let _ = stream
+        .write_all(&Ask::new("closed.example.", RecordType::A).bytes())
+        .await;
+    let mut byte = [0u8; 1];
+    let read = tokio::time::timeout(PATIENT, stream.read(&mut byte)).await;
+
+    assert!(matches!(read, Ok(Ok(0)) | Ok(Err(_))), "{read:?}");
+}
+
+#[tokio::test]
+async fn one_client_holds_at_most_half_of_the_tcp_connections() {
+    let upstream = answering_upstream(ANSWER.octets(), Duration::ZERO).await;
+    let mut config = config_for(&upstream);
+    config.limits.tcp_max_connections = 4;
+    let server = start(config).await;
+    let ask = Ask::new("half.example.", RecordType::A).bytes();
+    let mut greedy = Vec::new();
+
+    for _ in 0..2 {
+        let mut stream = connect_from(1, server.tcp).await;
+        write_framed(&mut stream, &ask).await;
+        assert!(read_framed(&mut stream).await.is_some());
+        greedy.push(stream);
+    }
+
+    assert_closed_at_once(&mut connect_from(1, server.tcp).await).await;
+
+    let mut other = connect_from(2, server.tcp).await;
+    write_framed(&mut other, &ask).await;
+    assert!(read_framed(&mut other).await.is_some());
 }
 
 #[tokio::test]

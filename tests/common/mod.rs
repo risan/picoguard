@@ -4,6 +4,7 @@
 
 pub mod harness;
 pub mod http;
+pub mod loopback;
 pub mod process;
 pub mod release;
 pub mod stream;

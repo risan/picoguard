@@ -28,7 +28,7 @@ use tokio::time::{Instant, timeout_at};
 
 use crate::budget::{Budget, Charge};
 use crate::config::{LimitsConfig, UpstreamConfig};
-use crate::dns::wire::{self, Header, flags};
+use crate::dns::wire::{self, Header, ResponseInfo, flags, rcode};
 
 use doh::DohUpstream;
 use endpoint::Bootstrap;
@@ -214,6 +214,9 @@ struct Health {
     srtt_ms: f64,
     failures: u32,
     retry_at: Option<Instant>,
+    /// When the newest failure that raised `failures` was recorded. What a try that started
+    /// before it found out is older news and changes neither `failures` nor `retry_at`.
+    last_failure: Option<Instant>,
     /// What has been logged about the current run of failures.
     outage: Outage,
 }
@@ -278,6 +281,7 @@ impl Upstream {
                 srtt_ms: INITIAL_SRTT_MS,
                 failures: 0,
                 retry_at: None,
+                last_failure: None,
                 outage: Outage::default(),
             }),
             tally: Mutex::new(Tally::default()),
@@ -285,19 +289,40 @@ impl Upstream {
         }
     }
 
+    /// With `retries_refusal`, the caller asks another server after a refusal (see
+    /// `is_refusal`), so the tally counts one as a failure of this server.
     async fn query(
         &self,
         request: &mut [u8],
         budget: &Arc<Budget>,
         deadline: Instant,
+        retries_refusal: bool,
     ) -> Result<Charged, UpstreamError> {
         let started = Instant::now();
-        let (result, exchange_time) = self.send(request, budget, deadline).await;
+        let Ok(Ok(_permit)) = timeout_at(deadline, self.limiter.acquire()).await else {
+            // Nothing was sent, which says nothing about the server.
+            self.tally.lock().unwrap().count_failure();
+
+            return Err(UpstreamError::Timeout);
+        };
+
+        let sent = Instant::now();
+        let result = timeout_at(deadline, self.transport.query(request, budget, deadline))
+            .await
+            .unwrap_or(Err(UpstreamError::Timeout));
 
         match &result {
-            Ok(_) => {
-                self.tally.lock().unwrap().count_answer(exchange_time);
-                self.record_success(started.elapsed());
+            Ok((reply, _)) => {
+                let refused = is_refusal(reply);
+
+                if refused && retries_refusal {
+                    self.tally.lock().unwrap().count_failure();
+                } else {
+                    self.tally.lock().unwrap().count_answer(sent.elapsed());
+                }
+
+                // A refusal comes fast because no work was done, so it is no sample of the speed.
+                self.record_success(started, !refused);
             }
 
             // Our own limit says nothing about the server.
@@ -307,46 +332,26 @@ impl Upstream {
 
             Err(error) => {
                 self.tally.lock().unwrap().count_failure();
-                self.record_failure(error);
+                self.record_failure(started, error);
             }
         }
 
         result
     }
 
-    /// The result, and how long the exchange took from the moment this try held one of the
-    /// server's slots. It is zero when no slot came free.
-    async fn send(
-        &self,
-        request: &mut [u8],
-        budget: &Arc<Budget>,
-        deadline: Instant,
-    ) -> (Result<Charged, UpstreamError>, Duration) {
-        let Ok(acquired) = timeout_at(deadline, self.limiter.acquire()).await else {
-            return (Err(UpstreamError::Timeout), Duration::ZERO);
-        };
-
-        let Ok(_permit) = acquired else {
-            return (Err(UpstreamError::Closed), Duration::ZERO);
-        };
-
-        let sent = Instant::now();
-        let Ok(result) =
-            timeout_at(deadline, self.transport.query(request, budget, deadline)).await
-        else {
-            return (Err(UpstreamError::Timeout), sent.elapsed());
-        };
-
-        (result, sent.elapsed())
-    }
-
-    fn record_success(&self, elapsed: Duration) {
+    /// The try that began at `started` was answered; `timed` when its time counts for the speed.
+    fn record_success(&self, started: Instant, timed: bool) {
         let mut health = self.health.lock().unwrap();
-        let sample = elapsed.as_secs_f64() * 1000.0;
-        health.srtt_ms =
-            health.srtt_ms * (1.0 - SRTT_WEIGHT_OF_NEW_SAMPLE) + sample * SRTT_WEIGHT_OF_NEW_SAMPLE;
-        health.failures = 0;
-        health.retry_at = None;
+        if timed {
+            let sample = started.elapsed().as_secs_f64() * 1000.0;
+            health.srtt_ms = health.srtt_ms * (1.0 - SRTT_WEIGHT_OF_NEW_SAMPLE)
+                + sample * SRTT_WEIGHT_OF_NEW_SAMPLE;
+        }
+
+        if health.is_news(started) {
+            health.failures = 0;
+            health.retry_at = None;
+        }
 
         if let Some(recovered) = health.outage.succeeded(Instant::now()) {
             log::info!(
@@ -357,7 +362,8 @@ impl Upstream {
         }
     }
 
-    fn record_failure(&self, error: &UpstreamError) {
+    /// The try that began at `started` failed.
+    fn record_failure(&self, started: Instant, error: &UpstreamError) {
         let mut health = self.health.lock().unwrap();
         match health.outage.failed(Instant::now()) {
             Report::Silent => {}
@@ -374,13 +380,35 @@ impl Upstream {
             }
         }
 
+        // Tries that ran side by side and time out together are one failure of the server.
+        if !health.is_news(started) {
+            return;
+        }
+
         health.failures += 1;
         let backoff = self
             .first_backoff
             .saturating_mul(1 << (health.failures - 1).min(6))
             .min(MAX_BACKOFF);
-        health.retry_at = Some(Instant::now() + backoff);
+        let now = Instant::now();
+        health.last_failure = Some(now);
+        health.retry_at = Some(now + backoff);
     }
+}
+
+impl Health {
+    fn is_news(&self, started: Instant) -> bool {
+        self.last_failure.is_none_or(|failed| started >= failed)
+    }
+}
+
+/// True for SERVFAIL and REFUSED: the server replied, but another one may have the answer. The
+/// upper bits of the rcode are in the OPT record.
+fn is_refusal(reply: &[u8]) -> bool {
+    let refused = Header::parse(reply)
+        .is_ok_and(|header| matches!(header.rcode(), rcode::SERVFAIL | rcode::REFUSED));
+
+    refused && ResponseInfo::parse(reply).is_ok_and(|info| info.extended_rcode == 0)
 }
 
 /// The configured upstream servers and how a query picks among them.
@@ -487,12 +515,13 @@ impl Upstreams {
         Ok(self.query_charged(request, &unlimited).await?.reply)
     }
 
-    /// Sends `request` to the best server and, if that fails, once more to the
-    /// next best. The ID in `request` is replaced. The first try gets half of
-    /// the timeout so the second still has time. The reply comes with its
-    /// charge on `budget`, taken while it was received, so that no reply
-    /// bytes are held without being counted. A reply that does not fit
-    /// the budget is `BudgetExhausted`, which is not retried.
+    /// Sends `request` to the best server and, if that fails, once more to the next best. A
+    /// SERVFAIL or REFUSED is also asked once more when there is another server, and is
+    /// returned when that one fails. The ID in `request` is replaced by the one in the returned
+    /// reply. The first try gets half of the timeout so the second still has time. The reply
+    /// comes with its charge on `budget`, taken while it was received, so that no reply bytes
+    /// are held without being counted. A reply that does not fit the budget is
+    /// `BudgetExhausted`, which is not retried.
     pub async fn query_charged(
         &self,
         request: &mut [u8],
@@ -511,32 +540,51 @@ impl Upstreams {
         limit: Duration,
     ) -> Result<Answered, UpstreamError> {
         let started = Instant::now();
-        let first = self.pick(None, random_unit());
+        let has_another = self.servers.len() > 1;
+        let first = self.pick(None, random_unit(), limit);
 
         let first_attempt = self.servers[first]
-            .query(request, budget, started + limit / 2)
+            .query(request, budget, started + limit / 2, has_another)
             .await;
-        match first_attempt {
+        let refusal = match first_attempt {
             Ok((reply, charge)) => {
-                return Ok(Answered {
+                let answered = Answered {
                     reply,
                     charge,
                     server: first,
-                });
+                };
+                if !has_another || !is_refusal(&answered.reply) {
+                    return Ok(answered);
+                }
+
+                Some(answered)
             }
 
             Err(UpstreamError::BudgetExhausted) => {
                 return Err(UpstreamError::BudgetExhausted);
             }
 
-            Err(_) => {}
+            Err(_) => None,
+        };
+
+        let second = self.pick(Some(first), random_unit(), limit);
+
+        let second_attempt = self.servers[second]
+            .query(request, budget, started + limit, false)
+            .await;
+
+        // A reply whose records cannot be read is no better than the refusal in hand.
+        if let Some(refusal) = refusal
+            && !second_attempt
+                .as_ref()
+                .is_ok_and(|(reply, _)| ResponseInfo::parse(reply).is_ok())
+        {
+            request[0..2].copy_from_slice(&refusal.reply[0..2]);
+
+            return Ok(refusal);
         }
 
-        let second = self.pick(Some(first), random_unit());
-
-        let (reply, charge) = self.servers[second]
-            .query(request, budget, started + limit)
-            .await?;
+        let (reply, charge) = second_attempt?;
 
         Ok(Answered {
             reply,
@@ -545,9 +593,11 @@ impl Upstreams {
         })
     }
 
-    /// Weighted random choice by inverse smoothed RTT among servers that are
-    /// not backing off. `roll` is in `[0, 1)`.
-    fn pick(&self, avoid: Option<usize>, roll: f64) -> usize {
+    /// Weighted random choice among servers that are not backing off, by the inverse square of
+    /// the smoothed RTT: twice as fast gets four times the queries. `roll` is in `[0, 1)`. A
+    /// server whose backoff has ended is picked by one query at a time: the others keep off it
+    /// for `limit`, the longest that query takes, unless it is answered before.
+    fn pick(&self, avoid: Option<usize>, roll: f64, limit: Duration) -> usize {
         let now = Instant::now();
         let mut candidates: Vec<usize> = (0..self.servers.len())
             .filter(|index| Some(*index) != avoid)
@@ -573,12 +623,26 @@ impl Upstreams {
                 .unwrap_or_default();
         }
 
-        let weights: Vec<f64> = healthy
+        let picked = self.weighted(&healthy, roll);
+        let mut health = self.servers[picked].health.lock().unwrap();
+        if health.retry_at.is_some() {
+            health.retry_at = Some(now + limit);
+        }
+
+        picked
+    }
+
+    fn weighted(&self, servers: &[usize], roll: f64) -> usize {
+        let weights: Vec<f64> = servers
             .iter()
-            .map(|index| 1.0 / self.servers[*index].health.lock().unwrap().srtt_ms.max(1.0))
+            .map(|index| {
+                let srtt_ms = self.servers[*index].health.lock().unwrap().srtt_ms;
+
+                srtt_ms.max(1.0).powi(-2)
+            })
             .collect();
         let mut remaining = roll * weights.iter().sum::<f64>();
-        for (index, weight) in healthy.iter().zip(&weights) {
+        for (index, weight) in servers.iter().zip(&weights) {
             if remaining < *weight {
                 return *index;
             }
@@ -586,7 +650,7 @@ impl Upstreams {
             remaining -= weight;
         }
 
-        healthy[healthy.len() - 1]
+        servers[servers.len() - 1]
     }
 }
 
@@ -742,6 +806,8 @@ mod tests {
     }
 
     type Replies = Vec<(Duration, Vec<u8>)>;
+
+    const LIMIT: Duration = Duration::from_secs(5);
 
     /// A UDP server that answers each datagram with whatever `behavior` returns.
     async fn fake_udp(behavior: impl Fn(&[u8]) -> Replies + Send + Sync + 'static) -> Fake {
@@ -1083,7 +1149,8 @@ mod tests {
     async fn a_failed_first_try_is_retried_exactly_once() {
         let refusing = closed_udp_url().await;
         let silent = dead_udp().await;
-        let upstreams = upstreams(vec![refusing, udp_url(&silent)], 600);
+        // The second try ends before its datagram would be sent again.
+        let upstreams = upstreams(vec![refusing, udp_url(&silent)], 400);
         back_off(&upstreams, 1);
 
         let result = upstreams.query(&mut query_for("example.com.")).await;
@@ -1434,11 +1501,11 @@ mod tests {
         upstreams.servers[0].health.lock().unwrap().srtt_ms = 10.0;
         upstreams.servers[1].health.lock().unwrap().srtt_ms = 30.0;
 
-        // Weights 1/10 and 1/30: the first server owns the first 75% of rolls.
-        assert_eq!(upstreams.pick(None, 0.0), 0);
-        assert_eq!(upstreams.pick(None, 0.74), 0);
-        assert_eq!(upstreams.pick(None, 0.76), 1);
-        assert_eq!(upstreams.pick(None, 0.999), 1);
+        // Weights 1/100 and 1/900: the first server owns the first 90% of rolls.
+        assert_eq!(upstreams.pick(None, 0.0, LIMIT), 0);
+        assert_eq!(upstreams.pick(None, 0.89, LIMIT), 0);
+        assert_eq!(upstreams.pick(None, 0.91, LIMIT), 1);
+        assert_eq!(upstreams.pick(None, 0.999, LIMIT), 1);
     }
 
     #[tokio::test]
@@ -1447,10 +1514,10 @@ mod tests {
         upstreams.servers[0].health.lock().unwrap().retry_at =
             Some(Instant::now() + Duration::from_secs(30));
 
-        assert_eq!(upstreams.pick(None, 0.0), 1);
-        assert_eq!(upstreams.pick(None, 0.99), 1);
+        assert_eq!(upstreams.pick(None, 0.0, LIMIT), 1);
+        assert_eq!(upstreams.pick(None, 0.99, LIMIT), 1);
         assert_eq!(
-            upstreams.pick(Some(1), 0.0),
+            upstreams.pick(Some(1), 0.0, LIMIT),
             0,
             "avoiding the only healthy one"
         );
@@ -1463,7 +1530,7 @@ mod tests {
         upstreams.servers[0].health.lock().unwrap().retry_at = Some(now + Duration::from_secs(30));
         upstreams.servers[1].health.lock().unwrap().retry_at = Some(now + Duration::from_secs(5));
 
-        assert_eq!(upstreams.pick(None, 0.0), 1);
+        assert_eq!(upstreams.pick(None, 0.0, LIMIT), 1);
     }
 
     #[tokio::test]
@@ -1474,7 +1541,7 @@ mod tests {
         // Each failure doubles the wait, from the first backoff up to the cap.
         for seconds in [1, 2, 4, 8, 16, 32, 60, 60] {
             let before = Instant::now();
-            server.record_failure(&UpstreamError::Timeout);
+            server.record_failure(before, &UpstreamError::Timeout);
             let after = Instant::now();
 
             let retry_at = server.health.lock().unwrap().retry_at.unwrap();
@@ -1485,10 +1552,197 @@ mod tests {
             );
         }
 
-        server.record_success(Duration::from_millis(5));
+        server.record_success(Instant::now(), true);
         let health = server.health.lock().unwrap();
         assert_eq!(health.failures, 0);
         assert!(health.retry_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn tries_that_fail_together_back_off_once_and_all_count() {
+        let dead = dead_udp().await;
+        let upstreams = Arc::new(upstreams(vec![udp_url(&dead)], 1000));
+        let budget = Budget::new(usize::MAX);
+        let deadline = Instant::now() + Duration::from_millis(200);
+        let mut tries = Vec::new();
+        for _ in 0..7 {
+            let (upstreams, budget) = (Arc::clone(&upstreams), Arc::clone(&budget));
+            tries.push(tokio::spawn(async move {
+                upstreams.servers[0]
+                    .query(&mut query_for("example.com."), &budget, deadline, false)
+                    .await
+            }));
+        }
+
+        for result in tries {
+            assert!(matches!(result.await.unwrap(), Err(UpstreamError::Timeout)));
+        }
+
+        let health = upstreams.servers[0].health.lock().unwrap();
+        assert_eq!(health.failures, 1);
+        assert!(health.retry_at.unwrap() <= Instant::now() + FIRST_BACKOFF);
+        assert_eq!(upstreams.tallies().next().unwrap().1.failed, 7);
+    }
+
+    #[tokio::test]
+    async fn an_answer_to_a_try_older_than_the_newest_failure_does_not_end_the_backoff() {
+        let upstreams = two_dummy_servers();
+        let server = &upstreams.servers[0];
+        let earlier = Instant::now();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        server.record_failure(Instant::now(), &UpstreamError::Timeout);
+
+        server.record_success(earlier, true);
+        {
+            let health = server.health.lock().unwrap();
+            assert_eq!(health.failures, 1);
+            assert!(health.retry_at.is_some());
+        }
+
+        server.record_success(Instant::now(), true);
+        let health = server.health.lock().unwrap();
+        assert_eq!(health.failures, 0);
+        assert!(health.retry_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_try_that_got_no_slot_counts_as_failed_and_leaves_the_health_alone() {
+        let server = good_udp().await;
+        let upstreams = upstreams(vec![udp_url(&server)], 1000);
+        let all_slots = LimitsConfig::default().upstream_concurrency as u32;
+        let _held = upstreams.servers[0]
+            .limiter
+            .acquire_many(all_slots)
+            .await
+            .unwrap();
+
+        let result = upstreams.servers[0]
+            .query(
+                &mut query_for("example.com."),
+                &Budget::new(usize::MAX),
+                Instant::now() + Duration::from_millis(50),
+                false,
+            )
+            .await;
+
+        assert!(matches!(result, Err(UpstreamError::Timeout)));
+        assert_eq!(server.received.load(Ordering::SeqCst), 0);
+        assert_eq!(upstreams.tallies().next().unwrap().1.failed, 1);
+        let health = upstreams.servers[0].health.lock().unwrap();
+        assert_eq!(health.failures, 0);
+        assert!(health.retry_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn only_one_of_the_queries_after_a_backoff_tries_the_failed_server() {
+        let upstreams = two_dummy_servers();
+        let server = &upstreams.servers[0];
+        server.health.lock().unwrap().retry_at = Some(Instant::now());
+
+        // Roll 0 always means the first server when it may be picked.
+        let picks: Vec<usize> = (0..5).map(|_| upstreams.pick(None, 0.0, LIMIT)).collect();
+        assert_eq!(picks, [0, 1, 1, 1, 1]);
+
+        server.record_success(Instant::now(), true);
+        assert_eq!(upstreams.pick(None, 0.0, LIMIT), 0);
+        assert_eq!(upstreams.pick(None, 0.0, LIMIT), 0);
+    }
+
+    /// A server whose every reply has `code` and no records.
+    async fn refusing_udp(code: u8) -> Fake {
+        fake_udp(move |request| vec![(Duration::ZERO, refusal(request, code))]).await
+    }
+
+    fn refusal(request: &[u8], code: u8) -> Vec<u8> {
+        let mut reply = request.to_vec();
+        reply[2..4].copy_from_slice(&(0x8180 | u16::from(code)).to_be_bytes());
+
+        reply
+    }
+
+    #[tokio::test]
+    async fn a_servfail_or_refused_is_asked_again_on_another_server() {
+        for code in [rcode::SERVFAIL, rcode::REFUSED] {
+            let refusing = refusing_udp(code).await;
+            let good = good_udp().await;
+            let upstreams = upstreams(vec![udp_url(&refusing), udp_url(&good)], 1000);
+            // The refusing server is the first pick.
+            back_off(&upstreams, 1);
+
+            let answered = upstreams
+                .query_charged(&mut query_for("example.com."), &Budget::new(usize::MAX))
+                .await
+                .unwrap();
+
+            assert_eq!(answered.server, 1);
+            assert_eq!(address_of(&answered.reply), ANSWER_MARKER);
+            assert_eq!(refusing.received.load(Ordering::SeqCst), 1);
+            let tallies: Vec<Tally> = upstreams.tallies().map(|(_, tally)| tally).collect();
+            assert_eq!((tallies[0].answered, tallies[0].failed), (0, 1));
+            assert_eq!((tallies[1].answered, tallies[1].failed), (1, 0));
+            let health = upstreams.servers[0].health.lock().unwrap();
+            assert_eq!(health.srtt_ms, INITIAL_SRTT_MS, "no sample of its speed");
+            assert!(health.retry_at.is_none(), "no backoff");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_returned_when_the_other_server_fails_or_replies_garbage() {
+        let garbled = fake_udp(|request| {
+            let mut reply = answer(request, ANSWER_MARKER, false);
+            reply.truncate(reply.len() - 2);
+
+            vec![(Duration::ZERO, reply)]
+        })
+        .await;
+
+        for other in [closed_udp_url().await, udp_url(&garbled)] {
+            let refusing = refusing_udp(rcode::REFUSED).await;
+            let upstreams = upstreams(vec![udp_url(&refusing), other], 1000);
+            back_off(&upstreams, 1);
+            let budget = Budget::new(10_000);
+            let mut request = query_for("example.com.");
+
+            let answered = upstreams
+                .query_charged(&mut request, &budget)
+                .await
+                .unwrap();
+
+            assert_eq!(answered.server, 0);
+            let header = Header::parse(&answered.reply).unwrap();
+            assert_eq!(header.rcode(), rcode::REFUSED);
+            assert_eq!(answered.reply[0..2], request[0..2], "the ID");
+            assert_eq!(budget.used(), answered.reply.len());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_refusal_of_a_sole_server_is_its_answer() {
+        let refusing = refusing_udp(rcode::SERVFAIL).await;
+        let upstreams = upstreams(vec![udp_url(&refusing)], 1000);
+
+        let reply = upstreams
+            .query(&mut query_for("example.com."))
+            .await
+            .unwrap();
+
+        assert_eq!(Header::parse(&reply).unwrap().rcode(), rcode::SERVFAIL);
+        assert_eq!(refusing.received.load(Ordering::SeqCst), 1);
+        let (_, tally) = upstreams.tallies().next().unwrap();
+        assert_eq!((tally.answered, tally.failed), (1, 0));
+    }
+
+    #[test]
+    fn an_extended_rcode_that_ends_like_a_servfail_is_no_refusal() {
+        let mut reply = refusal(&query_for("example.com."), rcode::SERVFAIL);
+        reply[11] = 1;
+        reply.extend_from_slice(&[0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 0]);
+        assert!(is_refusal(&reply));
+
+        let extended_rcode_at = reply.len() - 6;
+        reply[extended_rcode_at] = 1;
+
+        assert!(!is_refusal(&reply));
     }
 
     fn parse(spec: &str, bootstrap: &[&str]) -> Result<Transport, String> {
@@ -1861,6 +2115,7 @@ mod tests {
                         &mut query_for("a.example."),
                         &Budget::new(usize::MAX),
                         Instant::now() + Duration::from_millis(80),
+                        false,
                     )
                     .await
             })
@@ -1874,6 +2129,7 @@ mod tests {
                         &mut query_for("b.example."),
                         &Budget::new(usize::MAX),
                         Instant::now() + Duration::from_secs(3),
+                        false,
                     )
                     .await
             })

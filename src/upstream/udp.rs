@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::io;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
@@ -14,10 +15,15 @@ thread_local! {
     static RECEIVE_BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Sends `request` from a fresh socket (so every query has its own source
-/// port) and returns the first datagram that answers it. Datagrams with a
-/// wrong ID or question are ignored until the deadline. An answer longer than
-/// `max_reply` is an error.
+/// How long an answer may take before the query is sent again, then once more: either datagram
+/// may have been lost.
+const FIRST_RESEND_AFTER: Duration = Duration::from_millis(500);
+const SECOND_RESEND_AFTER: Duration = Duration::from_millis(1500);
+
+/// Sends `request` from a fresh socket (so every query has its own source port) and returns
+/// the first datagram that answers it, whichever of the up to three sends of the same bytes it
+/// answers. Datagrams with a wrong ID or question are ignored until the deadline. An answer
+/// longer than `max_reply` is an error.
 pub async fn exchange(
     server: SocketAddr,
     request: &mut [u8],
@@ -27,16 +33,38 @@ pub async fn exchange(
     let socket = connected_socket(server)?;
 
     request[0..2].copy_from_slice(&(random_u64() as u16).to_be_bytes());
-    socket.send(request).await?;
+    let started = Instant::now();
 
+    for wait_until in [
+        started + FIRST_RESEND_AFTER,
+        started + SECOND_RESEND_AFTER,
+        deadline,
+    ] {
+        socket.send(request).await?;
+
+        let answer = answer_to(&socket, request, max_reply);
+        if let Ok(reply) = timeout_at(wait_until.min(deadline), answer).await {
+            return reply;
+        }
+
+        if wait_until >= deadline {
+            break;
+        }
+    }
+
+    Err(UpstreamError::Timeout)
+}
+
+/// Waits for the datagram that answers `request` and skips any other.
+async fn answer_to(
+    socket: &UdpSocket,
+    request: &[u8],
+    max_reply: usize,
+) -> Result<Vec<u8>, UpstreamError> {
     loop {
-        let Ok(readable) = timeout_at(deadline, socket.readable()).await else {
-            return Err(UpstreamError::Timeout);
-        };
+        socket.readable().await?;
 
-        readable?;
-
-        if let Some(reply) = receive_answer(&socket, request, max_reply)? {
+        if let Some(reply) = receive_answer(socket, request, max_reply)? {
             return Ok(reply);
         }
     }
@@ -92,7 +120,7 @@ fn receive_answer(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::sync::{Arc, Mutex};
 
     use super::*;
     use crate::upstream::test_dns::{ANSWER_MARKER, answer, query_for};
@@ -129,6 +157,63 @@ mod tests {
 
     fn receive_buffer_address_and_capacity() -> (usize, usize) {
         RECEIVE_BUFFER.with_borrow(|buffer| (buffer.as_ptr() as usize, buffer.capacity()))
+    }
+
+    /// A UDP server that loses the first `lost` datagrams and answers every other one. The
+    /// datagrams it received, with when each came, are in the returned list.
+    async fn server_losing(lost: usize) -> (SocketAddr, Received) {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let received = Received::default();
+        let recorder = Arc::clone(&received);
+
+        tokio::spawn(async move {
+            let mut buffer = [0u8; 512];
+            while let Ok((length, peer)) = socket.recv_from(&mut buffer).await {
+                let request = buffer[..length].to_vec();
+                let reply = answer(&request, ANSWER_MARKER, false);
+                recorder
+                    .lock()
+                    .unwrap()
+                    .push((Instant::now(), peer, request));
+                if recorder.lock().unwrap().len() > lost {
+                    let _ = socket.send_to(&reply, peer).await;
+                }
+            }
+        });
+
+        (address, received)
+    }
+
+    type Received = Arc<Mutex<Vec<(Instant, SocketAddr, Vec<u8>)>>>;
+
+    #[tokio::test]
+    async fn a_lost_datagram_is_sent_again_from_the_same_socket_with_the_same_id() {
+        let (server, received) = server_losing(1).await;
+        let started = Instant::now();
+
+        let reply = exchange(server, &mut query_for("example.com."), LIMIT, soon()).await;
+
+        assert!(reply.is_ok(), "{reply:?}");
+        assert!(started.elapsed() >= FIRST_RESEND_AFTER);
+        let received = received.lock().unwrap();
+        assert_eq!(received.len(), 2);
+        assert_eq!(received[0].1, received[1].1, "the source address");
+        assert_eq!(received[0].2, received[1].2, "the bytes, the ID included");
+    }
+
+    #[tokio::test]
+    async fn a_silent_server_gets_three_datagrams_and_the_deadline_holds() {
+        let (server, received) = server_losing(usize::MAX).await;
+        let started = Instant::now();
+
+        let result = exchange(server, &mut query_for("example.com."), LIMIT, soon()).await;
+
+        assert!(matches!(result, Err(UpstreamError::Timeout)), "{result:?}");
+        assert!(started.elapsed() >= Duration::from_millis(1990));
+        let received = received.lock().unwrap();
+        assert_eq!(received.len(), 3);
+        assert!(received[2].0 - started >= SECOND_RESEND_AFTER);
     }
 
     #[tokio::test]

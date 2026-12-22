@@ -313,6 +313,8 @@ impl Prepared {
 #[derive(Default)]
 struct Inflight {
     queries: HashMap<Vec<u8>, Vec<oneshot::Sender<Outcome>>>,
+    /// How many of `queries` ask the `[local]` resolver.
+    local: usize,
     /// Clients waiting for an upstream reply, coalesced ones included.
     waiting: usize,
     /// Background refreshes of stale entries, each in `queries` with no waiter of its own.
@@ -367,6 +369,9 @@ pub struct Pipeline {
     refuse_any: bool,
     blocked_ttl: u32,
     max_inflight_queries: usize,
+    /// The share of `max_inflight_queries` that lookups to the `[local]` resolver may take, so
+    /// a router that does not answer cannot use up the slots of all other names.
+    max_local_queries: usize,
     max_waiting_clients: usize,
     max_refreshes: usize,
     blocked_hosts: Vec<Name>,
@@ -417,6 +422,7 @@ impl Pipeline {
             refuse_any: config.refuse_any,
             blocked_ttl: config.blocked_ttl,
             max_inflight_queries: config.limits.max_inflight_queries,
+            max_local_queries: (config.limits.max_inflight_queries / 4).max(1),
             max_waiting_clients: config.limits.max_waiting_clients,
             max_refreshes: (refresh_slots / 2).max(1),
             blocked_hosts: parse_names("blocked_hosts", &config.blocked_hosts)?,
@@ -1507,15 +1513,15 @@ impl Pipeline {
         if let Some(waiters) = inflight.queries.get_mut(&identity) {
             waiters.push(sender);
         } else {
-            if inflight.queries.len() >= self.max_inflight_queries {
+            let route = self.route_of(&query.question.name);
+            if !self.add_lookup(&mut inflight, &identity, route, vec![sender]) {
                 return Err(Failure::Overloaded);
             }
 
-            inflight.queries.insert(identity.clone(), vec![sender]);
             tokio::spawn(Arc::clone(self).resolve(
                 identity,
                 build::upstream_query(query, self.udp_size),
-                self.route_of(&query.question.name),
+                route,
             ));
         }
 
@@ -1529,34 +1535,53 @@ impl Pipeline {
         ))
     }
 
+    /// Takes a slot for a lookup of `identity`, or returns false when none is free on its route.
+    /// `resolve` gives the slot back.
+    fn add_lookup(
+        &self,
+        inflight: &mut Inflight,
+        identity: &[u8],
+        route: Route,
+        waiters: Vec<oneshot::Sender<Outcome>>,
+    ) -> bool {
+        let is_local = route == Route::Local;
+        if inflight.queries.len() >= self.max_inflight_queries
+            || (is_local && inflight.local >= self.max_local_queries)
+        {
+            return false;
+        }
+
+        inflight.queries.insert(identity.to_vec(), waiters);
+        inflight.local += usize::from(is_local);
+
+        true
+    }
+
     /// Starts a background lookup that replaces the stale entry of `query`, unless one is in
     /// flight for the question already (its answer replaces the entry), or the refresh limit,
     /// the question slots or the pending-bytes budget are used up. A skipped refresh is tried
     /// again on the next stale hit. No client waits on it and it is not recorded.
     fn refresh(self: &Arc<Pipeline>, query: &Query<'_>) {
         let identity = CacheKey::new(query).identity();
+        let route = self.route_of(&query.question.name);
         let mut inflight = self.inflight.lock().unwrap();
 
         if inflight.queries.contains_key(&identity)
             || inflight.refreshing >= self.max_refreshes
-            || inflight.queries.len() >= self.max_inflight_queries
             || self.budget.is_exhausted()
+            || !self.add_lookup(&mut inflight, &identity, route, Vec::new())
         {
             return;
         }
 
-        inflight.queries.insert(identity.clone(), Vec::new());
         inflight.refreshing += 1;
         drop(inflight);
 
         let slot = RefreshSlot {
             pipeline: Arc::clone(self),
         };
-        let resolve = Arc::clone(self).resolve(
-            identity,
-            build::upstream_query(query, self.udp_size),
-            self.route_of(&query.question.name),
-        );
+        let resolve =
+            Arc::clone(self).resolve(identity, build::upstream_query(query, self.udp_size), route);
         tokio::spawn(async move {
             resolve.await;
             drop(slot);
@@ -1568,13 +1593,12 @@ impl Pipeline {
     /// question that is kept while waiting.
     async fn resolve(self: Arc<Pipeline>, identity: Vec<u8>, request: Vec<u8>, route: Route) {
         let outcome = self.fetch(request, route).await;
-        let waiters = self
-            .inflight
-            .lock()
-            .unwrap()
-            .queries
-            .remove(&identity)
-            .unwrap_or_default();
+        let waiters = {
+            let mut inflight = self.inflight.lock().unwrap();
+            inflight.local -= usize::from(route == Route::Local);
+
+            inflight.queries.remove(&identity).unwrap_or_default()
+        };
 
         for waiter in waiters {
             let _ = waiter.send(outcome.clone());
@@ -2785,6 +2809,46 @@ mod tests {
         ));
     }
 
+    #[tokio::test]
+    async fn lookups_to_the_local_resolver_take_at_most_a_quarter_of_the_question_slots() {
+        let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut config = config_for_upstream(silent.local_addr().unwrap());
+        config.limits.max_inflight_queries = 8;
+        config.upstream.timeout_ms = 300;
+        config.local.resolver = Some(silent.local_addr().unwrap());
+        config.local.domains = vec!["lan".to_string()];
+        let pipeline = Pipeline::new(&config, Arc::new(Policy::new())).unwrap();
+        let client_lookup = |name: &str| {
+            let request = QuerySpec::new(name, RecordType::A).bytes();
+
+            pipeline.join_or_start(&Query::parse(&request).unwrap())
+        };
+        let refresh = |name: &str| {
+            let spec = QuerySpec::new(name, RecordType::A);
+            insert_aged(&pipeline, &spec, [1, 1, 1, 1], 300, 301).unwrap();
+            assert_eq!(
+                ask_quickly(&pipeline, &spec, &mut Vec::new()),
+                Quick::Replied
+            );
+
+            inflight_counts(&pipeline).1
+        };
+
+        // Two slots of eight, whether a refresh or a client takes them.
+        assert_eq!(refresh("nas.lan."), 1);
+        let _second = client_lookup("printer.lan.").unwrap();
+        let _joined = client_lookup("printer.lan.").unwrap();
+        assert!(matches!(client_lookup("tv.lan."), Err(Failure::Overloaded)));
+        assert_eq!(refresh("camera.lan."), 1, "no second refresh");
+        for number in 0..6 {
+            assert!(client_lookup(&format!("n{number}.example.")).is_ok());
+        }
+
+        let ended = wait_until(Duration::from_secs(3), || pipeline.lookups_in_flight() == 0).await;
+        assert!(ended);
+        assert!(client_lookup("tv.lan.").is_ok(), "the slots came back");
+    }
+
     /// An upstream that never answers names starting with `stale` and answers any other A
     /// question at once with 3.3.3.3. Returns its address and how many `stale` queries it got.
     async fn deaf_to_stale_names() -> (SocketAddr, Arc<AtomicUsize>) {
@@ -3558,6 +3622,35 @@ mod tests {
             ResponseInfo::parse(&reply).unwrap().header.additional_count,
             4
         );
+    }
+
+    #[tokio::test]
+    async fn an_edns_client_can_read_a_reply_that_had_bytes_after_its_last_record() {
+        let (address, _) = scripted_dns(|request| {
+            let spec = QuerySpec::new("www.example.com.", RecordType::A);
+            let reply = ResponseSpec {
+                answers: vec![a("www.example.com.", 300, Ipv4Addr::new(192, 0, 2, 1))],
+                ..ResponseSpec::default()
+            };
+            let mut bytes = answering(request, reply.bytes(&spec));
+            bytes.extend_from_slice(&[0xAB; 7]);
+
+            bytes
+        })
+        .await;
+        let pipeline =
+            Pipeline::new(&config_for_upstream(address), Arc::new(Policy::new())).unwrap();
+        let spec = edns_query("www.example.com.");
+
+        let first = answer_over_udp(&pipeline, &spec).await;
+        let mut hit = Vec::new();
+        assert_eq!(ask_quickly(&pipeline, &spec, &mut hit), Quick::Replied);
+
+        for reply in [first, hit] {
+            let message = parse(&reply);
+            assert_eq!(message.answers.len(), 1);
+            assert_eq!(message.edns.unwrap().max_payload(), pipeline.udp_size);
+        }
     }
 
     fn reply_with_extended_rcode(request: &[u8]) -> Vec<u8> {
