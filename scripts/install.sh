@@ -2252,7 +2252,7 @@ print_web_page() {
     has_ipv4=
 
     # In byte order the IPv4 addresses come before "::".
-    for bind in $(printf '%s\n' ${binds:-0.0.0.0 ::} | LC_ALL=C sort); do
+    for bind in $(printf '%s\n' "${binds:-0.0.0.0 ::}" | tr ' ' '\n' | LC_ALL=C sort); do
         owner=$(printf '%s\n' "$listeners" | page_owner "$bind")
 
         if [ -z "$owner" ]; then
