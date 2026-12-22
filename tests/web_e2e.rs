@@ -5051,6 +5051,35 @@ async fn a_service_with_only_dnsrewrite_rules_blocks_and_one_without_usable_rule
 }
 
 #[tokio::test]
+async fn a_kept_service_list_counts_in_the_rule_cap_and_past_it_every_list_stays() {
+    let (site, catalog, _upstream) = services_site(&[], fast_timing(), |config| {
+        config.services.refresh_hours = 1;
+    })
+    .await;
+    catalog.serve(CATALOG_PATH, &catalog_of(11, 1000), None);
+    let reply = site
+        .send(post("/api/settings", &services_body(0..11)))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+
+    // 19,501 rules in the catalog, and 20,500 with the list that s10 keeps.
+    let unusable = "{\"blocked_services\": [{\"id\": \"s10\", \"name\": \"S10\", \"group\": \"g\", \
+                    \"rules\": [\"||r0.s10.example^$client=tv\"]}, ";
+    let grown = catalog_of(10, 1950).replacen("{\"blocked_services\": [", unusable, 1);
+    catalog.serve(CATALOG_PATH, &grown, None);
+    let services = wait_for_services_error_naming(&site, "20500").await;
+
+    assert_eq!(
+        services["error"],
+        "the services switched on would hold 20500 rules, more than 20000"
+    );
+    assert_eq!(switched_on(&services).len(), 11);
+    assert!(is_blocked(&site, "r999.s0.example.").await);
+    assert!(is_blocked(&site, "r999.s10.example.").await);
+    assert!(!is_blocked(&site, "r1949.s0.example.").await);
+}
+
+#[tokio::test]
 async fn no_catalog_is_downloaded_without_a_service_switched_on() {
     let (site, catalog, _upstream) = services_site(&[], fast_timing(), |config| {
         config.services.refresh_hours = 1;

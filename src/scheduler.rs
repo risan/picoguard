@@ -611,10 +611,13 @@ impl ListControl {
                 .iter()
                 .map(|(_, _, rules)| rules.lines().count())
                 .sum::<usize>();
-        if rules > MAX_SELECTED_RULES {
-            return Err(ChangeError::Invalid(format!(
+        let over_the_cap = |rules: usize| {
+            ChangeError::Invalid(format!(
                 "the services switched on would hold {rules} rules, more than {MAX_SELECTED_RULES}"
-            )));
+            ))
+        };
+        if rules > MAX_SELECTED_RULES {
+            return Err(over_the_cap(rules));
         }
 
         let fixed = self.fixed_bytes;
@@ -664,6 +667,14 @@ impl ListControl {
                     )));
                 }
             }
+        }
+
+        // A list kept in place of an unusable one may hold more rules than the catalog had.
+        let rules = lists.iter().map(|list| list.rules).sum();
+        if rules > MAX_SELECTED_RULES {
+            worker.discard(lists);
+
+            return Err(over_the_cap(rules));
         }
 
         let mut after = self.list_bytes();
