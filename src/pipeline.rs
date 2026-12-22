@@ -820,7 +820,7 @@ impl Pipeline {
 
                 let reply = Reply::new(&query, self.udp_size, *protocol);
 
-                Some(Finished(Some(Self::deliver_rewritten(
+                Some(Finished(Some(self.deliver_rewritten(
                     &query,
                     &reply,
                     delivery.as_deref(),
@@ -920,7 +920,7 @@ impl Pipeline {
                 Err(_) => None,
             };
 
-            return ControlFlow::Break(Some(Finished(Some(Self::deliver_rewritten(
+            return ControlFlow::Break(Some(Finished(Some(self.deliver_rewritten(
                 query,
                 reply,
                 delivery.as_deref(),
@@ -1051,7 +1051,7 @@ impl Pipeline {
         {
             match answer {
                 BypassAnswer::NxDomain => {
-                    reply.error(rcode::NXDOMAIN, out);
+                    reply.nxdomain(self.blocked_ttl, out);
                 }
 
                 BypassAnswer::NoData => {
@@ -1086,7 +1086,7 @@ impl Pipeline {
         }
 
         if self.has_no_resolver(name) {
-            reply.error(rcode::NXDOMAIN, out);
+            reply.nxdomain(self.blocked_ttl, out);
 
             return Ok(Settled::Static(record(QueryResult::Error)));
         }
@@ -1184,7 +1184,12 @@ impl Pipeline {
         let qtype = query.question.qtype;
         let asks_addresses = matches!(qtype, rtype::A | rtype::AAAA);
         let target = match self.rewrite_to(&query.question.name, paused)? {
-            RewriteTo::Addresses(addresses) if asks_addresses => {
+            RewriteTo::Addresses(addresses)
+                if asks_addresses
+                    && addresses
+                        .iter()
+                        .any(|address| address.is_ipv4() == (qtype == rtype::A)) =>
+            {
                 reply.addresses(&addresses, ADDRESS_TTL, out);
 
                 return Some(Rewritten::Answered);
@@ -1194,7 +1199,7 @@ impl Pipeline {
 
             // No such records, or a target that does not exist here.
             _ => {
-                reply.error(rcode::NOERROR, out);
+                reply.no_data(self.blocked_ttl, out);
 
                 return Some(Rewritten::Answered);
             }
@@ -1213,7 +1218,14 @@ impl Pipeline {
         };
 
         let stale = hit.stale;
-        write_flattened(reply, qtype, hit.parts, ttls.rule(hit.age_secs, stale), out);
+        write_flattened(
+            reply,
+            qtype,
+            hit.parts,
+            ttls.rule(hit.age_secs, stale),
+            self.blocked_ttl,
+            out,
+        );
         // The inflight lock is never taken while the cache lock is held.
         drop(cache);
 
@@ -1262,6 +1274,7 @@ impl Pipeline {
 
     /// The answer to a rewritten query from the reply for its target, or SERVFAIL without one.
     fn deliver_rewritten(
+        &self,
         query: &Query<'_>,
         reply: &Reply<'_, '_>,
         delivery: Option<&Delivery>,
@@ -1270,7 +1283,14 @@ impl Pipeline {
         match delivery {
             Some(delivery) => {
                 let ttl_rule = delivery.ttls.rule(delivery.age_secs(), delivery.is_stale());
-                write_flattened(reply, query.question.qtype, delivery.parts(), ttl_rule, out);
+                write_flattened(
+                    reply,
+                    query.question.qtype,
+                    delivery.parts(),
+                    ttl_rule,
+                    self.blocked_ttl,
+                    out,
+                );
             }
 
             None => {
@@ -1625,6 +1645,7 @@ fn write_flattened(
     qtype: u16,
     parts: ReplyParts<'_>,
     ttl_rule: TtlRule,
+    no_data_ttl: u32,
     out: &mut Vec<u8>,
 ) {
     let Ok(header) = Header::parse(parts.bytes) else {
@@ -1643,7 +1664,7 @@ fn write_flattened(
         rcode::NOERROR => {}
 
         rcode::NXDOMAIN => {
-            reply.error(rcode::NOERROR, out);
+            reply.no_data(no_data_ttl, out);
 
             return;
         }
@@ -1657,7 +1678,7 @@ fn write_flattened(
 
     match chain_end(parts.bytes, qtype) {
         Ok(Some(end)) if end.addresses.is_empty() => {
-            reply.error(rcode::NOERROR, out);
+            reply.no_data(no_data_ttl, out);
         }
 
         Ok(Some(end)) => {
@@ -1692,12 +1713,13 @@ fn counted_as(reply: &[u8], result: QueryResult) -> QueryResult {
 }
 
 /// Names a client asks to learn whether it may use encrypted DNS of its own.
-const NXDOMAIN_BYPASS_SIGNALS: [&str; 3] = [
+const NXDOMAIN_BYPASS_SIGNALS: [&str; 4] = [
     // Firefox turns its default DNS over HTTPS off on a negative answer.
     "use-application-dns.net",
     // iCloud Private Relay turns itself off on a negative answer.
     "mask.icloud.com",
     "mask-h2.icloud.com",
+    "mask-canary.icloud.com",
 ];
 /// RFC 9462: a resolver without encrypted DNS to offer answers its discovery names empty.
 const DISCOVERY_ZONE: &str = "resolver.arpa";
@@ -2442,6 +2464,7 @@ mod tests {
             "USE-Application-DNS.net.",
             "mask.icloud.com.",
             "mask-h2.icloud.com.",
+            "mask-canary.icloud.com.",
         ] {
             for record_type in [RecordType::A, RecordType::AAAA] {
                 let out = bypass_signal_reply(&pipeline, name, record_type);
@@ -2453,10 +2476,12 @@ mod tests {
                     "{name}"
                 );
                 assert!(reply.answers.is_empty(), "{name}");
+                assert_eq!(reply.authorities.len(), 1, "{name}");
+                assert_eq!(reply.authorities[0].ttl, pipeline.blocked_ttl, "{name}");
             }
         }
 
-        assert_eq!(counters(&pipeline).blocked_request, 8);
+        assert_eq!(counters(&pipeline).blocked_request, 10);
     }
 
     #[tokio::test]

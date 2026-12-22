@@ -67,10 +67,17 @@ fn ttls(reply: &Message) -> Vec<u32> {
     reply.answers.iter().map(|record| record.ttl).collect()
 }
 
+/// The SOA of picoguard's own negative answers, with the default `blocked_ttl`, so a client
+/// keeps the answer that long.
+fn has_blocked_soa(reply: &Message) -> bool {
+    matches!(&reply.authorities[..], [soa]
+        if soa.record_type() == RecordType::SOA && soa.ttl == Config::default().blocked_ttl)
+}
+
 fn is_nodata(reply: &Message) -> bool {
     reply.metadata.response_code == ResponseCode::NoError
         && reply.answers.is_empty()
-        && reply.authorities.is_empty()
+        && has_blocked_soa(reply)
 }
 
 fn asked_names(upstream: &FakeUpstream) -> Vec<String> {
@@ -308,6 +315,7 @@ async fn a_rewritten_name_under_the_local_domains_is_answered_without_a_local_re
     );
     let other = ask(&server, "printer.lan.", RecordType::A).await;
     assert_eq!(other.metadata.response_code, ResponseCode::NXDomain);
+    assert!(has_blocked_soa(&other));
     // A target no resolver can answer does not exist here: no records.
     assert!(is_nodata(
         &ask(&server, "alias.example.", RecordType::A).await
