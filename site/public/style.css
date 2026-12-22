@@ -125,6 +125,8 @@ footer nav a { padding: 6px 0; }
   .scene { height: 240px; }
   .post { left: 66%; }
   .tag { padding: 6px 9px; font-size: 13px; }
+  .lane:not(.moving) .tag:nth-child(1) { display: none; }
+  .lane:not(.moving) .tag:nth-child(2) { left: 22%; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
