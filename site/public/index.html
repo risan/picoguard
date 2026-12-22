@@ -4,49 +4,149 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>picoguard: tiny DNS ad blocker for your whole network</title>
-<meta name="description" content="Block ads, trackers and malware on every device at home. picoguard is a free, open source DNS blocker that needs about 16 MB of memory. Runs on a Raspberry Pi, Proxmox or Docker.">
+<meta name="description" content="Block ads, trackers and malware on every device at home. picoguard is a free DNS ad blocker for Raspberry Pi, Proxmox and Docker that needs about 16 MB.">
 <link rel="canonical" href="https://picoguard.risanb.com/">
-<meta name="theme-color" content="#9ed8f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1c33" media="(prefers-color-scheme: dark)">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="theme-color" content="#ffb9cb">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="picoguard">
+<meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://picoguard.risanb.com/">
 <meta property="og:title" content="picoguard: tiny DNS ad blocker for your whole network">
-<meta property="og:description" content="Block ads, trackers and malware on every device at home, with about 16 MB of memory. Free and open source.">
+<meta property="og:description" content="One tiny guard blocks ads, trackers and malware on every device at home. Free, open source, about 16 MB of memory.">
 <meta property="og:image" content="https://picoguard.risanb.com/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="A tiny royal guard with a microchip for a body, next to the words: Block ads on every device at home.">
+<meta property="og:image:alt" content="A small royal guard in a very tall bearskin hat swats ad servers away with a fly swatter.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="preload" href="/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/dela-gothic-one.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/figtree.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 <script type="application/ld+json">
 {
-  "@context": "https://schema.org",
-  "@graph": [
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "WebSite",
+   "@id": "https://picoguard.risanb.com/#site",
+   "name": "picoguard",
+   "url": "https://picoguard.risanb.com/",
+   "inLanguage": "en"
+  },
+  {
+   "@type": "SoftwareApplication",
+   "@id": "https://picoguard.risanb.com/#app",
+   "name": "picoguard",
+   "description": "A DNS ad, tracker and malware blocker for the whole home network that needs about 16 MB of memory.",
+   "url": "https://picoguard.risanb.com/",
+   "image": "https://picoguard.risanb.com/og.png",
+   "screenshot": [
+    "https://picoguard.risanb.com/dashboard.webp",
+    "https://picoguard.risanb.com/query-log.webp"
+   ],
+   "applicationCategory": "SecurityApplication",
+   "operatingSystem": "Linux",
+   "isAccessibleForFree": true,
+   "license": "https://github.com/risan/picoguard/blob/main/LICENSE-MIT",
+   "downloadUrl": "https://github.com/risan/picoguard/releases/latest",
+   "releaseNotes": "https://github.com/risan/picoguard/releases",
+   "author": {
+    "@type": "Person",
+    "name": "Risan",
+    "url": "https://risanb.com"
+   },
+   "sameAs": [
+    "https://github.com/risan/picoguard",
+    "https://crates.io/crates/picoguard"
+   ],
+   "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+   }
+  },
+  {
+   "@type": "FAQPage",
+   "@id": "https://picoguard.risanb.com/#faq",
+   "mainEntity": [
     {
-      "@type": "WebSite",
-      "name": "picoguard",
-      "url": "https://picoguard.risanb.com/"
+     "@type": "Question",
+     "name": "What hardware do I need?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Any Linux device that stays on, with an x86_64, ARM64 or ARMv7 processor and 256 MB of memory. A Raspberry Pi 2 or newer, an Orange Pi Zero, an old TV box with Armbian, a Proxmox container or a home server all work. The Raspberry Pi 1 and the first Zero do not."
+     }
     },
     {
-      "@type": "SoftwareApplication",
-      "name": "picoguard",
-      "description": "A DNS ad, tracker and malware blocker for the whole home network that needs about 16 MB of memory.",
-      "url": "https://picoguard.risanb.com/",
-      "image": "https://picoguard.risanb.com/og.png",
-      "screenshot": "https://picoguard.risanb.com/dashboard.webp",
-      "applicationCategory": "SecurityApplication",
-      "operatingSystem": "Linux",
-      "license": "https://github.com/risan/picoguard/blob/main/LICENSE-MIT",
-      "downloadUrl": "https://github.com/risan/picoguard/releases/latest",
-      "sameAs": ["https://github.com/risan/picoguard", "https://crates.io/crates/picoguard"],
-      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+     "@type": "Question",
+     "name": "Will it break websites?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Now and then. The default lists are chosen to avoid it, but no list is perfect. Find the name in the query log and press Allow, or pause blocking for a few minutes to check."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can a device get around it?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Some TVs, streaming sticks and browsers use a DNS server of their own. The install guide shows how your router can catch most of them."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Do you see my browsing data?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "No. picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. Statistics, with the most asked names and the busiest devices, are saved on the device. You can turn that off."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Who answers the names that are not blocked?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "The DNS servers you choose. The default ones are Cloudflare and Quad9, asked over an encrypted connection. They see those names, as any DNS server would."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Will it wear out my SD card?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "It writes very little. A blocklist is saved only when it changed, and statistics about once an hour and when picoguard stops."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "What happens when the device is off?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Names stop resolving, so websites do not load. For a backup, run a second picoguard on another device and give your router both addresses."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "How do updates work?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "If you used the Linux or Proxmox installer, sign in to the status page and press Update. The new version is checked first, and the old one comes back if the new one does not answer. With Docker, you build the image again."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Is it really free?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. It is open source under the MIT or Apache 2.0 license. There is no paid version and no account."
+     }
     }
-  ]
+   ]
+  }
+ ]
 }
 </script>
 </head>
@@ -54,11 +154,12 @@
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="top">
-  <a class="brand" href="/"><svg viewBox="0 0 64 64" width="34" height="34" aria-hidden="true"><use href="#guard"/></svg>picoguard</a>
+  <a class="brand" href="/"><svg viewBox="30 -44 160 216" width="33" height="44" aria-hidden="true"><use href="#pico-head"/></svg>picoguard</a>
   <nav aria-label="Main">
-    <a href="#blocks">What it blocks</a>
+    <a href="#stops">What it stops</a>
+    <a href="#page">Status page</a>
+    <a href="#compare">Compare</a>
     <a href="#install">Install</a>
-    <a href="#questions">Questions</a>
     <a class="button" href="https://github.com/risan/picoguard">GitHub</a>
   </nav>
 </header>
@@ -66,134 +167,280 @@
 <main id="main">
   <section class="hero">
     <div class="pitch">
-      <h1>Block ads on every device at home</h1>
-      <p class="lead">picoguard is a tiny DNS server that stops ads, trackers and malware for your whole network. Phones, TVs and consoles are covered, with nothing to install on them.</p>
-      <div class="install" id="get">
-        <div class="tabs" role="tablist" aria-label="Where to install">
-          <button type="button" role="tab" id="t-linux" aria-controls="p-linux" aria-selected="true">Raspberry Pi or Linux</button>
-          <button type="button" role="tab" id="t-proxmox" aria-controls="p-proxmox" aria-selected="false" tabindex="-1">Proxmox</button>
-          <button type="button" role="tab" id="t-docker" aria-controls="p-docker" aria-selected="false" tabindex="-1">Docker</button>
-        </div>
-        <div role="tabpanel" id="p-linux" aria-labelledby="t-linux" class="cmd"><code>curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div>
-        <div role="tabpanel" id="p-proxmox" aria-labelledby="t-proxmox" class="cmd" hidden><code>curl -fsSL https://github.com/risan/picoguard/releases/latest/download/proxmox-lxc.sh | bash</code><button type="button" class="copy">Copy</button></div>
-        <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" class="cmd" hidden><code>git clone https://github.com/risan/picoguard &amp;&amp; cd picoguard &amp;&amp; cp dist/picoguard.docker.toml picoguard.toml &amp;&amp; docker compose run --rm --build picoguard --hash-password</code><button type="button" class="copy">Copy</button></div>
+      <h1>One tiny guard blocks ads on every device at home</h1>
+      <div class="start">
+        <p class="lead">picoguard is a free DNS ad blocker for your home network. Run it on one small device and tell your router about it. Most phones, TVs and consoles then use it, with nothing to install on them.</p>
+        <div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div>
+        <p class="fine">For Raspberry Pi and other Linux devices. Also for <a href="#p-proxmox">Proxmox</a> and <a href="#p-docker">Docker</a>.</p>
       </div>
-      <p class="fine" id="docker-note" hidden>The command asks for a password for the status page. Then <a href="https://github.com/risan/picoguard#docker">put it in the config and start picoguard</a>.</p>
-      <p class="fine">Free and open source. <a href="#install">See the three steps</a></p>
     </div>
-    <div class="scene" aria-hidden="true">
-      <svg class="house" viewBox="0 0 240 200" width="240" height="200">
-        <path class="chimney" d="M168 26h22v50h-22z"/>
-        <path class="wall" d="M28 84h184v116H28z"/>
-        <path class="shade" d="M150 84h62v116h-62z"/>
-        <path class="roof" d="M10 92 120 10l110 82z"/>
-        <path class="roof2" d="M120 10l110 82h-80z"/>
-        <path class="lit" d="M52 108h44v36H52zM164 108h30v36h-30z"/>
-        <path class="bars" d="M73 108h3v36h-3zM52 125h44v3H52zM164 125h30v3h-30z"/>
-        <path class="door" d="M110 130h34v70h-34z"/><circle class="knob" cx="137" cy="167" r="2.500"/>
+
+    <div class="scene" id="scene" aria-hidden="true">
+      <svg class="sky" viewBox="0 0 1600 400" preserveAspectRatio="xMidYMax slice"><path fill="#ffcbd8" d="M150 92a34 34 0 0 1 62-18 26 26 0 0 1 44 18zM690 60a40 40 0 0 1 74-20 30 30 0 0 1 50 20zM1180 104a30 30 0 0 1 56-16 24 24 0 0 1 40 16z"/><path fill="#ffa9bf" d="M0 400V252L55 216L110 252V229L175 186L240 229V282L285 252L331 282V220H363V206H375V220H462V262Q505 219 549 262V244H586V230H598V244H697V185L748 151L799 185V263L855 226L912 263V188H940V174H952V188H1025V269H1051V255H1063V269H1129V210Q1187 152 1246 210V279Q1309 216 1373 279V205H1403V191H1415V205H1496V259L1568 211L1640 259V400z"/><path fill="#ff9ab4" d="M0 400V272H24V258H36V272H99V333L142 304L186 333V264L248 223L311 264V286H333V272H345V286H402V273L465 231L529 273V280Q574 235 620 280V345Q677 288 734 345V329Q781 282 828 329V293Q893 228 958 293V330L1006 298L1055 330V344L1097 316L1140 344V286Q1179 247 1218 286V262H1236V248H1248V262H1292V337H1322V323H1334V337H1412V264L1453 237L1495 264V297L1553 259L1611 297V400z"/></svg>
+      <svg class="devices" id="devices" viewBox="0 0 330 222">
+        <g id="dev-laptop"><path fill="#470b27" d="M196 118h112a8 8 0 0 1 8 8v78H188v-78a8 8 0 0 1 8-8z"/><path fill="#b7dbfa" d="M197 127h110v69H197z"/><path fill="#fff" d="M205 135h60v8h-60zM205 150h94v5h-94zM205 161h94v5h-94zM205 172h70v5h-70z"/><path fill="#e2323f" d="M272 135h27v11h-27z"/><path fill="#7a1f45" d="M176 204h152l-6 14a6 6 0 0 1-5 4H187a6 6 0 0 1-5-4z"/></g>
+        <path fill="#c4466b" d="M4 160h152v14H4z"/><path fill="#a93257" d="M12 174h136v48H12z"/><path fill="#c4466b" d="M18 180h60v36H18zM82 180h60v36H82z"/><circle cx="71" cy="198" r="3" fill="#ffd45e"/><circle cx="89" cy="198" r="3" fill="#ffd45e"/>
+        <g id="dev-tv"><path fill="#470b27" d="M64 146h32l8 14H56z"/><rect x="0" y="40" width="160" height="108" rx="9" fill="#470b27"/><path fill="#ffd45e" d="M9 49h142v90H9z"/><circle cx="116" cy="76" r="15" fill="#fff8f5"/><path fill="#e2323f" d="M9 139l46-48 34 32 18-16 44 32z"/></g>
+        <g id="dev-phone"><rect x="112" y="122" width="44" height="78" rx="8" fill="#2f0a20" transform="rotate(8 134 200)"/><path fill="#fff8f5" transform="rotate(8 134 200)" d="M117 131h34v56h-34z"/><path fill="#2c6fb5" transform="rotate(8 134 200)" d="M122 137h10v10h-10zM136 137h10v10h-10zM122 152h10v10h-10z"/><path fill="#e2323f" transform="rotate(8 134 200)" d="M136 152h10v10h-10zM122 170h24v9h-24z"/></g>
       </svg>
-      <div class="post"><svg viewBox="0 0 64 74" width="180" height="208"><path class="boots" d="M20 62h9v12H18v-3zM35 62h9v9l2 3H35z"/><use href="#guard" width="64" height="64"/></svg></div>
-      <div class="road"></div>
-      <div class="lane" id="lane">
-        <span class="tag">wikipedia.org</span>
-        <span class="tag bad">doubleclick.net</span>
-        <span class="tag">github.com</span>
+      <svg class="gate" id="gate" viewBox="0 0 240 300">
+        <path fill="#fff8f5" d="M20 300V112a100 100 0 0 1 200 0v188z"/><path fill="#e2323f" d="M20 300v-34l34-34v68zM20 232v-34l34-34v34zM20 164v-34l34-20v20zM186 300v-34l34-34v34l0 34zM186 232v-34l34-34v34zM186 164v-34l34-20v20z"/>
+        <path fill="#8cc4f5" d="M54 300V112a66 66 0 0 1 132 0v188z"/><path fill="#d9eeff" d="M54 214c18-16 34-8 40 4 14-12 34-6 38 10 16-14 40-10 54 6v66H54z"/><circle cx="150" cy="104" r="18" fill="#ffe28a"/>
+        <rect x="26" y="14" width="188" height="42" rx="8" fill="#470b27"/><text class="d" x="120" y="43" text-anchor="middle" font-size="20" fill="#ffb9cb">INTERNET</text>
+        <g id="boom"><rect x="2" y="206" width="200" height="16" rx="8" fill="#fff8f5"/><path fill="#e2323f" d="M22 206h20l-10 16H12zM64 206h20l-10 16H54zM106 206h20l-10 16H96zM148 206h20l-10 16h-20z"/></g><rect x="186" y="194" width="26" height="106" rx="6" fill="#470b27"/><circle cx="199" cy="214" r="5" fill="#ffd45e"/>
+      </svg>
+      <div class="crowd" id="crowd">
+        <span class="tag good s1">wikipedia.org<i></i></span>
+        <span class="tag bad s2">criteo.com<i></i></span>
+        <span class="tag out s3">doubleclick.net<i></i></span>
+        <span class="tag out s4">hotjar.com<i></i></span>
+        <span class="tag good s5">netflix.com<i></i></span>
       </div>
+      <div class="pico" id="pico"><svg viewBox="-70 -70 340 316"><g id="flip">
+        <g id="leg-l"><path fill="#5c1a38" d="M72 206h22v30H72z"/><path fill="#2f0a20" d="M94 228v18H62c-3 0-4-3-3-6 2-6 8-8 13-12z"/></g><g id="leg-r"><path fill="#5c1a38" d="M106 206h22v30h-22z"/><path fill="#2f0a20" d="M106 228v18h32c3 0 4-3 3-6-2-6-8-8-13-12z"/></g>
+        <g id="arm-r" transform="translate(138 160) rotate(-142)"><use href="#p-swat"/><use href="#p-arm"/></g><use href="#p-body"/><g id="arm-l" transform="translate(62 162) rotate(40)"><use href="#p-arm"/></g>
+        <g id="head"><use href="#p-face"/><g id="eyes"><use href="#p-eyes"/></g><g id="calm"><use href="#p-smile"/></g><g id="cross"><use href="#p-shout"/><use href="#p-brows"/></g><g id="hat"><use href="#p-hat"/></g></g>
+      </g></svg></div>
+      <p class="says" id="says">I'm Pico. I'm on duty.</p>
+      <div class="plank"><div class="lid" id="lid"><b></b><b></b></div></div>
     </div>
   </section>
 
-  <section class="band" id="small">
-    <h2>It leaves almost all of a 256 MB board free</h2>
-    <p class="intro">Each square is 1 MB of memory. The red ones are the DNS blocker.</p>
+  <section class="under" id="how">
+    <div class="play">
+      <p id="play-label">Make trouble for Pico</p>
+      <div role="group" aria-labelledby="play-label">
+        <button type="button" data-wave="laptop">Open a news site</button>
+        <button type="button" data-wave="tv">Turn on the TV</button>
+        <button type="button" data-wave="phone">Start a game</button>
+        <button type="button" id="poke">Poke Pico</button>
+      </div>
+      <p class="fine">The pages are made up. The ad servers are real, and the default lists block all of them.</p>
+    </div>
+    <div class="shaft" aria-hidden="true"><div class="hole"><b>0.0.0.0</b></div></div>
+    <div class="tally">
+      <p><b id="n-out">0</b> blocked</p>
+      <p><b id="n-in">0</b> let through</p>
+      <button type="button" id="rest">Pause the animation</button>
+    </div>
+    <div class="why">
+      <h2>Blocked names go nowhere</h2>
+      <p>Before a device loads anything, it asks a DNS server for an address. picoguard becomes that server for your home. It gives real addresses for normal sites. For ads and trackers it answers 0.0.0.0, an address that leads nowhere, so they never load.</p>
+    </div>
+    <dl class="calls">
+      <div><dt>Your TV asks</dt><dd class="ask">Where is doubleclick.net?</dd><dd class="no">0.0.0.0</dd><dd class="then">No connection, no ad.</dd></div>
+      <div><dt>Your phone asks</dt><dd class="ask">Where is wikipedia.org?</dd><dd class="yes">103.102.166.224</dd><dd class="then">The page opens as usual.</dd></div>
+    </dl>
+  </section>
+
+  <section class="small" id="memory">
+    <div class="words">
+      <h2>About 16 MB of memory, hat included</h2>
+      <p>Each square is 1 MB of a cheap board with 256 MB. The red ones are taken by the ad blocker.</p>
+      <dl class="facts">
+        <div><dt>450,000</dt><dd>blocking rules fit in that memory, with a full cache of 10,000 answers</dd></div>
+        <div><dt>About 1 s</dt><dd>from start to blocking, in our test</dd></div>
+        <div><dt>3.5 MB</dt><dd>is the whole program for a 32-bit ARM board, in one file</dd></div>
+        <div><dt>Once an hour</dt><dd>is how often it normally saves statistics. That is kind to an SD card</dd></div>
+      </dl>
+      <p class="fine">picoguard was measured on x86_64 with three of its four default lists. AdGuard Home was seen in everyday use in one home, with its one default list. That was not a controlled test. <a href="https://github.com/risan/picoguard/blob/main/docs/benchmarks.md">Read the benchmarks</a></p>
+    </div>
     <div class="boards">
       <figure>
-        <figcaption><strong>picoguard</strong> <span>about 16 MB, with three of its four lists and a full cache</span></figcaption>
-        <svg viewBox="0 0 640 40" role="img" aria-label="16 of 256 squares are filled"><rect width="640" height="40" fill="url(#free)"/><rect width="40" height="40" fill="url(#used)"/></svg>
+        <svg class="sitter" viewBox="20 -50 180 300" aria-hidden="true"><use href="#p-legs" /><use href="#p-body" /><g transform="translate(62 162) rotate(18)"><use href="#p-arm" /></g><use href="#p-face" /><use href="#p-eyes" /><use href="#p-smile" /><use href="#p-hat" /><g transform="translate(142 164) rotate(-153)"><use href="#p-arm" /></g></svg>
+        <svg class="board" viewBox="-16 -16 352 352" role="img" aria-label="16 of 256 squares are filled"><path class="pins" d="M-16 20h16M-16 52h16M-16 84h16M-16 116h16M-16 148h16M-16 180h16M-16 212h16M-16 244h16M-16 276h16M-16 308h16M320 20h16M320 52h16M320 84h16M320 116h16M320 148h16M320 180h16M320 212h16M320 244h16M320 276h16M320 308h16"/><rect class="pcb" width="320" height="320" rx="12"/><rect width="320" height="320" fill="url(#cell-free)"/><rect class="fill" width="320" height="20" fill="url(#cell-used)"/></svg>
+        <figcaption><b>picoguard</b> about 16 MB</figcaption>
       </figure>
       <figure>
-        <figcaption><strong>AdGuard Home</strong> <span>80 to 93 MB, with its one default list</span></figcaption>
-        <svg viewBox="0 0 640 40" role="img" aria-label="80 to 93 of 256 squares are filled"><rect width="640" height="40" fill="url(#free)"/><rect width="200" height="40" fill="url(#used)"/><g opacity=".45"><rect x="200" width="30" height="40" fill="url(#used)"/><rect x="230" width="10" height="10" fill="url(#used)"/></g></svg>
+        <svg class="board" viewBox="-16 -16 352 352" role="img" aria-label="80 to 93 of 256 squares are filled"><path class="pins" d="M-16 20h16M-16 52h16M-16 84h16M-16 116h16M-16 148h16M-16 180h16M-16 212h16M-16 244h16M-16 276h16M-16 308h16M320 20h16M320 52h16M320 84h16M320 116h16M320 148h16M320 180h16M320 212h16M320 244h16M320 276h16M320 308h16"/><rect class="pcb" width="320" height="320" rx="12"/><rect width="320" height="320" fill="url(#cell-free)"/><g class="fill"><rect width="320" height="100" fill="url(#cell-used)"/><g opacity=".5"><rect y="100" width="260" height="20" fill="url(#cell-used)"/></g></g></svg>
+        <figcaption><b>AdGuard Home</b> 80 to 93 MB</figcaption>
       </figure>
     </div>
-    <p class="note">The AdGuard Home figure was seen in everyday use in one home, not in a controlled test. The <a href="https://github.com/risan/picoguard/blob/main/docs/benchmarks.md">benchmarks</a> explain how picoguard was measured.</p>
   </section>
 
-  <section class="band tint" id="blocks">
-    <h2>Good blocklists from the first minute</h2>
-    <p class="intro">picoguard starts with four well-kept blocklists and refreshes them by itself. You can add your own in AdGuard, hosts, dnsmasq, RPZ or plain domain format.</p>
-    <dl class="kinds">
-      <div><dt>Ads and trackers</dt><dd>Banner networks, analytics and app telemetry, from the AdGuard DNS filter and HaGeZi Pro.</dd></div>
-      <div><dt>Malware and scams</dt><dd>Phishing pages and hosts that serve malware, from HaGeZi Threat Intelligence and URLhaus.</dd></div>
-      <div><dt>Disguised trackers</dt><dd>Some trackers borrow a name from the site you visit. picoguard also checks where that name leads.</dd></div>
-      <div><dt>Whole services</dt><dd>Turn off TikTok, YouTube or a game for the whole house with one tick. SafeSearch is one switch.</dd></div>
-    </dl>
-    <p class="versus"><b>2,606</b> names blocked with three of picoguard's four default lists, <b>2,225</b> with the AdGuard Home default, in the same 52,137 DNS queries from a real home.</p>
-    <p class="note">DNS blocking has a limit: it cannot remove ads that come from the same address as the content. YouTube video ads are the best-known example. No DNS blocker can stop those.</p>
-  </section>
-
-  <section class="band" id="page">
-    <h2>See what your devices are up to</h2>
-    <p class="intro">The built-in status page shows the latest queries, who asked, and what was blocked. When a site breaks, find its name in the log and press Allow.</p>
-    <picture>
-      <source srcset="/dashboard-dark.webp" media="(prefers-color-scheme: dark)">
-      <img class="shot" src="/dashboard.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The picoguard dashboard: total queries, share blocked, a chart of the last 24 hours, top domains, top blocked domains and top clients.">
-    </picture>
-    <ul class="ticks">
-      <li>Pause blocking for five minutes, an hour or a day.</li>
-      <li>Search the query log, then block or allow a name in one click.</li>
-      <li>Change lists, DNS servers and local names without a restart.</li>
-      <li>Update with one click. If the new version fails, the old one comes back.</li>
+  <section class="stops" id="stops">
+    <h2>Who gets stopped at the gate</h2>
+    <p class="intro">Four well-kept blocklists are on from the first minute, and picoguard refreshes them by itself. You can add your own.</p>
+    <ul class="lineup">
+      <li>
+        <svg viewBox="-6 -4 212 226" preserveAspectRatio="xMidYMax meet" aria-hidden="true"><use href="#b-banner"/></svg>
+        <h3>Ads</h3>
+        <p>Banner networks and ad servers, on websites, in apps and on smart TVs.</p>
+        <p class="src">AdGuard DNS filter, HaGeZi Pro</p>
+      </li>
+      <li>
+        <svg viewBox="-6 -4 212 226" preserveAspectRatio="xMidYMax meet" aria-hidden="true"><use href="#b-track"/></svg>
+        <h3>Trackers</h3>
+        <p>Analytics and app telemetry that report what you do.</p>
+        <p class="src">AdGuard DNS filter, HaGeZi Pro</p>
+      </li>
+      <li>
+        <svg viewBox="-6 -4 212 226" preserveAspectRatio="xMidYMax meet" aria-hidden="true"><use href="#b-virus"/></svg>
+        <h3>Malware</h3>
+        <p>Scam pages and servers that spread malware.</p>
+        <p class="src">HaGeZi Threat Intelligence, URLhaus</p>
+      </li>
+      <li>
+        <svg viewBox="-6 -4 212 226" preserveAspectRatio="xMidYMax meet" aria-hidden="true"><use href="#b-fake"/></svg>
+        <h3>Trackers in disguise</h3>
+        <p>Some borrow a name from the site you visit. picoguard checks where that name really leads.</p>
+        <p class="src">Built in</p>
+      </li>
+      <li>
+        <svg viewBox="-6 -4 212 226" preserveAspectRatio="xMidYMax meet" aria-hidden="true"><use href="#b-app"/></svg>
+        <h3>TikTok, on request</h3>
+        <p>Block a whole service for the whole house with one switch. SafeSearch is a switch too.</p>
+        <p class="src">Off until you turn it on</p>
+      </li>
+      <li class="free">
+        <svg viewBox="-6 -4 212 226" preserveAspectRatio="xMidYMax meet" aria-hidden="true"><use href="#b-tube"/></svg>
+        <h3>YouTube video ads</h3>
+        <p>Not stopped. They come from the same address as the video, so no DNS blocker can remove them.</p>
+        <p class="src">Walks free</p>
+      </li>
     </ul>
+    <div class="proof">
+      <p>We replayed 52,137 different lookups from a real home.</p>
+      <dl>
+        <div><dt>picoguard, three of its four lists</dt><dd><i class="w1"></i><b>2,606</b> blocked</dd></div>
+        <div><dt>AdGuard Home's default list</dt><dd><i class="w2"></i><b>2,225</b> blocked</dd></div>
+      </dl>
+    </div>
   </section>
 
-  <section class="band red" id="install">
-    <h2>Three steps to a quieter network</h2>
-    <ol class="steps">
-      <li><h3>Run the installer</h3><p>Use the command <a href="#get">at the top of this page</a>. It picks the right file for your CPU, checks it, asks a few questions and starts the service.</p></li>
-      <li><h3>Point your router at it</h3><p>In the DHCP settings of your router, set the DNS server to the address the installer printed. Devices follow when they reconnect.</p></li>
-      <li><h3>Open the status page</h3><p>Go to that address on port 8080 and sign in with the password the installer printed. With Docker, <a href="https://github.com/risan/picoguard#docker">set one yourself</a> first.</p></li>
+  <section class="page" id="page">
+    <div class="words">
+      <h2>See who called, and who was turned away</h2>
+      <p>The status page is built in. Open it in a browser on any device at home.</p>
+      <ul>
+        <li><b>Fix a broken site.</b> Find the name in the log and press Allow.</li>
+        <li><b>Ask why.</b> See which list and rule match a name.</li>
+        <li><b>Take a break.</b> Pause blocking for five minutes, an hour or a day.</li>
+        <li><b>Use your own names.</b> Reach your server at nas.lan, for example.</li>
+        <li><b>Change lists and DNS servers.</b> No restart needed.</li>
+        <li><b>Update with one click</b> if you used the installer and set a password. The old version returns if the new one does not start well.</li>
+      </ul>
+    </div>
+    <div class="screens">
+      <div class="tabs" role="tablist" aria-label="Screenshots">
+        <button type="button" role="tab" id="t-dash" aria-controls="p-dash" aria-selected="true">Dashboard</button>
+        <button type="button" role="tab" id="t-log" aria-controls="p-log" aria-selected="false" tabindex="-1">Query log</button>
+        <button type="button" role="tab" id="t-lists" aria-controls="p-lists" aria-selected="false" tabindex="-1">Lists</button>
+      </div>
+      <div role="tabpanel" id="p-dash" aria-labelledby="t-dash" data-name="Dashboard"><img src="/dashboard.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The picoguard dashboard: total queries, share blocked, a chart of the last 24 hours, top domains, top blocked domains and top clients."></div>
+      <div role="tabpanel" id="p-log" aria-labelledby="t-log" data-name="Query log"><img src="/query-log.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The query log: each lookup with its time, device, domain and result, a search field, and buttons to allow or block a name."></div>
+      <div role="tabpanel" id="p-lists" aria-labelledby="t-lists" data-name="Lists"><img src="/lists.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The lists page: the active blocklists with their number of rules, a form to add a list, and your own rules."></div>
+    </div>
+  </section>
+
+  <section class="compare" id="compare">
+    <h2>picoguard, AdGuard Home or Pi-hole?</h2>
+    <p class="intro">All three are good and free. picoguard is the small one: it does one job. In a test with 16 popular lists and 13.5 million lookups, it made the same decisions as AdGuard Home. There are <a href="https://github.com/risan/picoguard/blob/main/docs/adguard-home.md#known-differences">a few known differences</a>.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="Comparison table">
+      <table>
+        <thead><tr><td></td><th scope="col">picoguard</th><th scope="col">AdGuard Home</th><th scope="col">Pi-hole</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Memory</th><td data-l="picoguard">About 16 MB, measured</td><td data-l="AdGuard Home">80 to 93 MB, seen in one home</td><td data-l="Pi-hole">Asks for a device with 512 MB</td></tr>
+          <tr><th scope="row">Blocks ads, trackers and malware</th><td data-l="picoguard">Yes</td><td data-l="AdGuard Home">Yes</td><td data-l="Pi-hole">Yes, malware with extra lists</td></tr>
+          <tr><th scope="row">Rules for each device</th><td data-l="picoguard">No</td><td data-l="AdGuard Home">Yes</td><td data-l="Pi-hole">Yes</td></tr>
+          <tr><th scope="row">Parental control</th><td data-l="picoguard">No, only SafeSearch</td><td data-l="AdGuard Home">Yes</td><td data-l="Pi-hole">No</td></tr>
+          <tr><th scope="row">DHCP server</th><td data-l="picoguard">No, your router does it</td><td data-l="AdGuard Home">Yes</td><td data-l="Pi-hole">Yes</td></tr>
+          <tr class="pick"><th scope="row">Pick it when</th><td data-l="picoguard">You want blocking on a small, cheap device</td><td data-l="AdGuard Home">You want one tool with every setting</td><td data-l="Pi-hole">You want groups of devices and a big community</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="fine">Checked in December 2026 with the <a href="https://docs.pi-hole.net/main/prerequisites/">Pi-hole</a> and <a href="https://github.com/AdguardTeam/AdGuardHome/wiki/Comparison">AdGuard Home</a> documentation. Moving over? <a href="https://github.com/risan/picoguard/blob/main/docs/adguard-home.md">See where each AdGuard Home setting goes</a></p>
+  </section>
+
+  <section class="install" id="install">
+    <h2>On duty in three steps</h2>
+    <ol>
+      <li><h3>Run one command</h3>
+        <p>Use a device that stays on. The installer picks the right file, checks it and asks a few questions.</p>
+        <div class="tabs" role="tablist" aria-label="Where to install">
+          <button type="button" role="tab" id="t-linux" aria-controls="p-linux" aria-selected="true">Linux or Raspberry Pi</button><button type="button" role="tab" id="t-proxmox" aria-controls="p-proxmox" aria-selected="false" tabindex="-1">Proxmox</button><button type="button" role="tab" id="t-docker" aria-controls="p-docker" aria-selected="false" tabindex="-1">Docker</button>
+        </div>
+        <div role="tabpanel" id="p-linux" aria-labelledby="t-linux" data-name="Linux or Raspberry Pi"><div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div></div>
+        <div role="tabpanel" id="p-proxmox" aria-labelledby="t-proxmox" data-name="Proxmox"><div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/proxmox-lxc.sh | bash</code><button type="button" class="copy">Copy</button></div><p class="fine">Run it on the Proxmox host. It makes a small container.</p></div>
+        <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" data-name="Docker"><div class="cmd"><code tabindex="0">git clone https://github.com/risan/picoguard &amp;&amp; cd picoguard &amp;&amp; cp dist/picoguard.docker.toml picoguard.toml &amp;&amp; docker compose run --rm --build picoguard --hash-password</code><button type="button" class="copy">Copy</button></div><p class="fine">It asks for a password for the status page and prints a line. <a href="https://github.com/risan/picoguard#docker">Put that line and the user name in the config, then start picoguard</a>.</p></div>
+      </li>
+      <li><h3>Tell your router</h3>
+        <p>First give the device a fixed address in your router. If that address changes later, your home has no DNS. Then set it as the DNS server in the DHCP settings. Devices follow when they reconnect.</p>
+        <p><a href="https://github.com/risan/picoguard/blob/main/docs/install.md#3-point-your-network-at-picoguard">Router help, with IPv6 and a second server</a></p>
+        <p class="router" aria-hidden="true"><span>DNS server</span><b>192.168.1.53</b></p>
+      </li>
+      <li><h3>Look at the first catch</h3>
+        <p>Open the status page at the address the installer printed. Sign in as admin with the password you chose, or the one it printed. With Docker, open port 8080 of that device.</p>
+        <p><a class="button" href="https://github.com/risan/picoguard/blob/main/docs/install.md">Read the install guide</a></p>
+      </li>
     </ol>
-    <p><a class="button" href="https://github.com/risan/picoguard/blob/main/docs/install.md">Read the install guide</a></p>
+    <dl class="hardware">
+      <div><dt>Runs on</dt><dd>Raspberry Pi 2 or newer, Orange Pi Zero, old TV boxes with Armbian, Proxmox, Docker, any x86_64, ARM64 or ARMv7 Linux.</dd></div>
+      <div><dt>Does not run on</dt><dd>Raspberry Pi 1 and the first Raspberry Pi Zero. There is no installer for Windows or macOS.</dd></div>
+    </dl>
   </section>
 
-  <section class="band" id="questions">
-    <h2>Questions</h2>
-    <div class="faq">
-      <details open><summary>What hardware do I need?</summary><p>Any Linux device that stays on, with an x86_64, ARM64 or ARMv7 CPU and 256 MB of memory. A Raspberry Pi 2 or newer, an Orange Pi Zero, an old TV box with Armbian, a Proxmox container or a home server with Docker all work. The Raspberry Pi 1 and the first Zero do not.</p></details>
-      <details><summary>How is it different from Pi-hole or AdGuard Home?</summary><p>It does one job in one small program. On the same lists it makes the same decisions as AdGuard Home, checked on 13.5 million queries. It has no DHCP server, no settings per device and no parental control. If you need those, AdGuard Home is the better choice.</p></details>
-      <details><summary>Will it break websites?</summary><p>The default lists are chosen to avoid that, but no list is perfect. The query log shows what was blocked, and one click allows it again. You can also pause blocking for a few minutes to check.</p></details>
-      <details><summary>Does it see or send my browsing data?</summary><p>picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. The statistics, with the most asked names and the busiest devices, are saved on the device, and you can turn that off. Names that are not blocked go to the DNS servers you choose. The default ones, Cloudflare and Quad9, are asked over an encrypted connection.</p></details>
-      <details><summary>Will it wear out my SD card?</summary><p>It writes very little: a blocklist only when it changed, and its statistics at most once an hour. You can turn off both.</p></details>
+  <section class="faq" id="questions">
+    <div class="ask-us">
+      <h2>Fair questions</h2>
+      <p>Is yours not here? <a href="https://github.com/risan/picoguard/issues">Ask on GitHub</a>.</p>
+      <svg viewBox="26 6 150 216" aria-hidden="true"><use href="#b-track"/></svg>
+    </div>
+    <div>
+      <details open><summary>What hardware do I need?</summary><p>Any Linux device that stays on, with an x86_64, ARM64 or ARMv7 processor and 256 MB of memory. A Raspberry Pi 2 or newer, an Orange Pi Zero, an old TV box with Armbian, a Proxmox container or a home server all work. The Raspberry Pi 1 and the first Zero do not.</p></details>
+      <details><summary>Will it break websites?</summary><p>Now and then. The default lists are chosen to avoid it, but no list is perfect. Find the name in the query log and press Allow, or pause blocking for a few minutes to check.</p></details>
+      <details><summary>Can a device get around it?</summary><p>Yes. Some TVs, streaming sticks and browsers use a DNS server of their own. The install guide shows how your router can catch most of them.</p></details>
+      <details><summary>Do you see my browsing data?</summary><p>No. picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. Statistics, with the most asked names and the busiest devices, are saved on the device. You can turn that off.</p></details>
+      <details><summary>Who answers the names that are not blocked?</summary><p>The DNS servers you choose. The default ones are Cloudflare and Quad9, asked over an encrypted connection. They see those names, as any DNS server would.</p></details>
+      <details><summary>Will it wear out my SD card?</summary><p>It writes very little. A blocklist is saved only when it changed, and statistics about once an hour and when picoguard stops.</p></details>
       <details><summary>What happens when the device is off?</summary><p>Names stop resolving, so websites do not load. For a backup, run a second picoguard on another device and give your router both addresses.</p></details>
+      <details><summary>How do updates work?</summary><p>If you used the Linux or Proxmox installer, sign in to the status page and press Update. The new version is checked first, and the old one comes back if the new one does not answer. With Docker, you build the image again.</p></details>
+      <details><summary>Is it really free?</summary><p>Yes. It is open source under the MIT or Apache 2.0 license. There is no paid version and no account.</p></details>
     </div>
   </section>
 </main>
 
 <footer>
-  <p class="brand"><svg viewBox="0 0 64 64" width="44" height="44" aria-hidden="true"><use href="#guard"/></svg>picoguard</p>
-  <nav aria-label="Footer">
-    <a href="https://github.com/risan/picoguard">Source code</a>
-    <a href="https://github.com/risan/picoguard/releases">Releases</a>
-    <a href="https://github.com/risan/picoguard/blob/main/docs/configuration.md">Configuration</a>
-    <a href="https://github.com/risan/picoguard/issues">Report a problem</a>
-  </nav>
-  <p>MIT or Apache 2.0 license. Made by <a href="https://risanb.com">Risan</a>. Not connected to AdGuard or Pi-hole.</p>
+  <div class="links">
+    <nav aria-label="Footer">
+      <a href="https://github.com/risan/picoguard">Source code</a>
+      <a href="https://github.com/risan/picoguard/releases">Releases</a>
+      <a href="https://github.com/risan/picoguard/blob/main/docs/configuration.md">Configuration</a>
+      <a href="https://github.com/risan/picoguard/blob/main/docs/benchmarks.md">Benchmarks</a>
+      <a href="https://github.com/risan/picoguard/issues">Report a problem</a>
+    </nav>
+    <p>MIT or Apache 2.0 license. Made by <a href="https://risanb.com">Risan</a>. Not connected to AdGuard or Pi-hole.</p>
+  </div>
+  <div class="bed" aria-hidden="true">
+    <svg viewBox="20 -50 180 296"><use href="#p-legs" /><use href="#p-body" /><g transform="translate(62 162) rotate(18)"><use href="#p-arm" /></g><g transform="translate(138 162) rotate(-18)"><use href="#p-arm" /></g><use href="#p-face" /><use href="#p-shut" /><use href="#p-hat" transform="rotate(5 100 112) translate(0 9)"/></svg>
+    <p>picoguard</p>
+  </div>
 </footer>
 
-<svg width="0" height="0" class="defs" aria-hidden="true">
-  <symbol id="guard" viewBox="0 0 64 64">
-    <path fill="#f0b429" d="M6 43h9v4H6zM6 50h9v4H6zM6 57h9v4H6zM49 43h9v4h-9zM49 50h9v4h-9zM49 57h9v4h-9z"/>
-    <rect x="13" y="40" width="38" height="24" rx="4" fill="#d3262e"/>
-    <path fill="#fff" d="M13 52h38v4H13z"/>
-    <path fill="#f0b429" d="M28.500 50.500h7v7h-7z"/>
-    <path fill="#f4c49a" d="M21 26h22v10a7 7 0 0 1-7 7h-8a7 7 0 0 1-7-7z"/>
-    <path fill="none" stroke="#f0b429" stroke-width="2" d="M22 31c0 6 4 9.500 10 9.500S42 37 42 31"/>
-    <path class="hat" d="M14 30V17C14 6.500 21.500 0 32 0s18 6.500 18 17v13a3.500 3.500 0 0 1-7 0H21a3.500 3.500 0 0 1-7 0z"/>
-    <circle cx="27.500" cy="33.700" r="1.800" fill="#17181c"/><circle cx="36.500" cy="33.700" r="1.800" fill="#17181c"/>
-  </symbol>
-  <pattern id="free" width="10" height="10" patternUnits="userSpaceOnUse"><rect class="cell" x="1" y="1" width="8" height="8" rx="1"/></pattern>
-  <pattern id="used" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="8" height="8" rx="1" fill="#d3262e"/></pattern>
-</svg>
+<svg class="defs" width="0" height="0" aria-hidden="true"><defs>
+<g id="p-legs"><path fill="#5c1a38" d="M72 206h22v30H72zM106 206h22v30h-22z"/><path fill="#2f0a20" d="M94 228v18H62c-3 0-4-3-3-6 2-6 8-8 13-12zM106 228v18h32c3 0 4-3 3-6-2-6-8-8-13-12z"/></g>
+<g id="p-body"><path fill="#ffd45e" d="M42 170h20v8H42zM42 184h20v8H42zM42 198h20v8H42zM138 170h20v8h-20zM138 184h20v8h-20zM138 198h20v8h-20z"/><rect x="54" y="146" width="92" height="70" rx="18" fill="#e2323f"/><path fill="#b91f35" d="M128 146a18 18 0 0 1 18 18v34a18 18 0 0 1-18 18h-14c12-16 16-48 6-70z"/><path fill="#fff8f5" d="M54 188h92v12H54z"/><path fill="#f3d3d4" d="M125 188h21v12h-22z"/><rect x="89" y="184" width="22" height="20" rx="4" fill="#ffd45e"/><rect x="95" y="190" width="10" height="8" rx="1.500" fill="#e2323f"/><circle cx="100" cy="165" r="3.600" fill="#ffd45e"/><circle cx="100" cy="177" r="3.600" fill="#ffd45e"/></g>
+<g id="p-face"><path fill="#fcc6a4" d="M48 112c0-20 22-30 52-30s52 10 52 30c0 28-20 46-52 46s-52-18-52-46z"/><path fill="#f2a585" d="M152 112c0 28-20 46-52 46 26-6 38-24 38-52z"/><ellipse cx="65" cy="135" rx="9" ry="6" fill="#f58595"/><ellipse cx="135" cy="135" rx="9" ry="6" fill="#ee6f83"/><path fill="none" stroke="#ffd45e" stroke-width="5" stroke-linecap="round" d="M51 120c4 26 22 41 49 41s45-15 49-41"/></g>
+<g id="p-eyes"><circle cx="79" cy="123" r="8.500" fill="#2f0a20"/><circle cx="121" cy="123" r="8.500" fill="#2f0a20"/><circle cx="82" cy="120" r="3" fill="#fff"/><circle cx="124" cy="120" r="3" fill="#fff"/></g>
+<g id="p-shut"><path fill="none" stroke="#2f0a20" stroke-width="4" stroke-linecap="round" d="M70 123c4 6 14 6 18 0M112 123c4 6 14 6 18 0"/></g>
+<g id="p-smile"><path fill="none" stroke="#2f0a20" stroke-width="3.500" stroke-linecap="round" d="M92 135c3 5 13 5 16 0"/></g>
+<g id="p-shout"><path fill="#7a1230" d="M89 133h22c1 11-4 16-11 16s-12-5-11-16z"/><path fill="#f58595" d="M93 145c3-4 11-4 14 0-3 5-11 5-14 0z"/></g>
+<g id="p-brows"><path fill="none" stroke="#2f0a20" stroke-width="5" stroke-linecap="round" d="M68 108l20 7M132 108l-20 7"/></g>
+<g id="p-hat"><path fill="#e2323f" d="M146 44c24-4 44-26 44-54-22 0-44 14-52 38z"/><path fill="#fff8f5" d="M190-10c0 28-20 50-44 54 8-22 22-42 44-54z"/><path fill="#2f0a20" d="M46 115Q37.9 120.8 41 107.1Q33.6 110.1 37.1 97Q27.7 101.8 34.5 85.1Q28.4 85 33.1 71.9Q25.3 73.4 33 57.8Q26.8 57.5 34.3 43.3Q30.4 40.9 37 28.9Q31.8 27.7 41.2 14.9Q39.2 11.5 46.9 1.8Q44.4 -1.1 54.1 -9.9Q54.6 -14 63 -19.8Q65.1 -24.5 73.6 -27.4Q77.1 -33.6 85.9 -32.3Q91.8 -41 100 -34Q107.7 -38 114.1 -32.3Q122.5 -33 126.4 -27.4Q136.5 -25 137 -19.8Q148.7 -13.4 145.9 -9.9Q156.3 -0.8 153.1 1.8Q162.4 12.6 158.8 14.9Q170.5 29.5 163 28.9Q169.5 40.8 165.7 43.3Q175.7 60 167 57.8Q173.4 72.1 166.9 71.9Q171.9 85.4 165.5 85.1Q169.7 98.3 162.9 97Q167.1 111.2 159 107.1Q164.2 124.5 154 115Q147.6 121.3 145.4 111.8Q138.4 120.4 135.3 109.2Q128.4 117.9 124.1 107.4Q117.6 114.5 112.2 106.4Q105.9 114.2 100 106Q94 111.7 87.8 106.4Q82.3 112.8 75.9 107.4Q71.3 115.4 64.7 109.2Q61.7 121 54.6 111.8Q52.8 122.9 46 115z"/><path fill="none" stroke="#6a2f4d" stroke-width="4" stroke-linecap="round" d="M51 44c3-20 11-38 24-50M66 62c1-12 4-22 9-30M92-16c5-2 9-2 13-1M44 74l1-9"/></g>
+<g id="p-arm"><path fill="#e2323f" d="M-12 0a12 12 0 0 1 24 0l-1 24h-22z"/><path fill="#fff8f5" d="M-12.500 22h25v7h-25z"/><circle cx="0" cy="37" r="11.500" fill="#fff"/></g>
+<g id="p-swat"><path stroke="#8a4b2a" stroke-width="5" stroke-linecap="round" d="M0 36v56"/><rect x="-23" y="88" width="46" height="54" rx="12" fill="#ffd45e"/><path fill="none" stroke="#d99a1c" stroke-width="2.500" d="M-11 90v50M0 88v54M11 90v50M-23 102h46M-23 115h46M-23 128h46"/><rect x="-23" y="88" width="46" height="54" rx="12" fill="none" stroke="#470b27" stroke-width="4"/></g>
+<g id="b-banner"><path fill="none" stroke="#470b27" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M76 196v22h-9M124 196v22h9"/><path fill="#ffd45e" d="M100 14l12 14 18-5 3 18 18 4-6 17 13 13H42l13-13-6-17 18-4 3-18 18 5z"/><rect x="26" y="66" width="148" height="134" rx="12" fill="#e2323f"/><rect x="38" y="120" width="124" height="66" rx="6" fill="#fff8f5"/><text x="100" y="149" class="d" text-anchor="middle" font-size="17.500" fill="#470b27">YOU WON!</text><text x="100" y="174" class="d" text-anchor="middle" font-size="13.500" fill="#d3263a">CLICK NOW</text><circle cx="76" cy="92" r="14" fill="#fff"/><circle cx="80" cy="94" r="7.0" fill="#470b27"/><circle cx="124" cy="92" r="14" fill="#fff"/><circle cx="128" cy="94" r="7.0" fill="#470b27"/></g>
+<g id="b-track"><path fill="none" stroke="#470b27" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M82 196v22h-9M118 196v22h9"/><path fill="#c98d55" d="M52 200l8-88c2-22 18-34 40-34s38 12 40 34l8 88z"/><path fill="#a56d3b" d="M100 118l22-32c12 6 17 15 18 26l8 88h-44z"/><path fill="#e4b27d" d="M100 122L74 88l-12 26 26 26zM100 122l26-34 12 26-26 26z"/><path stroke="#7d4d24" stroke-width="4" d="M100 126v72"/><circle cx="92" cy="156" r="4" fill="#7d4d24"/><circle cx="92" cy="178" r="4" fill="#7d4d24"/><circle cx="100" cy="78" r="34" fill="#fff"/><circle cx="106" cy="80" r="17" fill="#2c6fb5"/><circle cx="108" cy="80" r="8.500" fill="#470b27"/><circle cx="112" cy="75" r="3.500" fill="#fff"/><path fill="#7d4d24" d="M34 54c20-9 112-9 132 0 4 6-4 9-12 8-30-5-78-5-108 0-8 1-16-2-12-8z"/><path fill="#a56d3b" d="M66 48c0-26 10-34 34-34s34 8 34 34c-20-4-48-4-68 0z"/><path fill="#470b27" d="M66 48c20-4 48-4 68 0v-9c-20-4-48-4-68 0z"/></g>
+<g id="b-virus"><path fill="none" stroke="#470b27" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M80 172v46h-9M120 172v46h9"/><path fill="#6d4bb0" d="M158 118Q174.9 139.4 148.8 147.2Q154.1 179 124.1 167.1Q111.2 194 91.7 171.5Q65.5 192 62 158.8Q28.8 162.8 44.3 133.2Q25 118 44.3 102.8Q38 79.5 62 77.2Q63.8 40.1 91.7 64.5Q111 44 124.1 68.9Q150.5 61.4 148.8 88.8Q188 92.5 158 118z"/><circle cx="66" cy="92" r="8" fill="#533694"/><circle cx="138" cy="140" r="10" fill="#533694"/><circle cx="128" cy="82" r="5" fill="#533694"/><circle cx="82" cy="110" r="13" fill="#fff"/><circle cx="84" cy="113" r="6.5" fill="#470b27"/><circle cx="118" cy="110" r="13" fill="#fff"/><circle cx="116" cy="113" r="6.5" fill="#470b27"/><path stroke="#470b27" stroke-width="6" stroke-linecap="round" d="M66 92l24 9M134 92l-24 9"/><path fill="#470b27" d="M74 134h52c-3 20-14 26-26 26s-23-6-26-26z"/><path fill="#fff" d="M80 134h12l-6 12zM108 134h12l-6 12z"/></g>
+<g id="b-fake"><path fill="none" stroke="#470b27" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M74 196v22h-9M126 196v22h9"/><rect x="22" y="110" width="156" height="90" rx="14" fill="#fff"/><rect x="22" y="110" width="156" height="90" rx="14" fill="none" stroke="#470b27" stroke-width="5"/><text x="100" y="187" class="m" text-anchor="middle" font-size="13" fill="#470b27">stats.news.example</text><path fill="#f0a27f" d="M90 128c-4 16-10 22-6 30 6 6 26 6 32 0 4-8-2-14-6-30z"/><path fill="#470b27" d="M100 160c-10-8-30-6-42 6 14 6 32 6 42 0 10 6 28 6 42 0-12-12-32-14-42-6z"/><circle cx="72" cy="130" r="15" fill="#fff"/><circle cx="75" cy="130" r="7.5" fill="#470b27"/><circle cx="128" cy="130" r="15" fill="#fff"/><circle cx="131" cy="130" r="7.5" fill="#470b27"/><path fill="none" stroke="#470b27" stroke-width="6" d="M56 130a16 16 0 1 0 32 0a16 16 0 1 0-32 0M112 130a16 16 0 1 0 32 0a16 16 0 1 0-32 0M88 128h24"/></g>
+<g id="b-app"><path fill="none" stroke="#470b27" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M78 196v22h-9M122 196v22h9"/><path fill="none" stroke="#2c6fb5" stroke-width="10" stroke-linecap="round" d="M44 96c0-86 112-86 112 0"/><rect x="50" y="44" width="100" height="156" rx="18" fill="#470b27"/><rect x="58" y="54" width="84" height="134" rx="10" fill="#b7dbfa"/><rect x="34" y="78" width="22" height="44" rx="10" fill="#e2323f"/><rect x="144" y="78" width="22" height="44" rx="10" fill="#e2323f"/><circle cx="82" cy="100" r="13" fill="#fff"/><circle cx="82" cy="97" r="6.5" fill="#470b27"/><circle cx="118" cy="100" r="13" fill="#fff"/><circle cx="118" cy="97" r="6.5" fill="#470b27"/><path fill="none" stroke="#470b27" stroke-width="5" stroke-linecap="round" d="M84 128c6 10 26 10 32 0"/><path fill="#e2323f" d="M100 180c-16-10-18-24-8-25 4 0 7 3 8 6 1-3 4-6 8-6 10 1 8 15-8 25z"/></g>
+<g id="b-tube"><path fill="none" stroke="#470b27" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M70 196v22h-9M130 196v22h9"/><rect x="16" y="86" width="168" height="114" rx="14" fill="#470b27"/><rect x="26" y="96" width="148" height="84" rx="6" fill="#b7dbfa"/><path fill="#e2323f" d="M26 184h96v6H26z"/><circle cx="76" cy="132" r="13" fill="#fff"/><circle cx="79" cy="132" r="6.5" fill="#470b27"/><circle cx="124" cy="132" r="13" fill="#fff"/><circle cx="127" cy="132" r="6.5" fill="#470b27"/><path fill="none" stroke="#470b27" stroke-width="5" stroke-linecap="round" d="M90 158h20"/><g transform="rotate(-8 100 50)"><rect x="52" y="22" width="96" height="60" rx="10" fill="#ffd45e"/><text x="100" y="72" class="d" text-anchor="middle" font-size="18" fill="#470b27">AD</text><circle cx="84" cy="42" r="6" fill="#470b27"/><circle cx="116" cy="42" r="6" fill="#470b27"/></g><path stroke="#fff8f5" stroke-width="5" d="M34 60v140M166 60v140" opacity=".001"/></g>
+<g id="pico-head"><use href="#p-face"/><use href="#p-eyes"/><use href="#p-smile"/><use href="#p-hat"/></g>
+<pattern id="cell-free" width="20" height="20" patternUnits="userSpaceOnUse"><rect x="3" y="3" width="14" height="14" rx="2.500" fill="#7a2f50"/></pattern>
+<pattern id="cell-used" width="20" height="20" patternUnits="userSpaceOnUse"><rect x="3" y="3" width="14" height="14" rx="2.500" fill="#ff5563"/></pattern>
+</defs></svg>
 <script src="/site.js" defer></script>
+<script src="/matter-0.20.0.min.js" defer></script>
+<script src="/guard.js" defer></script>
 </body>
 </html>
