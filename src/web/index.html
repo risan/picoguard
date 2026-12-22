@@ -1183,7 +1183,7 @@ function showMemory(m) {
 
 // A card is left alone by the refresh while it is edited (true) and until that is saved ("saving").
 const editing = { upstream: false, cache: false, rewrites: false, safe_search: false, services: false, stats: false };
-// Counts the edits of a card, so the answer to a save does not undo what was typed since.
+// Counts the edits of a card, so the answer to an older save is told apart.
 const edits = { upstream: 0, cache: 0, rewrites: 0, safe_search: 0, services: 0, stats: 0 };
 
 function edited(key) {
@@ -1359,11 +1359,22 @@ function saveSetting(key, value, done) {
   edited(key);
   editing[key] = "saving";
   const revision = edits[key];
-  const settle = () => {
-    editing[key] = edits[key] !== revision;
+  // The answer to a save that a newer edit replaced changes nothing here: the card shows the newer
+  // one, and the next refresh what is in force.
+  const settled = () => {
+    if (edits[key] !== revision) {
+      return false;
+    }
+
+    editing[key] = false;
+
+    return true;
   };
   act("/api/settings", { [key]: value }, (data) => {
-    settle();
+    if (!settled()) {
+      return;
+    }
+
     note(key, "");
     showSettings(data);
     toast(LABELS[key] + (value === null ? ": back to the config file" : ": saved"));
@@ -1372,8 +1383,9 @@ function saveSetting(key, value, done) {
       done();
     }
   }, (message) => {
-    settle();
-    note(key, "Not saved: " + message);
+    if (settled()) {
+      note(key, "Not saved: " + message);
+    }
   });
 }
 
