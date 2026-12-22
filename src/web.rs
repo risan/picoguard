@@ -17,6 +17,8 @@
 
 use std::borrow::Cow;
 use std::convert::Infallible;
+use std::future::Future;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -31,7 +33,8 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::time::timeout;
+use tokio::sync::watch;
+use tokio::time::{sleep_until, timeout};
 
 use self::auth::{Attempt, Auth, Check, SIGNED_OUT_COOKIE, client_key};
 use crate::config::{Cidr, Config, ListFormat, Rewrite, WebConfig, is_allowed};
@@ -72,8 +75,13 @@ const MAX_HEAD_BYTES: usize = 8 * 1024;
 const MAX_HEADERS: usize = 32;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 const BODY_TIMEOUT: Duration = Duration::from_secs(10);
-/// A request and its response, slow clients included; one request per connection.
-const CONNECTION_TIMEOUT: Duration = Duration::from_secs(30);
+/// The parts of a connection, which carries one request, that depend on the client.
+const TIMES: Times = Times {
+    client: Duration::from_secs(30),
+    change: Duration::from_secs(15 * 60),
+};
+/// Between two tries to open an address of the page that is in use.
+const BIND_RETRY: Duration = Duration::from_secs(30);
 const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 
 const MIN_PAUSE_MINUTES: u32 = 1;
@@ -86,6 +94,8 @@ const HISTORY_DAYS: [u32; 3] = [7, 30, 90];
 const MAX_OFFSET_MINUTES: i32 = 14 * 60;
 const PASSWORD_NEEDED: &str = "set web.user and web.password_hash (or web.password) to use this";
 const NOT_A_DOMAIN_NAME: &str = "not a domain name";
+const CHANGE_BUSY: &str =
+    "another change is still being applied (a list may be downloading); try again in a moment";
 const HIDDEN_LIST_ERROR: &str = "the last refresh failed (set a password to see why)";
 
 /// Everything the handlers read or change.
@@ -139,55 +149,109 @@ impl Web {
     }
 }
 
-pub struct WebListeners(Vec<TcpListener>);
+/// The listeners of the status page, and the addresses that could not be opened yet.
+pub struct WebListeners {
+    open: Vec<TcpListener>,
+    /// With why the last try failed.
+    failed: Vec<(SocketAddr, io::Error)>,
+    retry_after: Duration,
+}
 
 impl WebListeners {
-    /// Opens a listener on every configured address. An IPv6 address that cannot be used is
-    /// skipped with a warning, like the DNS listeners; any other failure is an error.
-    pub fn bind(web: &WebConfig) -> Result<WebListeners, String> {
-        let mut listeners = Vec::new();
+    /// Opens a listener on every configured address. The page is never worth stopping DNS
+    /// for: an address that cannot be opened is logged, and `spawn` tries it again. One of a
+    /// kernel without IPv6 is skipped.
+    pub fn bind(web: &WebConfig) -> WebListeners {
+        let mut listeners = WebListeners {
+            open: Vec::new(),
+            failed: Vec::new(),
+            retry_after: BIND_RETRY,
+        };
 
         for ip in &web.bind {
             let address = SocketAddr::new(*ip, web.port);
 
             match bind_tcp(address) {
                 Ok(listener) => {
-                    listeners.push(listener);
+                    listeners.open.push(listener);
                 }
 
-                Err(error) if address.is_ipv6() => {
+                Err(error) if error.raw_os_error() == Some(libc::EAFNOSUPPORT) => {
                     log::warn!("skipping {address} for the status page: {error}");
                 }
 
                 Err(error) => {
-                    return Err(format!(
-                        "cannot listen on {address} for the status page: {error}"
-                    ));
+                    log_bind_error(address, &error);
+                    listeners.failed.push((address, error));
                 }
             }
         }
 
-        if listeners.is_empty() {
-            return Err("no address to serve the status page on".to_string());
-        }
+        listeners
+    }
 
-        Ok(WebListeners(listeners))
+    /// Waits `pause` between two tries of an address, for a test.
+    #[doc(hidden)]
+    pub fn retry_after(mut self, pause: Duration) -> WebListeners {
+        self.retry_after = pause;
+
+        self
     }
 
     pub fn addresses(&self) -> Vec<SocketAddr> {
-        self.0
+        self.open
             .iter()
             .filter_map(|listener| listener.local_addr().ok())
             .collect()
     }
 }
 
+fn log_bind_error(address: SocketAddr, error: &io::Error) {
+    log::error!("cannot listen on {address} for the status page, still trying: {error}");
+}
+
 /// Starts serving on the current runtime and returns at once.
 pub fn spawn(listeners: WebListeners, web: Arc<Web>) {
     let connections = Arc::new(Connections::new());
 
-    for listener in listeners.0 {
+    for listener in listeners.open {
         tokio::spawn(serve(listener, Arc::clone(&web), Arc::clone(&connections)));
+    }
+
+    for (address, error) in listeners.failed {
+        let web = Arc::clone(&web);
+        let connections = Arc::clone(&connections);
+        let pause = listeners.retry_after;
+
+        tokio::spawn(async move {
+            let listener = bind_when_free(address, error, pause).await;
+            serve(listener, web, connections).await;
+        });
+    }
+}
+
+/// The listener on `address` once it can be opened. Only a new reason why not is logged.
+async fn bind_when_free(address: SocketAddr, error: io::Error, pause: Duration) -> TcpListener {
+    let mut last = error.raw_os_error();
+
+    loop {
+        tokio::time::sleep(pause).await;
+
+        match bind_tcp(address) {
+            Ok(listener) => {
+                log::warn!("the status page is now on http://{address}/");
+
+                return listener;
+            }
+
+            Err(error) => {
+                if error.raw_os_error() != last {
+                    log_bind_error(address, &error);
+                }
+
+                last = error.raw_os_error();
+            }
+        }
     }
 }
 
@@ -271,10 +335,40 @@ async fn serve(listener: TcpListener, web: Arc<Web>, connections: Arc<Connection
 }
 
 async fn serve_connection(stream: TcpStream, peer: IpAddr, web: Arc<Web>, _slot: Slot) {
-    let service = service_fn(move |request| {
-        let web = Arc::clone(&web);
+    serve_request(stream, TIMES, |request| web.respond(request, peer)).await;
+}
 
-        async move { Ok::<_, Infallible>(web.respond(request, peer).await) }
+/// How long each part of a connection may take before it is closed.
+#[derive(Clone, Copy)]
+struct Times {
+    /// Up to the head of the request, the handler of a read, and writing the response.
+    client: Duration,
+    /// The handler of a change, which may download lists.
+    change: Duration,
+}
+
+/// Answers the one request of a connection with `respond`.
+async fn serve_request<F>(stream: TcpStream, times: Times, respond: impl Fn(Request<Incoming>) -> F)
+where
+    F: Future<Output = Response<Full<Bytes>>>,
+{
+    let (deadline, mut moved) = watch::channel(Instant::now() + times.client);
+    let service = service_fn(|request: Request<Incoming>| {
+        let limit = if request.method() == Method::POST {
+            times.change
+        } else {
+            times.client
+        };
+        deadline.send_replace(Instant::now() + limit);
+        let response = respond(request);
+        let deadline = &deadline;
+
+        async move {
+            let response = response.await;
+            deadline.send_replace(Instant::now() + times.client);
+
+            Ok::<_, Infallible>(response)
+        }
     });
 
     let connection = http1::Builder::new()
@@ -284,8 +378,17 @@ async fn serve_connection(stream: TcpStream, peer: IpAddr, web: Arc<Web>, _slot:
         .max_headers(MAX_HEADERS)
         .keep_alive(false)
         .serve_connection(TokioIo::new(stream), service);
+    tokio::pin!(connection);
 
-    let _ = timeout(CONNECTION_TIMEOUT, connection).await;
+    loop {
+        let at = *moved.borrow_and_update();
+
+        tokio::select! {
+            _ = &mut connection => return,
+            _ = moved.changed() => {}
+            () = sleep_until(at.into()) => return,
+        }
+    }
 }
 
 /// Answered to `GET`.
@@ -649,9 +752,9 @@ impl Web {
 
             Read::Lists => Ok(self.lists_response()),
 
-            Read::Rules => Ok(self.rules_response().await),
+            Read::Rules => Ok(self.rules_response()),
 
-            Read::Settings => Ok(self.settings_response().await),
+            Read::Settings => Ok(self.settings_response()),
 
             Read::Services => Ok(json(StatusCode::OK, &self.lists.services_view())),
 
@@ -701,28 +804,21 @@ impl Web {
         }
     }
 
-    /// The page's rules and the config's, written while the rules are borrowed under the
-    /// lock: no copy of them is made.
-    async fn rules_response(&self) -> Response<Full<Bytes>> {
-        self.lists
-            .with_button_rules(|rules| {
-                json(
-                    StatusCode::OK,
-                    &RulesView {
-                        rules,
-                        config_rules: &self.config_rules,
-                        max: MAX_BUTTON_RULES,
-                    },
-                )
-            })
-            .await
+    fn rules_response(&self) -> Response<Full<Bytes>> {
+        json(
+            StatusCode::OK,
+            &RulesView {
+                rules: &self.lists.saved().settings().page_rules,
+                config_rules: &self.config_rules,
+                max: MAX_BUTTON_RULES,
+            },
+        )
     }
 
-    /// Each value in force with where it comes from, read under the settings lock. Nothing of
-    /// `web` is ever part of it.
-    async fn settings_response(&self) -> Response<Full<Bytes>> {
+    /// Each value in force with where it comes from. Nothing of `web` is ever part of it.
+    fn settings_response(&self) -> Response<Full<Bytes>> {
         let saved = self.lists.saved();
-        let settings = saved.lock().await;
+        let settings = saved.settings();
         let file = saved.file_config();
         let upstream = match &settings.upstream {
             Some(upstream) => UpstreamSetting {
@@ -910,7 +1006,7 @@ impl Web {
                     .await
                     .map_err(rule_rejection)?;
 
-                Ok(self.rules_response().await)
+                Ok(self.rules_response())
             }
 
             Change::RemoveRule => {
@@ -922,7 +1018,7 @@ impl Web {
                     .await
                     .map_err(rule_rejection)?;
 
-                Ok(self.rules_response().await)
+                Ok(self.rules_response())
             }
 
             Change::AddList => {
@@ -1019,7 +1115,7 @@ impl Web {
                     .await
                     .map_err(|error| change_rejection(&error))?;
 
-                Ok(self.settings_response().await)
+                Ok(self.settings_response())
             }
         }
     }
@@ -1526,6 +1622,7 @@ fn list_rejection(error: &ListError) -> Rejection {
             StatusCode::CONFLICT,
             "a list is being added; try again when it is done",
         ),
+        ListError::Busy => Rejection::new(StatusCode::CONFLICT, CHANGE_BUSY),
         ListError::OverBudget { .. } => Rejection::new(StatusCode::CONFLICT, list_outcome(error)),
         ListError::Failed { .. } => Rejection::new(StatusCode::BAD_GATEWAY, list_outcome(error)),
         ListError::NotSaved(error) => save_rejection(error),
@@ -1596,6 +1693,7 @@ fn rule_rejection(error: RuleError) -> Rejection {
             StatusCode::CONFLICT,
             "too many rules (500); remove some first",
         ),
+        RuleError::Busy => Rejection::new(StatusCode::CONFLICT, CHANGE_BUSY),
         RuleError::NoSuchRule => Rejection::new(StatusCode::NOT_FOUND, "no such rule"),
         RuleError::NotApplied => Rejection::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1608,6 +1706,7 @@ fn rule_rejection(error: RuleError) -> Rejection {
 fn change_rejection(error: &ChangeError) -> Rejection {
     match error {
         ChangeError::Invalid(reason) => Rejection::new(StatusCode::BAD_REQUEST, reason.clone()),
+        ChangeError::Busy => Rejection::new(StatusCode::CONFLICT, CHANGE_BUSY),
         ChangeError::UpstreamBusy => Rejection::new(
             StatusCode::CONFLICT,
             "the previous upstream change is still finishing; try again in a few seconds",
@@ -2033,6 +2132,8 @@ fn blocked_percent(counters: &Counters) -> f64 {
 mod tests {
     use std::path::PathBuf;
 
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     use super::*;
     use crate::lists::Names;
     use crate::settings::{Saved, Settings};
@@ -2305,6 +2406,70 @@ mod tests {
         );
 
         drop(held);
+    }
+
+    const SHORT: Duration = Duration::from_millis(300);
+
+    /// One request to a server on short times that answers `body` after `work`; what was read
+    /// after `client_waits`, and how long the server kept the connection.
+    async fn served_after(
+        method: &str,
+        work: Duration,
+        body: Vec<u8>,
+        client_waits: Duration,
+    ) -> (Vec<u8>, Duration) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (stream, _) = listener.accept().await.unwrap();
+        let body = Bytes::from(body);
+        let started = Instant::now();
+        let served = tokio::spawn(async move {
+            let times = Times {
+                client: SHORT,
+                change: Duration::from_secs(60),
+            };
+            serve_request(stream, times, |_| {
+                let body = body.clone();
+
+                async move {
+                    tokio::time::sleep(work).await;
+
+                    Response::new(Full::new(body))
+                }
+            })
+            .await;
+
+            started.elapsed()
+        });
+        let request = format!("{method} / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n");
+        client.write_all(request.as_bytes()).await.unwrap();
+        tokio::time::sleep(client_waits).await;
+        let mut read = Vec::new();
+        let _ = client.read_to_end(&mut read).await;
+
+        (read, served.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_change_slower_than_the_connection_timeout_is_answered_and_a_read_is_not() {
+        let (answered, _) = served_after("POST", SHORT * 3, b"done".to_vec(), Duration::ZERO).await;
+        let (cut, kept) = served_after("GET", SHORT * 30, b"done".to_vec(), Duration::ZERO).await;
+
+        assert!(answered.ends_with(b"done"), "{answered:?}");
+        assert!(cut.is_empty(), "{cut:?}");
+        assert!(kept < SHORT * 20, "{kept:?}");
+    }
+
+    #[tokio::test]
+    async fn a_client_that_does_not_read_the_answer_to_a_change_is_cut_off() {
+        let large = vec![b'x'; 64 * 1024 * 1024];
+
+        let (read, kept) = served_after("POST", Duration::ZERO, large.clone(), SHORT * 6).await;
+
+        assert!(read.len() < large.len());
+        assert!(kept < SHORT * 5, "{kept:?}");
     }
 
     #[test]

@@ -16,7 +16,7 @@ use crate::config::{MAX_BLOCKED_SERVICES, MAX_SERVICE_ID_BYTES, ServicesConfig};
 use crate::filter::compile::{CompileError, CompileOptions, CompileWorker, Compiled};
 use crate::filter::engine::CompiledList;
 use crate::filter::parse::ListFormat;
-use crate::lists::{Downloader, Fetch, Limits, MAX_PIECE_BYTES, PIECE_QUEUE, Piece, Validators};
+use crate::lists::{Downloader, Fetch, Limits, MAX_PIECE_BYTES, Piece, Validators};
 use crate::memory::ListBytes;
 
 /// The largest catalog read; AdGuard's was 264 KB in 2026.
@@ -615,29 +615,8 @@ pub async fn download(downloader: &Downloader, url: &str) -> Result<Vec<u8>, Str
         Fetch::Modified(download) => download,
         Fetch::NotModified => return Err("not modified".to_string()),
     };
-    let (sender, mut receiver) = tokio::sync::mpsc::channel(PIECE_QUEUE);
-    // The pumping future owns the only sender, so the collector below cannot wait for ever.
-    let pumping = async move {
-        let result = download.pump(&sender).await;
-        drop(sender);
 
-        result
-    };
-    let collecting = async {
-        let mut body = Vec::new();
-        while let Some(piece) = receiver.recv().await {
-            match piece {
-                Piece::Data(data) => body.extend_from_slice(&data),
-                Piece::End => return Some(body),
-            }
-        }
-
-        None
-    };
-    let (pumped, body) = tokio::join!(pumping, collecting);
-    pumped.map_err(|error| error.to_string())?;
-
-    body.ok_or_else(|| "the catalog ended early".to_string())
+    download.collect().await.map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

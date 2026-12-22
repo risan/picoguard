@@ -8,12 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::config::Config;
-use crate::lists::{Downloader, Fetch, FetchError, Limits, Names, PIECE_QUEUE, Piece, Validators};
+use crate::lists::{Downloader, Fetch, FetchError, Limits, Names, Validators};
 use crate::scheduler::jittered;
 use crate::stage::InstallView;
 use crate::upstream::random_unit;
@@ -28,6 +27,9 @@ const UPDATE_COMMAND_RELEASE: &str =
     "curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh";
 const UPDATE_COMMAND_DOCKER: &str = "git pull && docker compose up -d --build";
 const UPDATE_COMMAND_SOURCE: &str = "cargo install --locked picoguard";
+
+/// A check that failed is tried again soon this many times, then once a day until one works.
+const MAX_RETRIES: u32 = 3;
 
 const SUMMARY_CHARS: usize = 200;
 
@@ -180,6 +182,8 @@ pub struct CheckTiming {
     pub first_min: Duration,
     pub first_max: Duration,
     pub every: Duration,
+    /// Until the next try after a failed check, for the first `MAX_RETRIES` failures in a row.
+    pub retry: Duration,
 }
 
 impl Default for CheckTiming {
@@ -188,6 +192,7 @@ impl Default for CheckTiming {
             first_min: Duration::from_secs(300),
             first_max: Duration::from_secs(600),
             every: Duration::from_secs(24 * 3600),
+            retry: Duration::from_secs(3600),
         }
     }
 }
@@ -201,8 +206,13 @@ impl CheckTiming {
                 .mul_f64(random_unit())
     }
 
-    pub fn next_delay(&self) -> Duration {
-        jittered(self.every)
+    /// Until the next check after `failures` failed checks in a row.
+    pub fn next_delay(&self, failures: u32) -> Duration {
+        jittered(if (1..=MAX_RETRIES).contains(&failures) {
+            self.retry
+        } else {
+            self.every
+        })
     }
 }
 
@@ -403,39 +413,10 @@ impl Checker {
         };
 
         let etag = download.validators.etag.clone();
-        let (sender, mut receiver) = mpsc::channel(PIECE_QUEUE);
-        // The pumping future owns the only sender, so the channel closes on any exit and the
-        // collector below cannot wait for ever.
-        let pumping = async move {
-            let result = download.pump(&sender).await;
-            drop(sender);
-
-            result
+        let body = match download.collect().await {
+            Ok(body) => body,
+            Err(error) => return (outcome_of(&error), error.to_string()),
         };
-        let collecting = async {
-            let mut body = Vec::new();
-
-            while let Some(piece) = receiver.recv().await {
-                match piece {
-                    Piece::Data(data) => body.extend_from_slice(&data),
-                    Piece::End => return (body, true),
-                }
-            }
-
-            (body, false)
-        };
-        let (pumped, (body, complete)) = tokio::join!(pumping, collecting);
-
-        if let Err(error) = pumped {
-            return (outcome_of(&error), error.to_string());
-        }
-
-        if !complete {
-            return (
-                Outcome::Failed(Failure::Network),
-                "the answer ended early".to_string(),
-            );
-        }
 
         let (outcome, detail) = self.read_answer(&body, updates);
         self.cached = etag.map(|etag| (etag, outcome.clone()));
@@ -539,12 +520,17 @@ pub fn start(
 async fn run(mut checker: Checker, updates: Arc<Updates>, timing: CheckTiming) {
     sleep(timing.first_delay()).await;
     let mut previous = Outcome::UpToDate;
+    let mut failures = 0u32;
 
     loop {
         let started = Instant::now();
 
         previous = check_and_log(&mut checker, &updates, &previous).await;
-        sleep_until(started + timing.next_delay()).await;
+        failures = match previous {
+            Outcome::Failed(_) => failures.saturating_add(1),
+            _ => 0,
+        };
+        sleep_until(started + timing.next_delay(failures)).await;
     }
 }
 
@@ -689,8 +675,18 @@ mod tests {
     }
 
     #[test]
-    fn the_check_repeats_every_day_by_default() {
-        assert_eq!(CheckTiming::default().every, Duration::from_secs(24 * 3600));
+    fn a_failed_check_is_tried_again_three_times_an_hour_apart_and_then_every_day() {
+        let timing = CheckTiming::default();
+        let hours: Vec<f64> = [0, 1, 2, 3, 4, 5]
+            .map(|failures| timing.next_delay(failures).as_secs_f64() / 3600.0)
+            .to_vec();
+
+        for (wait, expected) in hours.iter().zip([24.0, 1.0, 1.0, 1.0, 24.0, 24.0]) {
+            assert!(
+                (expected * 0.9..=expected * 1.1).contains(wait),
+                "{hours:?}"
+            );
+        }
     }
 
     #[test]

@@ -10,6 +10,8 @@ command_user=picoguard:picoguard
 supervisor=supervise-daemon
 respawn_delay=5
 respawn_max=0
+# picoguard takes up to 10 seconds to finish a download and save its statistics.
+retry="SIGTERM/15/SIGKILL/5"
 
 # Port 53 and nothing else that needs root.
 capabilities="^cap_net_bind_service"

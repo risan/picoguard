@@ -445,7 +445,7 @@ fn serve(loaded: Loaded) -> Result<(), String> {
         stats_saver.load(&pipeline);
         let listeners = Listeners::bind(&config.server)?;
         let status_page = if config.web.enabled {
-            Some(WebListeners::bind(&config.web)?)
+            Some(WebListeners::bind(&config.web))
         } else {
             None
         };

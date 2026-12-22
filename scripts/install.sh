@@ -3,6 +3,8 @@
 # Run `sh install.sh --help` for the options. Written for POSIX sh (dash, BusyBox ash).
 
 set -eu
+# The service must be able to read what this script installs, whatever umask root has.
+umask 022
 
 REPO=risan/picoguard
 BASE_URL=${PICOGUARD_BASE_URL:-https://github.com/$REPO/releases}
@@ -63,6 +65,8 @@ BINARY=
 SCRIPT_DIR=
 WRITE_CONFIG=0
 PASSWORD_GENERATED=0
+PASSWORD_SHOWN=0
+CONFIG_INSTALLED=0
 RESOLVED_APPLIED=0
 INSTALL_DONE=0
 BACKUP_DIR=
@@ -337,6 +341,11 @@ confirm() {
 }
 
 cleanup() {
+    # The config holds only the hash, so a password not shown now is lost.
+    if [ "$CONFIG_INSTALLED" = 1 ]; then
+        print_web_login
+    fi
+
     if [ "$INSTALL_DONE" != 1 ] && [ "$RESOLVED_APPLIED" = 1 ]; then
         warn "the install did not finish; undoing the systemd-resolved change"
         undo_resolved_fix
@@ -698,7 +707,7 @@ choose_lists() {
         fi
         tell "   1  AdGuard DNS filter + HaGeZi Pro + TIF mini + URLhaus: about 12 MB (default, fits 256 MB boards)"
         tell "   2  AdGuard DNS filter + HaGeZi Pro++ + TIF mini + URLhaus, larger cache: 25-35 MB (512 MB and up)"
-        tell "   3  AdGuard DNS filter + HaGeZi Ultimate + TIF + URLhaus, biggest cache: 60-90 MB (1 GB and up)"
+        tell "   3  AdGuard DNS filter + HaGeZi Ultimate + TIF + URLhaus, larger cache: 45-60 MB (1 GB and up)"
         ask "Choose" 1
 
         case $ANSWER in
@@ -743,16 +752,42 @@ random_password() {
     LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 16
 }
 
+# Why the status page cannot have port $1; prints nothing when it can.
+web_port_problem() {
+    if ! is_port "$1"; then
+        say "status page port must be a number from 1 to 65535: $1"
+    elif [ "$1" -eq "$DNS_PORT" ]; then
+        say "port $1 is the DNS port; the status page needs another one"
+    elif [ "$NO_START" != 1 ]; then
+        owner=$(foreign_port_owners "$1" tcp | head -n 1)
+
+        if [ -n "$owner" ]; then
+            say "port $1 is used by $(owner_text "$owner"); the status page needs another one"
+        fi
+    fi
+}
+
 choose_web() {
     if [ -z "$WEB_PORT" ]; then
         tell ""
         tell "4) Status page"
-        ask "Status page port" 8080
-        WEB_PORT=$ANSWER
+
+        for try in 1 2 3; do
+            ask "Status page port" 8080
+            WEB_PORT=$ANSWER
+            problem=$(web_port_problem "$WEB_PORT")
+
+            if [ -z "$problem" ] || [ "$INTERACTIVE" != 1 ] || [ "$try" = 3 ]; then
+                break
+            fi
+
+            tell "   $problem"
+        done
     fi
 
-    if ! is_port "$WEB_PORT"; then
-        fail "status page port must be a number from 1 to 65535: $WEB_PORT"
+    problem=$(web_port_problem "$WEB_PORT")
+    if [ -n "$problem" ]; then
+        fail "$problem (--web-port PORT)"
     fi
 
     if [ -z "$WEB_PASSWORD" ]; then
@@ -848,7 +883,10 @@ EOF
                 printf '\n[cache]\nmax_entries = 30000\nmax_bytes = 12582912\n'
                 ;;
             xlarge)
-                printf '\n[cache]\nmax_entries = 100000\nmax_bytes = 41943040\n'
+                # The largest cache the status page may set, and a budget for these lists and
+                # that cache under the MemoryMax of the drop-in.
+                printf '\n[cache]\nmax_entries = 40000\nmax_bytes = 16777216\n'
+                printf '\n[limits]\nmemory_mb = 160\n'
                 ;;
         esac
 
@@ -884,6 +922,10 @@ stage_config() {
         return 0
     fi
 
+    if [ -f "$STATE_DIR/settings.json" ]; then
+        warn "$STATE_DIR/settings.json holds what was saved on the status page, and it wins over the new config. To use the new answers, set those values back to the config file on the page, or stop picoguard and delete that file."
+    fi
+
     run_wizard
 
     # The config keeps only a hash of the password, made by the binary that will read it.
@@ -917,6 +959,7 @@ install_config() {
     fi
 
     install -m 0640 "$TMP/picoguard.toml" "$CONFIG_PATH"
+    CONFIG_INSTALLED=1
     say "Wrote $CONFIG_PATH"
 }
 
@@ -972,11 +1015,12 @@ secure_config_files() {
     done
 }
 
-# Prints "name pid" for each listener on the DNS port, one per line (pid is - when unknown).
-port_53_owners() {
+# Prints "name pid" for each listener on port $1, one per line (pid is - when unknown). $2 is
+# tcp or udp, or left out for both.
+port_owners() {
     if command -v ss >/dev/null 2>&1; then
-        ss -lntup 2>/dev/null | awk -v port="$DNS_PORT" '
-            $5 ~ (":" port "$") {
+        ss -lntup 2>/dev/null | awk -v port="$1" -v kind="${2:-.}" '
+            $1 ~ kind && $5 ~ (":" port "$") {
                 name = "unknown"
                 pid = "-"
                 if (match($0, /users:\(\("[^"]*"/)) {
@@ -988,8 +1032,8 @@ port_53_owners() {
                 print name, pid
             }'
     elif command -v netstat >/dev/null 2>&1; then
-        netstat -lntup 2>/dev/null | awk -v port="$DNS_PORT" '
-            $4 ~ (":" port "$") {
+        netstat -lntup 2>/dev/null | awk -v port="$1" -v kind="${2:-.}" '
+            $1 ~ kind && $4 ~ (":" port "$") {
                 name = "unknown"
                 pid = "-"
                 if ($NF ~ /^[0-9]+\//) {
@@ -1001,14 +1045,14 @@ port_53_owners() {
                 print name, pid
             }'
     else
-        proc_net_port_53_owners
+        proc_net_port_owners "$1" "${2:-.}"
     fi
 }
 
-proc_net_port_53_owners() {
-    hex_port=$(printf '%04X' "$DNS_PORT")
-    inodes=$(awk -v hex_port="$hex_port" '
-        FNR > 1 && $2 ~ (":" hex_port "$") && (($4 == "0A" && FILENAME ~ /tcp/) || ($4 == "07" && FILENAME ~ /udp/)) {
+proc_net_port_owners() {
+    hex_port=$(printf '%04X' "$1")
+    inodes=$(awk -v hex_port="$hex_port" -v kind="$2" '
+        FNR > 1 && FILENAME ~ kind && $2 ~ (":" hex_port "$") && (($4 == "0A" && FILENAME ~ /tcp/) || ($4 == "07" && FILENAME ~ /udp/)) {
             print $10
         }' /proc/net/tcp /proc/net/tcp6 /proc/net/udp /proc/net/udp6 2>/dev/null)
 
@@ -1059,36 +1103,39 @@ EOF
     systemctl restart systemd-resolved
 }
 
-# Listeners on port 53 that are not picoguard. A root that may not read other users'
-# processes (some containers) sees our own running service as "unknown".
-foreign_port_53_owners() {
+# Like port_owners, without picoguard. A root that may not read other users' processes (some
+# containers) sees our own running service as "unknown".
+foreign_port_owners() {
     if service_active; then
-        port_53_owners | grep -v -e '^picoguard ' -e '^unknown ' | sort -u || true
+        port_owners "$1" "${2:-}" | grep -v -e '^picoguard ' -e '^unknown ' | sort -u || true
     else
-        port_53_owners | grep -v '^picoguard ' | sort -u || true
+        port_owners "$1" "${2:-}" | grep -v '^picoguard ' | sort -u || true
+    fi
+}
+
+# $1 is a "name pid" line.
+owner_unit() {
+    if [ "$INIT" = systemd ] && [ "${1#* }" != - ]; then
+        systemd_unit_of_pid "${1#* }"
+    fi
+}
+
+owner_text() {
+    unit=$(owner_unit "$1")
+    printf '%s' "${1%% *}"
+
+    if [ "${1#* }" != - ]; then
+        printf ' (pid %s%s)' "${1#* }" "${unit:+, systemd unit $unit}"
     fi
 }
 
 # $1 is a "name pid" line. This script never stops another DNS server.
 fail_port_53_busy() {
     name=${1%% *}
-    pid=${1#* }
-    unit=
-
-    if [ "$INIT" = systemd ] && [ "$pid" != - ]; then
-        unit=$(systemd_unit_of_pid "$pid")
-    fi
+    unit=$(owner_unit "$1")
 
     {
-        printf 'error: port %s is used by %s' "$DNS_PORT" "$name"
-        if [ "$pid" != - ]; then
-            printf ' (pid %s' "$pid"
-            if [ -n "$unit" ]; then
-                printf ', systemd unit %s' "$unit"
-            fi
-            printf ')'
-        fi
-        printf '.\n'
+        printf 'error: port %s is used by %s.\n' "$DNS_PORT" "$(owner_text "$1")"
         printf 'picoguard cannot start while it runs, and this script does not stop other DNS servers.\n'
         printf 'Stop or reconfigure it yourself, then run this script again. For example:\n'
         if [ "$INIT" = systemd ]; then
@@ -1105,7 +1152,7 @@ fail_port_53_busy() {
 }
 
 ensure_port_53_free() {
-    owners=$(foreign_port_53_owners)
+    owners=$(foreign_port_owners "$DNS_PORT")
     others=$(printf '%s\n' "$owners" | grep -v -e '^systemd-resolve' -e '^$' | head -n 1 || true)
 
     if [ -n "$others" ]; then
@@ -1125,7 +1172,7 @@ ensure_port_53_free() {
 
     apply_resolved_fix
     sleep 1
-    owners=$(foreign_port_53_owners | head -n 1)
+    owners=$(foreign_port_owners "$DNS_PORT" | head -n 1)
 
     if [ -n "$owners" ]; then
         fail_port_53_busy "$owners"
@@ -1148,45 +1195,49 @@ is_port() {
     [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
 }
 
+# Prints the value of key $2 in section [$1] of the config $3, without spaces and comments.
+# Enough TOML for a port, a boolean and an array of addresses, which may span several lines.
+toml_value() {
+    awk -v header="[$1]" -v key="$2=" '
+        { sub(/#.*/, ""); gsub(/[ \t\r]/, "") }
+        in_array { printf "%s", $0; if (/\]/) { exit }; next }
+        /^\[/ { in_section = ($0 == header); next }
+        in_section && index($0, key) == 1 {
+            value = substr($0, length(key) + 1)
+            printf "%s", value
+            if (value !~ /^\[/ || value ~ /\]/) { exit }
+            in_array = 1
+        }' "$3"
+}
+
+# Prints the strings of an array, one per line. TOML has two kinds of string quotes.
+toml_strings() {
+    toml_value "$@" | tr -d "[]\"'" | tr ',' '\n'
+}
+
 # Where to ask picoguard: the port and an address of [server] bind that this machine can reach.
 read_dns_target() {
-    port=$(awk '/^\[/ { in_server = ($0 == "[server]") } in_server && $1 == "port" { print $3; exit }' "$CHECK_PATH")
+    port=$(toml_value server port "$CHECK_PATH")
 
     if is_port "$port"; then
         DNS_PORT=$port
     fi
 
-    # The array may span several lines and use either TOML string quote. Comments are cut off first.
-    addresses=$(awk '
-        /^\[/ { in_server = ($0 == "[server]"); collecting = 0 }
-        in_server && ($0 ~ /^[ \t]*bind[ \t]*=/ || collecting) {
-            sub(/#.*/, "")
-            print
-            collecting = ($0 !~ /\]/)
-        }' "$CHECK_PATH" | grep -o "[\"'][^\"']*[\"']" | tr -d "\"'" || true)
-
-    has_ipv4_loopback=0
-    has_ipv6_loopback=0
+    ipv4_loopback=
+    ipv6_loopback=
     first_address=
 
-    for address in $addresses; do
-        if [ -z "$first_address" ]; then
-            first_address=$address
-        fi
+    for address in $(toml_strings server bind "$CHECK_PATH"); do
+        first_address=${first_address:-$address}
 
         case $address in
-            0.0.0.0|127.*) has_ipv4_loopback=1 ;;
-            ::|::1) has_ipv6_loopback=1 ;;
+            0.0.0.0) ipv4_loopback=${ipv4_loopback:-127.0.0.1} ;;
+            127.*) ipv4_loopback=${ipv4_loopback:-$address} ;;
+            ::|::1) ipv6_loopback=::1 ;;
         esac
     done
 
-    if [ "$has_ipv4_loopback" = 1 ]; then
-        DNS_HOST=127.0.0.1
-    elif [ "$has_ipv6_loopback" = 1 ]; then
-        DNS_HOST=::1
-    elif [ -n "$first_address" ]; then
-        DNS_HOST=$first_address
-    fi
+    DNS_HOST=${ipv4_loopback:-${ipv6_loopback:-${first_address:-$DNS_HOST}}}
 }
 
 service_active() {
@@ -1288,6 +1339,8 @@ command_user=picoguard:picoguard
 supervisor=supervise-daemon
 respawn_delay=5
 respawn_max=0
+# picoguard takes up to 10 seconds to finish a download and save its statistics.
+retry="SIGTERM/15/SIGKILL/5"
 
 # Port 53 and nothing else that needs root.
 capabilities="^cap_net_bind_service"
@@ -2021,6 +2074,7 @@ rollback_upgrade() {
 
     if [ -n "$BACKUP_CONFIG" ] && [ -f "$BACKUP_CONFIG" ]; then
         cp -p "$BACKUP_CONFIG" "$CONFIG_PATH"
+        CONFIG_INSTALLED=0
         secure_config_files
     fi
 
@@ -2101,7 +2155,7 @@ wait_for_dns() {
                     return 0
                     ;;
                 2)
-                    if port_53_owners | grep -q -e '^picoguard ' -e '^unknown '; then
+                    if port_owners "$DNS_PORT" | grep -q -e '^picoguard ' -e '^unknown '; then
                         return 2
                     fi
                     ;;
@@ -2133,24 +2187,64 @@ start_and_verify() {
     fi
 }
 
+# The address the device uses on its network first: that is the one to give to the router. The
+# route is only looked up, nothing is sent.
 device_addresses() {
     if command -v ip >/dev/null 2>&1; then
-        ip -4 -o addr show scope global 2>/dev/null | awk '{ split($4, a, "/"); print a[1] }'
+        {
+            ip -4 route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i < NF; i++) { if ($i == "src") { print $(i + 1); exit } } }'
+            ip -4 -o addr show scope global 2>/dev/null | awk '{ split($4, a, "/"); print a[1] }'
+        } | awk '!seen[$0]++'
     elif command -v hostname >/dev/null 2>&1; then
         hostname -I 2>/dev/null | tr ' ' '\n' | sed '/^$/d' || true
     fi
 }
 
-configured_web_port() {
-    if [ -f "$CONFIG_PATH" ]; then
-        awk '
-            /^\[/ { in_web = ($0 == "[web]") }
-            in_web && $1 == "port" { print $3; exit }' "$CONFIG_PATH"
+# The addresses of [web] bind that a browser can open.
+web_addresses() {
+    binds=$(toml_strings web bind "$CONFIG_PATH")
+
+    if [ -z "$binds" ]; then
+        binds=0.0.0.0
+    fi
+
+    for bind in $binds; do
+        case $bind in
+            0.0.0.0) device_addresses ;;
+            ::) ;;
+            *:*) say "[$bind]" ;;
+            *) say "$bind" ;;
+        esac
+    done
+}
+
+# Names the status page only when picoguard serves it: the login must never be typed into
+# another program that holds the port. An "unknown" owner is picoguard here, since it runs and
+# this root cannot see its processes.
+print_web_page() {
+    if [ "$(toml_value web enabled "$CONFIG_PATH")" = false ]; then
+        return 0
+    fi
+
+    web_port=$(toml_value web port "$CONFIG_PATH")
+    web_port=${web_port:-8080}
+    owners=$(port_owners "$web_port" tcp)
+    other=$(printf '%s\n' "$owners" | grep -v -e '^picoguard ' -e '^unknown ' -e '^$' | head -n 1 || true)
+
+    if [ -n "$other" ]; then
+        warn "the status page is not available: port $web_port is used by $(owner_text "$other"). DNS works. picoguard tries the port again every 30 seconds; to use another one, change [web] port in $CONFIG_PATH."
+    elif [ -z "$owners" ]; then
+        warn "the status page does not listen on port $web_port yet. DNS works. Look at the log of picoguard for the reason."
+    else
+        for address in $(web_addresses); do
+            say "  Status page:     http://$address:$web_port/"
+        done
     fi
 }
 
 print_web_login() {
-    if [ "$PASSWORD_GENERATED" = 1 ]; then
+    if [ "$PASSWORD_GENERATED" = 1 ] && [ "$PASSWORD_SHOWN" = 0 ]; then
+        PASSWORD_SHOWN=1
         say ""
         say "Status page login (shown once; $CONFIG_PATH keeps only a hash of the password):"
         say "  user: admin"
@@ -2191,17 +2285,12 @@ report() {
             ;;
     esac
 
-    port=$(configured_web_port)
-    if [ -z "$port" ]; then
-        port=8080
-    fi
-
     say ""
     say "picoguard is running."
     for address in $(device_addresses); do
         say "  Device address:  $address"
-        say "  Status page:     http://$address:$port/"
     done
+    print_web_page
     say "  Config:          $CONFIG_PATH"
     print_web_login
     say ""

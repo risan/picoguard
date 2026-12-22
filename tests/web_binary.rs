@@ -72,6 +72,24 @@ fn the_status_page_is_served_when_it_is_enabled() {
 }
 
 #[test]
+fn a_busy_port_of_the_status_page_does_not_stop_dns() {
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let web_port = taken.local_addr().unwrap().port();
+
+    // It returns only once the server answers DNS.
+    let mut server = start("web-busy.toml", |port| config(port, web_port, true));
+
+    assert!(server.child.try_wait().unwrap().is_none());
+    server.child.kill().unwrap();
+    let stderr = server.child.wait_with_output().unwrap().stderr;
+    let stderr = String::from_utf8_lossy(&stderr);
+    assert!(
+        stderr.contains(&format!("cannot listen on 127.0.0.1:{web_port}")),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn no_port_is_opened_when_the_status_page_is_disabled() {
     let web_port = free_tcp_port();
     let server = Stopped(start("web-disabled.toml", |port| {

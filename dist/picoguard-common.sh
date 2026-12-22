@@ -11,45 +11,49 @@ is_port() {
     [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
 }
 
+# Prints the value of key $2 in section [$1] of the config $3, without spaces and comments.
+# Enough TOML for a port, a boolean and an array of addresses, which may span several lines.
+toml_value() {
+    awk -v header="[$1]" -v key="$2=" '
+        { sub(/#.*/, ""); gsub(/[ \t\r]/, "") }
+        in_array { printf "%s", $0; if (/\]/) { exit }; next }
+        /^\[/ { in_section = ($0 == header); next }
+        in_section && index($0, key) == 1 {
+            value = substr($0, length(key) + 1)
+            printf "%s", value
+            if (value !~ /^\[/ || value ~ /\]/) { exit }
+            in_array = 1
+        }' "$3"
+}
+
+# Prints the strings of an array, one per line. TOML has two kinds of string quotes.
+toml_strings() {
+    toml_value "$@" | tr -d "[]\"'" | tr ',' '\n'
+}
+
 # Where to ask picoguard: the port and an address of [server] bind that this machine can reach.
 read_dns_target() {
-    port=$(awk '/^\[/ { in_server = ($0 == "[server]") } in_server && $1 == "port" { print $3; exit }' "$CHECK_PATH")
+    port=$(toml_value server port "$CHECK_PATH")
 
     if is_port "$port"; then
         DNS_PORT=$port
     fi
 
-    # The array may span several lines and use either TOML string quote. Comments are cut off first.
-    addresses=$(awk '
-        /^\[/ { in_server = ($0 == "[server]"); collecting = 0 }
-        in_server && ($0 ~ /^[ \t]*bind[ \t]*=/ || collecting) {
-            sub(/#.*/, "")
-            print
-            collecting = ($0 !~ /\]/)
-        }' "$CHECK_PATH" | grep -o "[\"'][^\"']*[\"']" | tr -d "\"'" || true)
-
-    has_ipv4_loopback=0
-    has_ipv6_loopback=0
+    ipv4_loopback=
+    ipv6_loopback=
     first_address=
 
-    for address in $addresses; do
-        if [ -z "$first_address" ]; then
-            first_address=$address
-        fi
+    for address in $(toml_strings server bind "$CHECK_PATH"); do
+        first_address=${first_address:-$address}
 
         case $address in
-            0.0.0.0|127.*) has_ipv4_loopback=1 ;;
-            ::|::1) has_ipv6_loopback=1 ;;
+            0.0.0.0) ipv4_loopback=${ipv4_loopback:-127.0.0.1} ;;
+            127.*) ipv4_loopback=${ipv4_loopback:-$address} ;;
+            ::|::1) ipv6_loopback=::1 ;;
         esac
     done
 
-    if [ "$has_ipv4_loopback" = 1 ]; then
-        DNS_HOST=127.0.0.1
-    elif [ "$has_ipv6_loopback" = 1 ]; then
-        DNS_HOST=::1
-    elif [ -n "$first_address" ]; then
-        DNS_HOST=$first_address
-    fi
+    DNS_HOST=${ipv4_loopback:-${ipv6_loopback:-${first_address:-$DNS_HOST}}}
 }
 
 service_active() {
