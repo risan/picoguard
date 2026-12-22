@@ -753,10 +753,10 @@ impl Parser {
     }
 }
 
-/// The domains of a dnsmasq `address=/d1/d2/ip`, `local=/d/` or `server=/d/` line, and what
-/// it does with them; `None` for any other line (including `server=` lines that forward to an
-/// upstream). `server=/d/#` (or `local`, the same option) sends the names to the normal
-/// servers, so it is an exception.
+/// The domains of a dnsmasq `address=/d1/d2/ip` or `server=/d/` line, and what it does with
+/// them; `None` for any other line, `server=` lines that forward to an upstream included.
+/// `server=/d/#` sends the names to the normal servers, so it is an exception. `local` is
+/// another name for `server`.
 fn dnsmasq_rule(content: &str) -> Option<(FastKind, Vec<String>)> {
     let (key, value) = content.split_once('=')?;
     let inner = value.strip_prefix('/')?;
@@ -764,7 +764,7 @@ fn dnsmasq_rule(content: &str) -> Option<(FastKind, Vec<String>)> {
     let tail = parts.pop()?;
     let kind = match (key, tail) {
         ("server" | "local", "#") => FastKind::SubAllow,
-        ("address" | "local", _) | ("server", "") => FastKind::SubBlock,
+        ("server" | "local", "") | ("address", _) => FastKind::SubBlock,
         _ => return None,
     };
 
@@ -2279,6 +2279,29 @@ mod tests {
         assert_eq!(summary.counters.allow_sub, 4);
         assert_eq!(summary.counters.invalid, 2);
         assert_eq!(summary.counters.comments, 1);
+    }
+
+    #[test]
+    fn dnsmasq_local_is_another_name_for_server() {
+        for (tail, expected) in [
+            ("", vec!["SubBlock a.example"]),
+            ("#", vec!["SubAllow a.example"]),
+            ("192.0.2.1", vec![]),
+            ("192.0.2.1#53", vec![]),
+            ("#53", vec![]),
+        ] {
+            for key in ["server", "local"] {
+                let line = format!("{key}=/a.example/{tail}\n");
+                let (rules, summary) = parse(ListFormat::Dnsmasq, &line);
+
+                assert_eq!(rules, expected, "{line}");
+                assert_eq!(
+                    summary.counters.invalid,
+                    u64::from(expected.is_empty()),
+                    "{line}"
+                );
+            }
+        }
     }
 
     #[test]

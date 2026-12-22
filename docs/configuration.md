@@ -512,7 +512,7 @@ The detected format shows on the status page. If auto picks wrong, set `format` 
 | `hosts` | Hosts files: `0.0.0.0 name`, `127.0.0.1 name`, `:: name`, several names per line, inline comments. |
 | `domains` | One domain per line. Each blocks that exact name only. |
 | `wildcard` | `domain` or `*.domain` per line. Each blocks the domain and all its subdomains. HaGeZi "wildcard" lists. |
-| `dnsmasq` | `address=/domain/...`, `local=/domain/`, `server=/domain/`. Each blocks the domain and its subdomains. `server=/domain/#` (and `local=/domain/#`) means "use the normal servers", so it allows the domain and its subdomains, like `@@\|\|domain^`. |
+| `dnsmasq` | `address=/domain/...`, `local=/domain/`, `server=/domain/`. Each blocks the domain and its subdomains. `server=/domain/#` (and `local=/domain/#`) means "use the normal servers", so it allows the domain and its subdomains, like `@@\|\|domain^`. A `server` or `local` line that names an address or a port is ignored. |
 | `rpz` | RPZ zone files: `domain CNAME .` blocks the name; `*.domain CNAME .` blocks the subdomains; `CNAME rpz-passthru.` allows. A passthru entry wins over any block entry it covers, even a more specific one: with `*.example.com CNAME rpz-passthru.` and `ads.example.com CNAME .`, `ads.example.com` is allowed (most RPZ servers would block it). Other record types are skipped and counted. |
 
 In the `hosts`, `domains`, `wildcard` and `dnsmasq` formats a name may end with a dot
