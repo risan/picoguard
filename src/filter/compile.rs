@@ -57,6 +57,9 @@ pub struct CompileOptions {
     /// False answers every host rule whose IP is not a null route with `0.0.0.0`, so the
     /// list can block names but not point them at another address.
     pub allow_redirects: bool,
+    /// The text is the rules of a blocked service (see `Parser::service_rules`). Never set for
+    /// a list that is saved, so it is not part of the fingerprint.
+    pub service_rules: bool,
     /// Refuse a list that blocks any of the `CANARY_NAMES`: no real blocklist does, so a
     /// list that does (`||*^`, `/./`) would take the whole network down. Only for lists that
     /// block; an allowlist or the user's own rules may say what they like.
@@ -73,6 +76,7 @@ impl CompileOptions {
             format,
             max_rules,
             allow_redirects: true,
+            service_rules: false,
             check_canaries: false,
             slow_rule_budget: DEFAULT_SLOW_RULE_BUDGET,
         }
@@ -400,7 +404,8 @@ fn compile(
 ) -> Result<Compiled, CompileError> {
     let mut builder = ListBuilder::new();
     let mut parser = Parser::new(options.format, options.max_rules as usize)
-        .allow_redirects(options.allow_redirects);
+        .allow_redirects(options.allow_redirects)
+        .service_rules(options.service_rules);
     let mut hasher = Xxh3::new();
     let mut budget = SlowRuleBudget::new(options.slow_rule_budget);
     let mut admission = Admission::new(admission_bytes);
@@ -571,6 +576,7 @@ mod tests {
             format,
             max_rules: 1000,
             allow_redirects: true,
+            service_rules: false,
             check_canaries: false,
             slow_rule_budget: DEFAULT_SLOW_RULE_BUDGET,
         }
