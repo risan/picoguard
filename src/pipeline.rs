@@ -1286,7 +1286,7 @@ impl Pipeline {
 
     /// A name under `[local]` with no local resolver: it does not exist here.
     fn has_no_resolver(&self, name: &Name) -> bool {
-        self.route_of(name) == Route::Local && self.local_resolver.is_none()
+        self.local_resolver.is_none() && self.route_of(name) == Route::Local
     }
 
     /// A copy of the cached reply to `query`, charged to the pending-bytes budget.

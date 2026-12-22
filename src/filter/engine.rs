@@ -482,6 +482,13 @@ enum Class {
 /// One of the `for_each_*_candidate` walks of [`super::pattern`].
 type CandidateWalk = fn(&str, &mut dyn FnMut(&str));
 
+/// The walk of each shape of plain rule, with the kinds that block and allow by it.
+const FAST_WALKS: [(CandidateWalk, usize, usize); 3] = [
+    (for_each_suffix_candidate, SUB_BLOCK, SUB_ALLOW),
+    (for_each_exact_candidate, EXACT_BLOCK, EXACT_ALLOW),
+    (for_each_strict_suffix_candidate, STRICT_BLOCK, STRICT_ALLOW),
+];
+
 fn class_of(rule: &NetworkRule) -> Class {
     match (rule.whitelist, rule.important) {
         (true, true) => Class::ImportantAllow,
@@ -910,46 +917,24 @@ impl RuleSet {
         let best = Cell::new(None::<Class>);
         let note = |class: Class| best.set(best.get().max(Some(class)));
 
-        if self.has_fast[SUB_BLOCK] || self.has_fast[SUB_ALLOW] {
-            for_each_suffix_candidate(query.host(), &mut |candidate| {
+        for (candidates, block, allow) in FAST_WALKS {
+            if !self.has_fast[block] && !self.has_fast[allow] {
+                continue;
+            }
+
+            candidates(query.host(), &mut |candidate| {
                 let name = hash(candidate);
-                if self.has_fast[SUB_BLOCK] && self.fast_hit(SUB_BLOCK, name, query) {
+                if self.has_fast[block] && self.fast_hit(block, name, query) {
                     note(Class::Block);
                 }
 
-                if self.has_fast[SUB_ALLOW] && self.fast_hit(SUB_ALLOW, name, query) {
+                if self.has_fast[allow] && self.fast_hit(allow, name, query) {
                     note(Class::Allow);
                 }
             });
         }
 
-        if self.has_fast[EXACT_BLOCK] || self.has_fast[EXACT_ALLOW] {
-            for_each_exact_candidate(query.host(), &mut |candidate| {
-                let name = hash(candidate);
-                if self.has_fast[EXACT_BLOCK] && self.fast_hit(EXACT_BLOCK, name, query) {
-                    note(Class::Block);
-                }
-
-                if self.has_fast[EXACT_ALLOW] && self.fast_hit(EXACT_ALLOW, name, query) {
-                    note(Class::Allow);
-                }
-            });
-        }
-
-        if self.has_fast[STRICT_BLOCK] || self.has_fast[STRICT_ALLOW] {
-            for_each_strict_suffix_candidate(query.host(), &mut |candidate| {
-                let name = hash(candidate);
-                if self.has_fast[STRICT_BLOCK] && self.fast_hit(STRICT_BLOCK, name, query) {
-                    note(Class::Block);
-                }
-
-                if self.has_fast[STRICT_ALLOW] && self.fast_hit(STRICT_ALLOW, name, query) {
-                    note(Class::Allow);
-                }
-            });
-        }
-
-        if !self.has_slow || best.get() == Some(Class::ImportantAllow) {
+        if !self.has_slow {
             return best.get();
         }
 

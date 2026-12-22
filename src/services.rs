@@ -26,9 +26,9 @@ const MAX_RULES_PER_SERVICE: usize = 2000;
 const MAX_RULE_BYTES: usize = 256;
 /// The services switched on together; AdGuard's whole catalog held 2,406 in 2026.
 pub const MAX_SELECTED_RULES: usize = 20_000;
-/// How long the page waits before it asks for a catalog that failed to download again.
 /// The group the page lists a switched-on service under when the catalog no longer has it.
 const DROPPED_GROUP: &str = "unavailable";
+/// How long the page waits before it asks for a catalog that failed to download again.
 const INDEX_RETRY: Duration = Duration::from_secs(60);
 
 /// The compiled list of one service switched on, put in force like any list.
