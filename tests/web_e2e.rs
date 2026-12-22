@@ -4973,6 +4973,46 @@ async fn a_service_grown_over_the_rule_cap_keeps_its_list() {
 }
 
 #[tokio::test]
+async fn a_service_whose_rules_compile_to_nothing_keeps_its_list() {
+    let unusable = CATALOG.replace("||video.example^", "||video.example^$client=tv");
+
+    assert_video_stays_blocked_after(&unusable).await;
+}
+
+#[tokio::test]
+async fn a_service_with_only_dnsrewrite_rules_blocks_and_one_without_usable_rules_is_refused() {
+    let (site, catalog, _upstream) = services_site(&[], day_long_timing(), |_| {}).await;
+    catalog.serve(
+        CATALOG_PATH,
+        &CATALOG
+            .replace("||video.example^", "||video.example^$dnsrewrite=NXDOMAIN;;")
+            .replace("||games.example^", "||games.example^$client=tv"),
+        None,
+    );
+
+    let reply = site
+        .send(post("/api/settings", "{\"services\": [\"video\"]}"))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(is_blocked(&site, "video.example.").await);
+
+    let before = saved_settings(&site);
+    let reply = site
+        .send(post(
+            "/api/settings",
+            "{\"services\": [\"video\", \"games\"]}",
+        ))
+        .await;
+    assert_eq!(reply.status, 502, "{}", reply.body);
+    assert_eq!(
+        reply.json()["error"],
+        "the catalog has no usable rules for games"
+    );
+    assert_eq!(saved_settings(&site), before);
+    assert_eq!(switched_on(&loaded_services(&site).await), ["video"]);
+}
+
+#[tokio::test]
 async fn no_catalog_is_downloaded_without_a_service_switched_on() {
     let (site, catalog, _upstream) = services_site(&[], fast_timing(), |config| {
         config.services.refresh_hours = 1;

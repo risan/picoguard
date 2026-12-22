@@ -160,7 +160,7 @@ grouped as the catalog groups them, a find box, the number blocked, and **Reset 
   services that would pass the memory budget (409 "the blocked services would pass the memory
   budget: ..."), a catalog that cannot be downloaded (502 "could not download the catalog of
   the blocked services: ..."), or a service whose rules cannot be used (502 "blocked service
-  Games: compile failed: BlocksCanary").
+  Games: compile failed: BlocksCanary" or "the catalog has no usable rules for games").
 
 `GET /api/services` (signed-in only) shows the catalog's services and which are on; the first
 call starts the download:
@@ -553,7 +553,7 @@ block = ["tiktok", "youtube"]
   whose rules cannot be used (they would block nearly every name) keeps all the lists in force,
   shows why in `GET /api/services` `error`, and tries again later, with the same waits as a list.
 - A service that stays switched on but is missing from a refreshed catalog, or has no usable rules
-  there (over a cap, or every rule left out), keeps the list it had; `error` names it, and the
+  there (over a cap, or no rule picoguard can use), keeps the list it had; `error` names it, and the
   page lists it as on under "Unavailable" until it is switched off. A service with no list yet
   stays unblocked, and `error` names it too.
 - Each service switched on is a list of its own, named "Blocked service: <name>": **Check a
@@ -568,6 +568,8 @@ block = ["tiktok", "youtube"]
   service (a service over a cap is left out); the services switched on hold at most 20,000 rules
   together (AdGuard's whole catalog held 2,406 in 2026). Exception rules (`@@`) and rules with
   `$badfilter` or `$important` are left out: a service only blocks, and never changes other lists.
+  A rule with `$dnsrewrite`, such as those of "iCloud Private Relay", blocks like the others; the
+  answer it asks for is not used.
 - Memory: the index of the catalog (ids, names and groups) holds about 12 KB, and every service
   of a catalog of AdGuard's size switched on about 100 KB. The index is not part of the memory
   estimate; the lists are.
