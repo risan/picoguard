@@ -402,12 +402,18 @@ firewall: an open resolver is abused for attacks.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `servers` | Cloudflare `1.1.1.1`, `1.0.0.1` and Quad9 `9.9.9.10`, `149.112.112.10`, all over DoH | Forwarding servers. Several are load balanced by speed; a failing one is skipped. |
+| `servers` | Cloudflare `1.1.1.1`, `1.0.0.1` and Quad9 `9.9.9.10`, `149.112.112.10`, all over DoH | Forwarding servers. Several are load balanced by speed (twice as fast gets four times the queries); a failing one is skipped. |
 | `bootstrap` | `["9.9.9.9", "1.1.1.1"]` | Plain IPs used to resolve upstream host names. Not used when `servers` hold IP addresses. |
-| `timeout_ms` | `5000` | How long to wait for one upstream. |
+| `timeout_ms` | `5000` | How long a query may take in total. The first server gets half of it, the retry the rest. |
 
 Forms of a server: `https://IP/path` (DoH by IP), `https://host/path` (DoH by name, needs
 `bootstrap`), `tls://IP#name` (DoT), `udp://IP:port`, `tcp://IP:port`.
+
+- A query that fails is asked once more, on the next best server. So is a SERVFAIL or REFUSED when
+  there is another server; if that one fails, the client gets the first reply.
+- A failed server is skipped for 1 second, doubling up to 60 while it keeps failing. Then one query
+  tries it, and the others follow once it answers.
+- Over `udp://` a query without an answer is sent again after 0.5 and 1.5 seconds.
 
 ## `[local]`
 
@@ -617,9 +623,9 @@ These keep memory fixed. The defaults fit a 256 MB board; you rarely change them
 | `h2_connection_window` | `131072` | HTTP/2 flow-control window per DoH connection. |
 | `h2_max_header_list` | `16384` | Largest HTTP/2 header block accepted from an upstream. |
 | `upstream_concurrency` | `32` | Most requests in flight to one upstream. |
-| `max_inflight_queries` | `128` | Most upstream queries in flight in total. Beyond this, UDP queries are dropped and TCP queries get SERVFAIL. |
+| `max_inflight_queries` | `128` | Most upstream queries in flight in total. Beyond this, UDP queries are dropped and TCP queries get SERVFAIL. Queries to the `[local]` resolver get at most a quarter of these (at least one). |
 | `max_waiting_clients` | `256` | Most clients waiting for an answer. Same overflow rule. |
-| `tcp_max_connections` | `16` | Most TCP clients at once. |
+| `tcp_max_connections` | `16` | Most TCP connections at once. One client gets at most half of them (at least one). |
 | `tcp_idle_secs` | `30` | Close a TCP client after this many idle seconds. |
 | `tcp_read_buffer` | `2048` | Starting read buffer per TCP client, in bytes. |
 | `tcp_queue_replies` | `4` | Most replies queued for one TCP client. |
