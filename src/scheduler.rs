@@ -1859,6 +1859,13 @@ impl Scheduler {
         };
 
         let list = &updated.compiled.list;
+        // The config file may name a list that is still empty; the page only adds one that works.
+        if entry.budgeted && list.rule_count() == 0 {
+            self.worker.discard(updated);
+
+            return Err(failed("no rules found in it".to_string()));
+        }
+
         let mut with_it = after.to_vec();
         with_it.push(ListBytes {
             heap: list.heap_bytes(),

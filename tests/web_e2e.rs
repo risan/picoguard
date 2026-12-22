@@ -1776,6 +1776,7 @@ async fn a_hanging_check_holds_up_neither_dns_nor_the_page() {
         first_min: Duration::ZERO,
         first_max: Duration::ZERO,
         every: Duration::from_secs(3600),
+        retry: Duration::from_secs(3600),
     };
     let check = update::start(
         &Config::default(),
@@ -4313,6 +4314,7 @@ async fn an_add_that_would_pass_the_budget_or_cannot_be_downloaded_says_why_and_
         .collect();
     server.serve("/big.txt", &big, None);
     server.fail("/gone.txt", 404);
+    server.serve("/empty.txt", "! only a comment\n", None);
 
     site.send(post(
         "/api/lists/add",
@@ -4326,7 +4328,17 @@ async fn an_add_that_would_pass_the_budget_or_cannot_be_downloaded_says_why_and_
     ))
     .await;
     let failed = after_the_add(&site).await;
+    site.send(post(
+        "/api/lists/add",
+        &add_body("Empty", &server.url("/empty.txt")),
+    ))
+    .await;
+    let empty = after_the_add(&site).await;
 
+    assert_eq!(
+        empty["pending"]["state"],
+        "failed: Empty: no rules found in it"
+    );
     let refused = refused["pending"]["state"].as_str().unwrap().to_string();
     assert!(
         refused.starts_with("refused: Big needs more than ") && refused.contains(" MB left of "),

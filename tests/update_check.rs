@@ -338,6 +338,7 @@ fn quick_timing() -> CheckTiming {
         first_min: Duration::ZERO,
         first_max: Duration::from_millis(10),
         every: Duration::from_millis(200),
+        retry: Duration::from_millis(20),
     }
 }
 
@@ -383,24 +384,48 @@ async fn nothing_starts_when_the_check_or_the_page_is_off() {
     assert_eq!(server.requests(), 0);
 }
 
+async fn requests_after(server: &ListServer, timing: CheckTiming, wait: Duration) -> usize {
+    let handle = started(&Config::default(), &server.url(PATH), timing).expect("the check is on");
+    tokio::time::sleep(wait).await;
+    handle.abort();
+
+    server.requests()
+}
+
 #[tokio::test]
-async fn the_loop_checks_once_per_interval_and_does_not_retry_sooner() {
+async fn the_loop_checks_once_per_interval() {
     let healthy = ListServer::start().await;
     healthy.serve_typed(PATH, FIXTURE, None, JSON);
+
+    let requests = requests_after(&healthy, quick_timing(), Duration::from_millis(500)).await;
+
+    assert!((2..=3).contains(&requests), "{requests}");
+}
+
+#[tokio::test]
+async fn a_failed_check_is_retried_three_times_and_then_waits_for_the_next_interval() {
     let failing = ListServer::start().await;
     failing.fail(PATH, 500);
+    let timing = CheckTiming {
+        every: Duration::from_secs(3600),
+        ..quick_timing()
+    };
 
-    for server in [&healthy, &failing] {
-        let handle = started(&Config::default(), &server.url(PATH), quick_timing())
-            .expect("the check is on");
+    let requests = requests_after(&failing, timing, Duration::from_millis(500)).await;
 
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        handle.abort();
+    assert_eq!(requests, 4);
+}
 
-        assert!(
-            (2..=3).contains(&server.requests()),
-            "{}",
-            server.requests()
-        );
-    }
+#[tokio::test]
+async fn a_missing_release_is_no_failure_to_retry() {
+    let missing = ListServer::start().await;
+    missing.fail(PATH, 404);
+    let timing = CheckTiming {
+        every: Duration::from_secs(3600),
+        ..quick_timing()
+    };
+
+    let requests = requests_after(&missing, timing, Duration::from_millis(300)).await;
+
+    assert_eq!(requests, 1);
 }
