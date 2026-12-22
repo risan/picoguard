@@ -18,6 +18,7 @@
 use std::borrow::Cow;
 use std::convert::Infallible;
 use std::future::Future;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -79,6 +80,8 @@ const TIMES: Times = Times {
     client: Duration::from_secs(30),
     change: Duration::from_secs(15 * 60),
 };
+/// Between two tries to open an address of the page that is in use.
+const BIND_RETRY: Duration = Duration::from_secs(30);
 const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 
 const MIN_PAUSE_MINUTES: u32 = 1;
@@ -146,55 +149,109 @@ impl Web {
     }
 }
 
-pub struct WebListeners(Vec<TcpListener>);
+/// The listeners of the status page, and the addresses that could not be opened yet.
+pub struct WebListeners {
+    open: Vec<TcpListener>,
+    /// With why the last try failed.
+    failed: Vec<(SocketAddr, io::Error)>,
+    retry_after: Duration,
+}
 
 impl WebListeners {
-    /// Opens a listener on every configured address. An IPv6 address that cannot be used is
-    /// skipped with a warning, like the DNS listeners; any other failure is an error.
-    pub fn bind(web: &WebConfig) -> Result<WebListeners, String> {
-        let mut listeners = Vec::new();
+    /// Opens a listener on every configured address. The page is never worth stopping DNS
+    /// for: an address that cannot be opened is logged, and `spawn` tries it again. One of a
+    /// kernel without IPv6 is skipped.
+    pub fn bind(web: &WebConfig) -> WebListeners {
+        let mut listeners = WebListeners {
+            open: Vec::new(),
+            failed: Vec::new(),
+            retry_after: BIND_RETRY,
+        };
 
         for ip in &web.bind {
             let address = SocketAddr::new(*ip, web.port);
 
             match bind_tcp(address) {
                 Ok(listener) => {
-                    listeners.push(listener);
+                    listeners.open.push(listener);
                 }
 
-                Err(error) if address.is_ipv6() => {
+                Err(error) if error.raw_os_error() == Some(libc::EAFNOSUPPORT) => {
                     log::warn!("skipping {address} for the status page: {error}");
                 }
 
                 Err(error) => {
-                    return Err(format!(
-                        "cannot listen on {address} for the status page: {error}"
-                    ));
+                    log_bind_error(address, &error);
+                    listeners.failed.push((address, error));
                 }
             }
         }
 
-        if listeners.is_empty() {
-            return Err("no address to serve the status page on".to_string());
-        }
+        listeners
+    }
 
-        Ok(WebListeners(listeners))
+    /// Waits `pause` between two tries of an address, for a test.
+    #[doc(hidden)]
+    pub fn retry_after(mut self, pause: Duration) -> WebListeners {
+        self.retry_after = pause;
+
+        self
     }
 
     pub fn addresses(&self) -> Vec<SocketAddr> {
-        self.0
+        self.open
             .iter()
             .filter_map(|listener| listener.local_addr().ok())
             .collect()
     }
 }
 
+fn log_bind_error(address: SocketAddr, error: &io::Error) {
+    log::error!("cannot listen on {address} for the status page, still trying: {error}");
+}
+
 /// Starts serving on the current runtime and returns at once.
 pub fn spawn(listeners: WebListeners, web: Arc<Web>) {
     let connections = Arc::new(Connections::new());
 
-    for listener in listeners.0 {
+    for listener in listeners.open {
         tokio::spawn(serve(listener, Arc::clone(&web), Arc::clone(&connections)));
+    }
+
+    for (address, error) in listeners.failed {
+        let web = Arc::clone(&web);
+        let connections = Arc::clone(&connections);
+        let pause = listeners.retry_after;
+
+        tokio::spawn(async move {
+            let listener = bind_when_free(address, error, pause).await;
+            serve(listener, web, connections).await;
+        });
+    }
+}
+
+/// The listener on `address` once it can be opened. Only a new reason why not is logged.
+async fn bind_when_free(address: SocketAddr, error: io::Error, pause: Duration) -> TcpListener {
+    let mut last = error.raw_os_error();
+
+    loop {
+        tokio::time::sleep(pause).await;
+
+        match bind_tcp(address) {
+            Ok(listener) => {
+                log::warn!("the status page is now on http://{address}/");
+
+                return listener;
+            }
+
+            Err(error) => {
+                if error.raw_os_error() != last {
+                    log_bind_error(address, &error);
+                }
+
+                last = error.raw_os_error();
+            }
+        }
     }
 }
 

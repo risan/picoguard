@@ -70,7 +70,7 @@ fn parts() -> Parts {
         })),
         Arc::new(Tls::with_webpki_roots()),
     );
-    let listeners = WebListeners::bind(&config.web).unwrap();
+    let listeners = WebListeners::bind(&config.web);
     let policy = Arc::new(Policy::new());
 
     Parts {

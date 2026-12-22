@@ -423,8 +423,12 @@ async fn site_timed(
     tokio::spawn(scheduler.run(no_dns(), std::future::pending()));
 
     let dns = start_with_policy(&config, Arc::clone(&policy)).await;
-    let listeners = WebListeners::bind(&config.web).unwrap();
-    let address = listeners.addresses()[0];
+    let listeners = WebListeners::bind(&config.web).retry_after(Duration::from_millis(50));
+    let address = listeners
+        .addresses()
+        .first()
+        .copied()
+        .unwrap_or_else(|| SocketAddr::new(config.web.bind[0], config.web.port));
     let updates = Arc::new(Updates::new(kind.build));
     if kind.installer {
         std::fs::create_dir(root.join("installer")).unwrap();
@@ -507,6 +511,33 @@ async fn the_page_is_served_with_protective_headers() {
     assert_eq!(reply.header("content-security-policy"), Some(PAGE_CSP));
     // No answer ever grants a cross-origin read.
     assert!(reply.header("access-control-allow-origin").is_none());
+}
+
+#[tokio::test]
+async fn a_busy_page_port_stops_neither_dns_nor_the_other_addresses_and_opens_once_it_is_free() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let upstream = answering_upstream([9, 9, 9, 9], Duration::ZERO).await;
+    let mut config = local_config(&upstream);
+    config.web.bind = vec!["127.0.0.1".parse().unwrap(), "127.0.0.2".parse().unwrap()];
+    config.web.port = port;
+
+    let mut site = site(config).await;
+
+    let answer = ask(&site.dns, "ok.example.", RecordType::A).await;
+    assert_eq!(addresses(&answer), ["9.9.9.9"]);
+    assert_eq!(site.web, format!("127.0.0.2:{port}").parse().unwrap());
+    assert_eq!(site.send(get("/api/status")).await.status, 200);
+
+    drop(taken);
+    site.web = format!("127.0.0.1:{port}").parse().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while TcpStream::connect(site.web).await.is_err() {
+        assert!(Instant::now() < deadline, "the page never came");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    assert_eq!(site.send(get("/api/status")).await.status, 200);
 }
 
 #[tokio::test]
