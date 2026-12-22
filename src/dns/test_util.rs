@@ -170,3 +170,14 @@ pub fn response_with_opt_before_other_additionals() -> Vec<u8> {
 
     bytes
 }
+
+/// `response_with_opt_before_other_additionals` with the second record after the OPT naming its
+/// owner by the OPT's offset. The name reads as the root until the OPT is taken out.
+pub fn response_pointing_into_its_opt() -> Vec<u8> {
+    let mut bytes = response_with_opt_before_other_additionals();
+    let second_start = OPT_BEFORE_ADDITIONALS_FIRST_START + 19;
+    bytes[second_start] = 0xC0;
+    bytes[second_start + 1] = OPT_BEFORE_ADDITIONALS_OPT_START as u8;
+
+    bytes
+}

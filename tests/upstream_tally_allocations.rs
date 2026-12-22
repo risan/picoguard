@@ -53,11 +53,12 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 const EXCHANGES: u64 = 10_000;
 
-/// A reply for `a.b`: a CNAME to `c.b`, then its address.
-const REPLY: &[u8] = b"\x12\x34\x81\x80\0\x01\0\x02\0\0\0\0\
+/// A reply for `a.b`: a CNAME to `c.b`, its address and an OPT record.
+const REPLY: &[u8] = b"\x12\x34\x81\x80\0\x01\0\x02\0\0\0\x01\
     \x01a\x01b\0\0\x01\0\x01\
     \xC0\x0C\0\x05\0\x01\0\0\0\x3C\0\x04\x01c\xC0\x0E\
-    \xC0\x21\0\x01\0\x01\0\0\0\x3C\0\x04\xC0\0\x02\x01";
+    \xC0\x21\0\x01\0\x01\0\0\0\x3C\0\x04\xC0\0\x02\x01\
+    \0\0\x29\x04\xD0\0\0\0\0\0\0";
 
 #[test]
 fn checking_replies_and_counting_exchanges_allocates_nothing() {

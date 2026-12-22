@@ -210,16 +210,18 @@ impl Transport {
     }
 }
 
-/// A reply whose records can be read.
+/// A reply that a client can be given.
 struct Usable {
     reply: Vec<u8>,
     charge: Charge,
     /// SERVFAIL or REFUSED: the server replied, but another one may have the answer.
     refused: bool,
+    /// How long the exchange took.
+    took: Duration,
 }
 
 impl Usable {
-    fn check((reply, charge): Charged) -> Result<Usable, UpstreamError> {
+    fn check((reply, charge): Charged, took: Duration) -> Result<Usable, UpstreamError> {
         let code = ResponseInfo::rcode_of(&reply).map_err(|_| UpstreamError::BadReply)?;
 
         Ok(Usable {
@@ -228,6 +230,7 @@ impl Usable {
             refused: [rcode::SERVFAIL, rcode::REFUSED]
                 .map(u16::from)
                 .contains(&code),
+            took,
         })
     }
 
@@ -319,15 +322,13 @@ impl Upstream {
         }
     }
 
-    /// A reply whose records cannot be read is a failure of the server, like no reply. With
-    /// `retries_refusal`, the caller asks another server after a refusal, so the tally counts
-    /// one as a failure of this server.
+    /// A reply that no client could be given is a failure of the server, like no reply. A failure
+    /// is counted here; how a usable reply counts depends on what the caller does with it.
     async fn query(
         &self,
         request: &mut [u8],
         budget: &Arc<Budget>,
         deadline: Instant,
-        retries_refusal: bool,
     ) -> Result<Usable, UpstreamError> {
         let started = Instant::now();
         let Ok(Ok(_permit)) = timeout_at(deadline, self.limiter.acquire()).await else {
@@ -341,16 +342,10 @@ impl Upstream {
         let result = timeout_at(deadline, self.transport.query(request, budget, deadline))
             .await
             .unwrap_or(Err(UpstreamError::Timeout))
-            .and_then(Usable::check);
+            .and_then(|charged| Usable::check(charged, sent.elapsed()));
 
         match &result {
             Ok(usable) => {
-                if usable.refused && retries_refusal {
-                    self.tally.lock().unwrap().count_failure();
-                } else {
-                    self.tally.lock().unwrap().count_answer(sent.elapsed());
-                }
-
                 // A refusal comes fast because no work was done, so it is no sample of the speed.
                 self.record_success(started, !usable.refused);
             }
@@ -570,34 +565,38 @@ impl Upstreams {
     ) -> Result<Answered, UpstreamError> {
         let started = Instant::now();
         let first = self.pick(None, random_unit(), limit);
-        // A server that is down would only hold a refusal back until the timeout.
-        let retries_refusal = self.has_healthy_besides(first);
 
         let first_attempt = self.servers[first]
-            .query(request, budget, started + limit / 2, retries_refusal)
+            .query(request, budget, started + limit / 2)
             .await;
-        let refusal = match first_attempt {
-            Ok(usable) if usable.refused && retries_refusal => Some(usable),
+        let (second, refusal) = match first_attempt {
+            Ok(refusal) if refusal.refused => {
+                // A server that is down would only hold the refusal back until the timeout.
+                let Some(second) = self.pick_healthy(Some(first), random_unit(), limit) else {
+                    return Ok(self.count_answer(first, refusal));
+                };
+                self.servers[first].tally.lock().unwrap().count_failure();
+
+                (second, Some(refusal))
+            }
 
             Ok(usable) => {
-                return Ok(usable.answered_by(first));
+                return Ok(self.count_answer(first, usable));
             }
 
             Err(UpstreamError::BudgetExhausted) => {
                 return Err(UpstreamError::BudgetExhausted);
             }
 
-            Err(_) => None,
+            Err(_) => (self.pick(Some(first), random_unit(), limit), None),
         };
 
-        let second = self.pick(Some(first), random_unit(), limit);
-
         let second_attempt = self.servers[second]
-            .query(request, budget, started + limit, false)
+            .query(request, budget, started + limit)
             .await;
 
         match (second_attempt, refusal) {
-            (Ok(usable), _) => Ok(usable.answered_by(second)),
+            (Ok(usable), _) => Ok(self.count_answer(second, usable)),
 
             (Err(_), Some(refusal)) => {
                 request[0..2].copy_from_slice(&refusal.reply[0..2]);
@@ -609,39 +608,40 @@ impl Upstreams {
         }
     }
 
-    fn has_healthy_besides(&self, index: usize) -> bool {
-        let now = Instant::now();
+    fn count_answer(&self, server: usize, usable: Usable) -> Answered {
+        self.servers[server]
+            .tally
+            .lock()
+            .unwrap()
+            .count_answer(usable.took);
 
-        self.servers
-            .iter()
-            .enumerate()
-            .any(|(other, server)| other != index && !server.is_backing_off(now))
+        usable.answered_by(server)
+    }
+
+    /// The server for the next try: `pick_healthy`, or when every one is backing off the one
+    /// whose backoff ends first.
+    fn pick(&self, avoid: Option<usize>, roll: f64, limit: Duration) -> usize {
+        self.pick_healthy(avoid, roll, limit).unwrap_or_else(|| {
+            (0..self.servers.len())
+                .filter(|index| Some(*index) != avoid)
+                .min_by_key(|index| self.servers[*index].health.lock().unwrap().retry_at)
+                // The only server is the one to avoid.
+                .unwrap_or_default()
+        })
     }
 
     /// Weighted random choice among servers that are not backing off, by the inverse square of
     /// the smoothed RTT: twice as fast gets four times the queries. `roll` is in `[0, 1)`. A
     /// server whose backoff has ended is picked by one query at a time: the others keep off it
     /// for `limit`, the longest that query takes, unless it is answered before.
-    fn pick(&self, avoid: Option<usize>, roll: f64, limit: Duration) -> usize {
+    fn pick_healthy(&self, avoid: Option<usize>, roll: f64, limit: Duration) -> Option<usize> {
         let now = Instant::now();
-        let mut candidates: Vec<usize> = (0..self.servers.len())
-            .filter(|index| Some(*index) != avoid)
-            .collect();
-        if candidates.is_empty() {
-            candidates = (0..self.servers.len()).collect();
-        }
-
-        let healthy: Vec<usize> = candidates
-            .iter()
-            .copied()
-            .filter(|index| !self.servers[*index].is_backing_off(now))
+        let healthy: Vec<usize> = (0..self.servers.len())
+            .filter(|index| Some(*index) != avoid && !self.servers[*index].is_backing_off(now))
             .collect();
 
         if healthy.is_empty() {
-            return candidates
-                .into_iter()
-                .min_by_key(|index| self.servers[*index].health.lock().unwrap().retry_at)
-                .unwrap_or_default();
+            return None;
         }
 
         let picked = self.weighted(&healthy, roll);
@@ -650,7 +650,7 @@ impl Upstreams {
             health.retry_at = Some(now + limit);
         }
 
-        picked
+        Some(picked)
     }
 
     fn weighted(&self, servers: &[usize], roll: f64) -> usize {
@@ -815,6 +815,7 @@ mod tests {
     use tokio::net::{TcpListener, UdpSocket};
 
     use super::*;
+    use crate::dns::test_util::response_pointing_into_its_opt;
     use crate::upstream::test_dns::{
         ANSWER_MARKER, FakeDns, address_of, answer, fake_dns, query_for,
     };
@@ -1595,7 +1596,7 @@ mod tests {
             let (upstreams, budget) = (Arc::clone(&upstreams), Arc::clone(&budget));
             tries.push(tokio::spawn(async move {
                 upstreams.servers[0]
-                    .query(&mut query_for("example.com."), &budget, deadline, false)
+                    .query(&mut query_for("example.com."), &budget, deadline)
                     .await
             }));
         }
@@ -1647,7 +1648,6 @@ mod tests {
                 &mut query_for("example.com."),
                 &Budget::new(usize::MAX),
                 Instant::now() + Duration::from_millis(50),
-                false,
             )
             .await;
 
@@ -1712,15 +1712,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_refusal_is_returned_when_the_other_server_fails_or_replies_garbage() {
-        let garbled = garbled_udp().await;
+    async fn a_refusal_is_returned_when_the_other_server_fails_or_its_reply_is_unusable() {
+        let mut others = vec![closed_udp_url().await];
+        for make in UNUSABLE_REPLIES {
+            others.push(udp_url(&unusable_udp(make).await));
+        }
 
-        for other in [closed_udp_url().await, udp_url(&garbled)] {
+        for other in others {
             let refusing = refusing_udp(rcode::REFUSED).await;
             let upstreams = upstreams(vec![udp_url(&refusing), other], 1000);
             make_slow(&upstreams, 1);
             let budget = Budget::new(10_000);
-            let mut request = query_for("example.com.");
+            let mut request = query_for("www.example.com.");
 
             let answered = upstreams
                 .query_charged(&mut request, &budget)
@@ -1732,51 +1735,128 @@ mod tests {
             assert_eq!(header.rcode(), rcode::REFUSED);
             assert_eq!(answered.reply[0..2], request[0..2], "the ID");
             assert_eq!(budget.used(), answered.reply.len());
-            assert_failed_once(&upstreams, 1);
+            assert_eq!(counts(&upstreams), [(0, 1), (0, 1)]);
+            assert_backs_off_once(&upstreams, 1);
         }
     }
 
-    /// A server that replies at once with an answer record that is cut short.
-    async fn garbled_udp() -> Fake {
-        fake_udp(|request| {
+    type MakeReply = fn(&[u8]) -> Vec<u8>;
+
+    /// Replies to `www.example.com A` that a client cannot be given: an answer record that is
+    /// cut short, one with three bytes of address, and an OPT record that cannot be taken out.
+    const UNUSABLE_REPLIES: [MakeReply; 3] = [
+        |request| {
             let mut reply = answer(request, ANSWER_MARKER, false);
             reply.truncate(reply.len() - 2);
 
-            vec![(Duration::ZERO, reply)]
-        })
-        .await
+            reply
+        },
+        |request| {
+            let mut reply = answer(request, ANSWER_MARKER, false);
+            let length_at = reply.len() - 5;
+            reply[length_at] = 3;
+            reply.pop();
+
+            reply
+        },
+        |request| {
+            let mut reply = response_pointing_into_its_opt();
+            reply[0..2].copy_from_slice(&request[0..2]);
+
+            reply
+        },
+    ];
+
+    async fn unusable_udp(make: MakeReply) -> Fake {
+        fake_udp(move |request| vec![(Duration::ZERO, make(request))]).await
     }
 
-    /// The one try `server` got counts as failed and starts its backoff.
-    fn assert_failed_once(upstreams: &Upstreams, server: usize) {
-        let server = &upstreams.servers[server];
-        let tally = *server.tally.lock().unwrap();
-        assert_eq!((tally.answered, tally.failed), (0, 1));
+    /// The answered and the failed tries of each server.
+    fn counts(upstreams: &Upstreams) -> Vec<(u64, u64)> {
+        upstreams
+            .tallies()
+            .map(|(_, tally)| (tally.answered, tally.failed))
+            .collect()
+    }
 
-        let health = server.health.lock().unwrap();
+    fn assert_backs_off_once(upstreams: &Upstreams, server: usize) {
+        let health = upstreams.servers[server].health.lock().unwrap();
         assert_eq!(health.failures, 1);
         assert!(health.retry_at.is_some());
     }
 
     #[tokio::test]
-    async fn a_reply_that_cannot_be_read_is_a_failure_and_the_other_server_is_asked() {
-        let garbled = garbled_udp().await;
-        let good = good_udp().await;
-        let upstreams = upstreams(vec![udp_url(&garbled), udp_url(&good)], 1000);
+    async fn an_unusable_reply_is_a_failure_and_the_other_server_is_asked() {
+        for make in UNUSABLE_REPLIES {
+            let broken = unusable_udp(make).await;
+            let good = good_udp().await;
+            let upstreams = upstreams(vec![udp_url(&broken), udp_url(&good)], 1000);
+            make_slow(&upstreams, 1);
+            let budget = Budget::new(10_000);
+
+            let answered = upstreams
+                .query_charged(&mut query_for("www.example.com."), &budget)
+                .await
+                .unwrap();
+
+            assert_eq!(answered.server, 1);
+            assert_eq!(address_of(&answered.reply), ANSWER_MARKER);
+            assert_eq!(budget.used(), answered.reply.len());
+            assert_eq!(counts(&upstreams), [(0, 1), (1, 0)]);
+            assert_backs_off_once(&upstreams, 0);
+            let srtt_ms = upstreams.servers[0].health.lock().unwrap().srtt_ms;
+            assert_eq!(srtt_ms, INITIAL_SRTT_MS, "no sample of its speed");
+        }
+    }
+
+    /// Refuses after 200 ms, so that a test can act while the first try runs.
+    async fn slowly_refusing_udp() -> Fake {
+        fake_udp(|request| {
+            vec![(
+                Duration::from_millis(200),
+                refusal(request, rcode::SERVFAIL),
+            )]
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn of_two_refusals_at_once_only_one_is_retried_on_a_server_due_for_its_probe() {
+        let refusing = slowly_refusing_udp().await;
+        let silent = dead_udp().await;
+        let upstreams = upstreams(vec![udp_url(&refusing), udp_url(&silent)], 1000);
         make_slow(&upstreams, 1);
-        let budget = Budget::new(10_000);
+        upstreams.servers[1].health.lock().unwrap().retry_at = Some(Instant::now());
+        let (mut one, mut two) = (query_for("one.example."), query_for("two.example."));
+        let budget = Budget::new(usize::MAX);
 
-        let answered = upstreams
-            .query_charged(&mut query_for("example.com."), &budget)
-            .await
-            .unwrap();
+        let (one, two) = tokio::join!(
+            upstreams.query_charged(&mut one, &budget),
+            upstreams.query_charged(&mut two, &budget),
+        );
 
-        assert_eq!(answered.server, 1);
-        assert_eq!(address_of(&answered.reply), ANSWER_MARKER);
-        assert_eq!(budget.used(), answered.reply.len());
-        assert_failed_once(&upstreams, 0);
-        let srtt_ms = upstreams.servers[0].health.lock().unwrap().srtt_ms;
-        assert_eq!(srtt_ms, INITIAL_SRTT_MS, "no sample of its speed");
+        assert_eq!((one.unwrap().server, two.unwrap().server), (0, 0));
+        // One refusal was repeated in vain, the other one was the answer.
+        assert_eq!(counts(&upstreams), [(1, 1), (0, 1)]);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_not_retried_on_a_server_that_went_down_meanwhile() {
+        let refusing = slowly_refusing_udp().await;
+        let good = good_udp().await;
+        let upstreams = upstreams(vec![udp_url(&refusing), udp_url(&good)], 1000);
+        make_slow(&upstreams, 1);
+        let mut request = query_for("example.com.");
+        let budget = Budget::new(usize::MAX);
+
+        let (answered, ()) = tokio::join!(upstreams.query_charged(&mut request, &budget), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            back_off(&upstreams, 1);
+        });
+
+        assert_eq!(answered.unwrap().server, 0);
+        assert_eq!(good.received.load(Ordering::SeqCst), 0);
+        assert_eq!(counts(&upstreams), [(1, 0), (0, 0)]);
     }
 
     #[tokio::test]
@@ -1816,7 +1896,9 @@ mod tests {
         let is_refusal = |reply: &[u8]| {
             let charge = Budget::new(0).try_charge(0).unwrap();
 
-            Usable::check((reply.to_vec(), charge)).unwrap().refused
+            Usable::check((reply.to_vec(), charge), Duration::ZERO)
+                .unwrap()
+                .refused
         };
         let mut reply = refusal(&query_for("example.com."), rcode::SERVFAIL);
         reply[11] = 1;
@@ -2199,7 +2281,6 @@ mod tests {
                         &mut query_for("a.example."),
                         &Budget::new(usize::MAX),
                         Instant::now() + Duration::from_millis(80),
-                        false,
                     )
                     .await
             })
@@ -2213,7 +2294,6 @@ mod tests {
                         &mut query_for("b.example."),
                         &Budget::new(usize::MAX),
                         Instant::now() + Duration::from_secs(3),
-                        false,
                     )
                     .await
             })
