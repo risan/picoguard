@@ -2044,6 +2044,12 @@ async fn with_a_password_the_page_opens_without_a_prompt_and_the_api_needs_a_sig
     assert!(page.body.contains("<title>picoguard"));
     assert_eq!(page.header("www-authenticate"), None);
 
+    // The sign-in form shows it.
+    let logo = site.send_as_is(get("/logo.svg")).await;
+    assert_eq!(logo.status, 200);
+    assert_eq!(logo.header("content-type"), Some("image/svg+xml"));
+    assert_eq!(logo.body, include_str!("../src/web/logo.svg"));
+
     for request in requests() {
         let path = request.path.clone();
         let reply = site.send_as_is(request).await;
