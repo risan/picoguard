@@ -4,7 +4,6 @@
 // on the trapdoor, and the trapdoor drops them down the 0.0.0.0 shaft. Physics: Matter.js.
 (() => {
   if (!window.Matter) {
-    document.querySelectorAll(".play, .tally").forEach((part) => { part.hidden = true; });
     return;
   }
 
@@ -142,7 +141,7 @@
     tags.push(tag);
 
     $(`dev-${device}`).classList.remove("ring");
-    requestAnimationFrame(() => $(`dev-${device}`).classList.add("ring"));
+    requestAnimationFrame(() => $(`dev-${device}`).classList.toggle("ring", Boolean(frame)));
   }
 
   function addRandom(device = pick(["laptop", "tv", "phone"]), share = .62) {
@@ -449,7 +448,13 @@
       addRandom(device, share);
     }
 
-    if (clock >= nextName) {
+    if (encore) {
+      // One wave on request, while the animation is paused. Then it rests again.
+      if (!waiting.length && !trapUntil && !pico.talk && !tags.some((tag) => tag.live)) {
+        encore = false;
+        update();
+      }
+    } else if (clock >= nextName) {
       addRandom();
       nextName = clock + (place.small ? between(60, 120) : between(24, 66));
     }
@@ -487,6 +492,7 @@
 
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   let paused = calm.matches;
+  let encore = false;
   let visible = true;
   let frame = 0;
   let last = 0;
@@ -502,19 +508,24 @@
     }
 
     draw();
-    frame = requestAnimationFrame(loop);
+
+    // The last step can have ended the show.
+    if (frame) {
+      frame = requestAnimationFrame(loop);
+    }
   }
 
   // Runs only while it is on the screen and nobody paused it.
   function update() {
-    const run = !paused && visible && !document.hidden;
+    const playing = !paused || encore;
+    const run = playing && visible && !document.hidden;
 
-    if (!paused && !scene.classList.contains("live")) {
+    if (playing && !scene.classList.contains("live")) {
       scene.classList.add("live");
       crowd.replaceChildren();
       measure();
       say("I'm Pico. I'm on duty.");
-      addWave(["laptop", "tv", "phone", "tv", "laptop", "phone", "laptop", "tv", "laptop"], .75, 55);
+      addWave(encore ? [] : ["laptop", "tv", "phone", "tv", "laptop", "phone", "laptop", "tv", "laptop"], .75, 55);
     }
 
     if (run && !frame) {
@@ -527,19 +538,20 @@
 
     // The legs, the eyes and everything that is on its way out stop and go with the names.
     scene.getAnimations({ subtree: true }).forEach((animation) => (run ? animation.play() : animation.pause()));
-    document.documentElement.classList.toggle("halt", paused);
-    $("rest").textContent = paused ? "Play the animation" : "Pause the animation";
+    document.documentElement.classList.toggle("halt", !playing);
+    $("rest").textContent = !playing ? "Play the animation" : "Pause the animation";
   }
 
   document.querySelectorAll("[data-wave]").forEach((button) => button.addEventListener("click", () => {
-    paused = false;
+    encore = paused;
     update();
     addWave(Array(place.small ? 9 : 20).fill(button.dataset.wave), .84, 0);
     scene.scrollIntoView({ block: "nearest" });
   }));
 
   $("rest").addEventListener("click", () => {
-    paused = !paused;
+    paused = !paused || encore;
+    encore = false;
     update();
   });
 
@@ -559,7 +571,7 @@
 
     if (event.pointerType === "mouse") {
       event.preventDefault();
-      pointer = { tag, ...point(event) };
+      pointer = { tag, id: event.pointerId, ...point(event) };
     } else {
       Body.setVelocity(tag.body, { x: between(-7, 7), y: -13 });
       Body.setAngularVelocity(tag.body, between(-.3, .3));
@@ -567,29 +579,39 @@
   });
   addEventListener("pointermove", (event) => {
     // The button can go up outside the window.
-    if (pointer && !event.buttons) {
+    if (pointer?.id !== event.pointerId) {
+      return;
+    }
+
+    if (!event.buttons) {
       pointer = null;
-    } else if (pointer) {
+    } else {
       Object.assign(pointer, point(event));
     }
   });
   ["pointerup", "pointercancel", "blur"].forEach((name) => addEventListener(name, () => { pointer = null; }));
 
-  $("pico").addEventListener("click", () => {
-    if (scene.classList.contains("live") && !paused) {
-      pico.vy = -11;
-      pico.hatYV = -9;
-      say(pick(LINES));
-    }
-  });
+  function poke() {
+    encore = paused;
+    update();
+    pico.vy = -11;
+    pico.hatYV = -9;
+    say(pick(LINES));
+    scene.scrollIntoView({ block: "nearest" });
+  }
+
+  $("pico").addEventListener("click", poke);
+  $("poke").addEventListener("click", poke);
 
   new IntersectionObserver((entries) => {
     visible = entries[entries.length - 1].isIntersecting;
     update();
   }).observe(scene);
   document.addEventListener("visibilitychange", update);
+  // Turning the preference off again does not start anything: there is a button for that.
   calm.addEventListener("change", () => {
-    paused = calm.matches;
+    paused ||= calm.matches;
+    encore = false;
     update();
   });
   document.fonts.ready.then(() => new ResizeObserver(() => {
@@ -602,4 +624,5 @@
     }
   }).observe(scene));
   update();
+  document.documentElement.classList.add("playable");
 })();

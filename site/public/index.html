@@ -169,7 +169,7 @@
     <div class="pitch">
       <h1>One tiny guard blocks ads on every device at home</h1>
       <div class="start">
-        <p class="lead">picoguard is a free DNS ad blocker for your home network. Run it on one small device and tell your router about it. Your phones, TVs and consoles then use it, with nothing to install on them.</p>
+        <p class="lead">picoguard is a free DNS ad blocker for your home network. Run it on one small device and tell your router about it. Most phones, TVs and consoles then use it, with nothing to install on them.</p>
         <div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div>
         <p class="fine">For Raspberry Pi and other Linux devices. Also for <a href="#p-proxmox">Proxmox</a> and <a href="#p-docker">Docker</a>.</p>
       </div>
@@ -213,6 +213,7 @@
         <button type="button" data-wave="laptop">Open a news site</button>
         <button type="button" data-wave="tv">Turn on the TV</button>
         <button type="button" data-wave="phone">Start a game</button>
+        <button type="button" id="poke">Poke Pico</button>
       </div>
       <p class="fine">The pages are made up. The ad servers are real, and the default lists block all of them.</p>
     </div>
@@ -240,7 +241,7 @@
         <div><dt>450,000</dt><dd>blocking rules fit in that memory, with a full cache of 10,000 answers</dd></div>
         <div><dt>About 1 s</dt><dd>from start to blocking, in our test</dd></div>
         <div><dt>3.5 MB</dt><dd>is the whole program for a 32-bit ARM board, in one file</dd></div>
-        <div><dt>Once an hour</dt><dd>at most, it saves statistics while it runs. That is kind to an SD card</dd></div>
+        <div><dt>Once an hour</dt><dd>is how often it normally saves statistics. That is kind to an SD card</dd></div>
       </dl>
       <p class="fine">picoguard was measured on x86_64 with three of its four default lists. AdGuard Home was seen in everyday use in one home, with its one default list. That was not a controlled test. <a href="https://github.com/risan/picoguard/blob/main/docs/benchmarks.md">Read the benchmarks</a></p>
     </div>
@@ -317,7 +318,7 @@
         <li><b>Take a break.</b> Pause blocking for five minutes, an hour or a day.</li>
         <li><b>Use your own names.</b> Reach your server at nas.lan, for example.</li>
         <li><b>Change lists and DNS servers.</b> No restart needed.</li>
-        <li><b>Update with one click.</b> If the new version fails, the old one returns. (Not with Docker.)</li>
+        <li><b>Update with one click</b> if you used the installer. The old version returns if the new one does not start well.</li>
       </ul>
     </div>
     <div class="screens">
@@ -326,9 +327,9 @@
         <button type="button" role="tab" id="t-log" aria-controls="p-log" aria-selected="false" tabindex="-1">Query log</button>
         <button type="button" role="tab" id="t-lists" aria-controls="p-lists" aria-selected="false" tabindex="-1">Lists</button>
       </div>
-      <div role="tabpanel" id="p-dash" aria-labelledby="t-dash"><img src="/dashboard.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The picoguard dashboard: total queries, share blocked, a chart of the last 24 hours, top domains, top blocked domains and top clients."></div>
-      <div role="tabpanel" id="p-log" aria-labelledby="t-log" hidden><img src="/query-log.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The query log: each lookup with its time, device, domain and result, a search field, and buttons to allow or block a name."></div>
-      <div role="tabpanel" id="p-lists" aria-labelledby="t-lists" hidden><img src="/lists.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The lists page: the active blocklists with their number of rules, a form to add a list, and your own rules."></div>
+      <div role="tabpanel" id="p-dash" aria-labelledby="t-dash" data-name="Dashboard"><img src="/dashboard.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The picoguard dashboard: total queries, share blocked, a chart of the last 24 hours, top domains, top blocked domains and top clients."></div>
+      <div role="tabpanel" id="p-log" aria-labelledby="t-log" data-name="Query log"><img src="/query-log.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The query log: each lookup with its time, device, domain and result, a search field, and buttons to allow or block a name."></div>
+      <div role="tabpanel" id="p-lists" aria-labelledby="t-lists" data-name="Lists"><img src="/lists.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The lists page: the active blocklists with their number of rules, a form to add a list, and your own rules."></div>
     </div>
   </section>
 
@@ -360,8 +361,8 @@
           <button type="button" role="tab" id="t-linux" aria-controls="p-linux" aria-selected="true">Linux or Raspberry Pi</button><button type="button" role="tab" id="t-proxmox" aria-controls="p-proxmox" aria-selected="false" tabindex="-1">Proxmox</button><button type="button" role="tab" id="t-docker" aria-controls="p-docker" aria-selected="false" tabindex="-1">Docker</button>
         </div>
         <div role="tabpanel" id="p-linux" aria-labelledby="t-linux" data-name="Linux or Raspberry Pi"><div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div></div>
-        <div role="tabpanel" id="p-proxmox" aria-labelledby="t-proxmox" data-name="Proxmox" hidden><div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/proxmox-lxc.sh | bash</code><button type="button" class="copy">Copy</button></div><p class="fine">Run it on the Proxmox host. It makes a small container.</p></div>
-        <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" data-name="Docker" hidden><div class="cmd"><code tabindex="0">git clone https://github.com/risan/picoguard &amp;&amp; cd picoguard &amp;&amp; cp dist/picoguard.docker.toml picoguard.toml &amp;&amp; docker compose run --rm --build picoguard --hash-password</code><button type="button" class="copy">Copy</button></div><p class="fine">It asks you to choose a password for the status page. Then <a href="https://github.com/risan/picoguard#docker">put it in the config and start picoguard</a>.</p></div>
+        <div role="tabpanel" id="p-proxmox" aria-labelledby="t-proxmox" data-name="Proxmox"><div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/proxmox-lxc.sh | bash</code><button type="button" class="copy">Copy</button></div><p class="fine">Run it on the Proxmox host. It makes a small container.</p></div>
+        <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" data-name="Docker"><div class="cmd"><code tabindex="0">git clone https://github.com/risan/picoguard &amp;&amp; cd picoguard &amp;&amp; cp dist/picoguard.docker.toml picoguard.toml &amp;&amp; docker compose run --rm --build picoguard --hash-password</code><button type="button" class="copy">Copy</button></div><p class="fine">It asks for a password for the status page and prints a line. <a href="https://github.com/risan/picoguard#docker">Put that line in the config and start picoguard</a>.</p></div>
       </li>
       <li><h3>Tell your router</h3>
         <p>First give the device a fixed address in your router. If that address changes later, your home has no DNS. Then set it as the DNS server in the DHCP settings. Devices follow when they reconnect.</p>
@@ -369,7 +370,7 @@
         <p class="router" aria-hidden="true"><span>DNS server</span><b>192.168.1.53</b></p>
       </li>
       <li><h3>Look at the first catch</h3>
-        <p>Open the status page at the address the installer printed. Sign in as admin with the password it printed. With Docker, open port 8080 of that device and use the password you chose.</p>
+        <p>Open the status page at the address the installer printed. Sign in as admin with the password you chose, or the one it printed. With Docker, open port 8080 of that device.</p>
         <p><a class="button" href="https://github.com/risan/picoguard/blob/main/docs/install.md">Read the install guide</a></p>
       </li>
     </ol>

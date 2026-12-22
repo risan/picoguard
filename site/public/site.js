@@ -1,6 +1,6 @@
 "use strict";
 
-// Tab groups: click, or the arrow keys.
+// Without this script all panels show. With it they become tabs: click, or the arrow keys.
 function openTab(tab) {
   tab.parentElement.querySelectorAll("[role=tab]").forEach((other) => {
     const on = other === tab;
@@ -12,6 +12,7 @@ function openTab(tab) {
 
 document.querySelectorAll("[role=tablist]").forEach((list) => {
   const tabs = [...list.querySelectorAll("[role=tab]")];
+  openTab(tabs[0]);
 
   tabs.forEach((tab, i) => {
     tab.addEventListener("click", () => openTab(tab));
@@ -29,19 +30,20 @@ document.querySelectorAll("[role=tablist]").forEach((list) => {
 
 // A link to #p-docker opens that tab, also when it comes from another page.
 function openLinked(hash) {
-  const panel = /^#p-\w+$/.test(hash) && document.querySelector(hash);
+  const panel = document.getElementById(hash.slice(1));
 
-  if (panel) {
+  if (panel?.matches("[role=tabpanel]")) {
     openTab(document.getElementById(panel.getAttribute("aria-labelledby")));
-    panel.closest("section").scrollIntoView();
+    return panel;
   }
+
+  return null;
 }
 
-document.querySelectorAll('a[href^="#p-"]').forEach((link) => link.addEventListener("click", (event) => {
-  event.preventDefault();
-  openLinked(link.hash);
-}));
-openLinked(location.hash);
+// The click opens the tab first, so that the browser can then go to it.
+document.querySelectorAll('a[href^="#p-"]').forEach((link) => link.addEventListener("click", () => openLinked(link.hash)));
+addEventListener("hashchange", () => openLinked(location.hash)?.scrollIntoView());
+openLinked(location.hash)?.scrollIntoView();
 
 document.querySelectorAll(".copy").forEach((button) => button.addEventListener("click", async () => {
   const code = button.previousElementSibling;
@@ -67,3 +69,4 @@ const seen = new IntersectionObserver(([entry]) => {
 }, { threshold: 0.4 });
 
 seen.observe(boards);
+document.documentElement.classList.add("tabbed");

@@ -246,7 +246,8 @@ footer { padding-top: 56px; background: var(--pink); overflow: hidden; }
 .links p { padding: 8px 0; }
 .bed { position: relative; margin-top: 30px; text-align: center; }
 .bed p { font: 16.400vw/1.300 var(--display); letter-spacing: -.03em; margin: 0; color: var(--red); }
-.bed svg { position: relative; width: clamp(96px, 12.500vw, 210px); height: auto; margin: 0 auto -8.900vw; left: -13vw; z-index: 1; overflow: visible; animation: breathe 4s ease-in-out infinite alternate; transform-origin: 50% 100%; }
+.bed svg { position: relative; width: clamp(96px, 12.500vw, 210px); height: auto; margin: 0 auto -8.900vw; left: -13vw; z-index: 1; overflow: visible; transform-origin: 50% 100%; }
+.playable .bed svg { animation: breathe 4s ease-in-out infinite alternate; }
 @keyframes breathe { to { transform: scale(1.015, .975); } }
 
 .missing { display: grid; justify-items: center; align-content: center; gap: 18px; min-height: 100vh; padding: 24px; text-align: center; background: var(--pink); }
@@ -309,14 +310,12 @@ footer { padding-top: 56px; background: var(--pink); overflow: hidden; }
   td::before { content: attr(data-l); flex: 0 0 126px; font-weight: 700; }
   td:nth-child(2) { border-radius: 7px; }
 }
-.halt .bed svg { animation-play-state: paused; }
-/* Without a script the tabs cannot open, so all their contents show. */
-@media (scripting: none) {
-  .tabs, .copy, .play, .tally { display: none; }
-  [role=tabpanel][hidden] { display: block; }
-  [role=tabpanel] { margin-top: 18px; }
-  [role=tabpanel]::before { content: attr(data-name); display: block; margin-bottom: 6px; font-weight: 700; }
-}
+/* Each script shows its own controls once they work. Until then the page is complete without them. */
+html:not(.tabbed) :is(.tabs, .copy), html:not(.playable) :is(.play, .tally) { visibility: hidden; }
+html:not(.tabbed) [role=tabpanel] { margin-top: 18px; }
+html:not(.tabbed) [role=tabpanel]::before { content: attr(data-name); display: block; margin-bottom: 6px; font-weight: 700; }
+[role=tabpanel] { scroll-margin-top: 260px; }
+.halt .fill, .halt .bed svg { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .seen .fill, .bed svg { animation: none; }
