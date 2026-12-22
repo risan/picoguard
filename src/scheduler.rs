@@ -2273,17 +2273,24 @@ impl Scheduler {
         let entry = &self.entries[index];
         let loaded = match &entry.source {
             Source::Url(_) => self.load_snapshot(entry).await,
-            Source::Path(path) => self.compile_file(entry, path.clone()).await,
+            Source::Path(path) => self
+                .compile_file(entry, path.clone())
+                .await
+                .map(|loaded| (loaded, false)),
         };
         let entry = &mut self.entries[index];
 
         entry.due = match loaded {
-            Some(loaded) => {
+            Some((loaded, outdated)) => {
                 entry.loaded = Some(loaded);
                 entry.checked = Some(Instant::now());
 
-                // Compiled from the file or loaded from a snapshot: the first check can wait.
-                Instant::now() + self.timing.first_check.mul_f64(random_unit())
+                if outdated {
+                    Instant::now()
+                } else {
+                    // Compiled from the file or loaded from a snapshot: the first check can wait.
+                    Instant::now() + self.timing.first_check.mul_f64(random_unit())
+                }
             }
 
             None if matches!(entry.source, Source::Path(_)) => {
@@ -2296,7 +2303,9 @@ impl Scheduler {
         };
     }
 
-    async fn load_snapshot(&self, entry: &Entry) -> Option<Loaded> {
+    /// The copy on disk, and whether an older compiler made it. Such a copy filters until the
+    /// list is compiled again; it has no validators, so the server must send the text.
+    async fn load_snapshot(&self, entry: &Entry) -> Option<(Loaded, bool)> {
         let path = self.store.path_for(&entry.key)?;
         let snapshot = match self.worker.load(path, entry.options).await {
             Ok(snapshot) => snapshot,
@@ -2330,12 +2339,20 @@ impl Scheduler {
             snapshot.list.rule_count()
         );
 
-        Some(Loaded {
+        let outdated = snapshot.is_outdated();
+        let validators = if outdated {
+            Validators::default()
+        } else {
+            snapshot.meta.validators.clone()
+        };
+        let loaded = Loaded {
             list: Arc::clone(&snapshot.list),
             format: snapshot.meta.effective_format,
             fingerprint: snapshot.meta.fingerprint,
-            validators: snapshot.meta.validators.clone(),
-        })
+            validators,
+        };
+
+        Some((loaded, outdated))
     }
 
     async fn compile_file(&self, entry: &Entry, path: PathBuf) -> Option<Loaded> {
