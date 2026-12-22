@@ -9,7 +9,7 @@ const PAGE: &str = include_str!("../src/web/index.html");
 const PAGE_BUDGET_BYTES: usize = 96 * 1024;
 
 /// Every text between `start` and the next `end`.
-fn between<'a>(start: &'a str, end: char) -> impl Iterator<Item = &'a str> {
+fn between(start: &str, end: char) -> impl Iterator<Item = &str> {
     PAGE.split(start)
         .skip(1)
         .filter_map(move |rest| rest.split(end).next())
