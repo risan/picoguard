@@ -7,6 +7,7 @@
 //! keeps the reason for the page. Only a save from the page writes the file, whole, through a
 //! `.part` file and a rename.
 
+use std::fs;
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,8 @@ const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PAGE_BLOCKLISTS: usize = 32;
 const MAX_PAGE_ALLOWLISTS: usize = 16;
 const MAX_REFRESH_HOURS: u32 = 168;
+/// `settings.json.bad` and `settings.json.bad.1` to `.9`.
+const MAX_KEPT_FILES: usize = 10;
 
 /// How long a change waits for the one before it. That one may be downloading a list, which
 /// takes up to ten minutes, and a client must not hold a connection for so long.
@@ -171,7 +174,8 @@ impl Settings {
             && !(MIN_CACHE_BYTES..=MAX_CACHE_BYTES).contains(&cache.max_bytes)
         {
             return Err(format!(
-                "cache.max_bytes must be from {MIN_CACHE_BYTES} to {MAX_CACHE_BYTES}"
+                "cache.max_bytes must be from {MIN_CACHE_BYTES} to {MAX_CACHE_BYTES} on the page \
+                 (256 KiB to 16 MiB); only the config file may set a larger cache"
             ));
         }
 
@@ -461,7 +465,12 @@ impl Saved {
         let bytes = encode(settings)?;
         let dir = self.file_config.state.dir.clone();
         let before_rename = self.before_rename.lock().unwrap().clone();
+        let replaces_unusable = self.error().is_some();
         let written = tokio::task::spawn_blocking(move || {
+            if replaces_unusable {
+                keep_unusable(&dir);
+            }
+
             atomic::write_file(&dir, FILE_NAME, &bytes, before_rename.as_deref())
         })
         .await
@@ -760,6 +769,47 @@ fn upstream_in_force<'a>(
     }
 }
 
+/// Keeps the settings file that could not be used, which the next save replaces, under the
+/// first of its free names. The user may still repair it: a typo in a hand edit, or a file of
+/// a newer picoguard, would lose every rule and list of the page otherwise. A failure is only
+/// logged. Links and special files are not kept.
+fn keep_unusable(dir: &Path) {
+    let path = dir.join(FILE_NAME);
+    if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+        return;
+    }
+
+    let mut linked = Ok(());
+    for number in 0..MAX_KEPT_FILES {
+        let name = match number {
+            0 => format!("{FILE_NAME}.bad"),
+            _ => format!("{FILE_NAME}.bad.{number}"),
+        };
+        linked = fs::hard_link(&path, dir.join(&name));
+
+        match &linked {
+            Ok(()) => {
+                log::warn!(
+                    "the settings that could not be used are kept as {}",
+                    dir.join(&name).display()
+                );
+
+                return;
+            }
+
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => break,
+        }
+    }
+
+    if let Err(error) = linked {
+        log::warn!(
+            "cannot keep a copy of {}, which this save replaces: {error}",
+            path.display()
+        );
+    }
+}
+
 /// Counts what is written to it, and keeps nothing.
 struct Counter(usize);
 
@@ -795,7 +845,6 @@ fn encode(settings: &Settings) -> Result<Vec<u8>, SaveError> {
 #[cfg(test)]
 mod tests {
     use std::ffi::CString;
-    use std::fs;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
 
@@ -1439,6 +1488,58 @@ mod tests {
         let replaced = Settings::default();
         saved.save(&replaced).await.unwrap();
         assert_eq!(read(&path), Ok(Some(replaced)));
+    }
+
+    #[tokio::test]
+    async fn the_first_save_keeps_the_file_that_could_not_be_used_and_never_overwrites_a_kept_one()
+    {
+        let dir = TestDir::new("settings-bad");
+        let read_file = |name: &str| fs::read_to_string(dir.path().join(name)).ok();
+        let bad_start = |text: &str| {
+            fs::write(dir.path().join(FILE_NAME), text).unwrap();
+
+            with_saved(config_in(dir.path())).saved
+        };
+
+        let saved = bad_start("{first");
+        saved.save(&Settings::default()).await.unwrap();
+        saved.save(&Settings::default()).await.unwrap();
+
+        assert_eq!(read_file("settings.json.bad").as_deref(), Some("{first"));
+        assert_eq!(read_file("settings.json.bad.1"), None);
+        assert_eq!(
+            read(&dir.path().join(FILE_NAME)),
+            Ok(Some(Settings::default()))
+        );
+
+        let saved = bad_start("{second");
+        saved.save(&Settings::default()).await.unwrap();
+        assert_eq!(read_file("settings.json.bad").as_deref(), Some("{first"));
+        assert_eq!(read_file("settings.json.bad.1").as_deref(), Some("{second"));
+
+        for number in 2..10 {
+            fs::write(dir.path().join(format!("settings.json.bad.{number}")), "").unwrap();
+        }
+
+        let saved = bad_start("{one too many");
+        saved.save(&Settings::default()).await.unwrap();
+        assert_eq!(saved.error(), None);
+        assert!(!dir.path().join("settings.json.bad.10").exists());
+    }
+
+    #[tokio::test]
+    async fn a_link_that_could_not_be_used_is_replaced_and_not_kept() {
+        let dir = TestDir::new("settings-bad-link");
+        let target = dir.path().join("elsewhere.json");
+        fs::write(&target, "{\"version\": 1}").unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join(FILE_NAME)).unwrap();
+
+        let saved = with_saved(config_in(dir.path())).saved;
+        assert!(saved.error().is_some());
+        saved.save(&Settings::default()).await.unwrap();
+
+        assert!(fs::symlink_metadata(dir.path().join("settings.json.bad")).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"version\": 1}");
     }
 
     #[tokio::test]
