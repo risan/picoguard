@@ -143,12 +143,8 @@ impl<'q, 'a> Reply<'q, 'a> {
             .filter(in_family)
             .map(|address| ANSWER_FIXED_LEN + if address.is_ipv4() { 4 } else { 16 })
             .sum();
-        let opt_len = if self.query.edns.is_some() {
-            OPT_RECORD_LEN
-        } else {
-            0
-        };
-        let total_len = HEADER_LEN + self.query.question_bytes().len() + answers_len + opt_len;
+        let question_len = self.query.question_bytes().len();
+        let total_len = HEADER_LEN + question_len + answers_len + opt_len(self.query);
 
         if total_len > MAX_MESSAGE_LEN
             || self.protocol == Protocol::Udp && total_len > self.udp_limit()
@@ -313,13 +309,7 @@ impl<'q, 'a> Reply<'q, 'a> {
     /// Truncates for UDP when needed, then appends our OPT record if the client
     /// sent one, carrying `extended_rcode`. TCP replies are never truncated.
     fn end(&self, out: &mut Vec<u8>, extended_rcode: u8) {
-        let opt_len = if self.query.edns.is_some() {
-            OPT_RECORD_LEN
-        } else {
-            0
-        };
-
-        if self.protocol == Protocol::Udp && out.len() + opt_len > self.udp_limit() {
+        if self.protocol == Protocol::Udp && out.len() + opt_len(self.query) > self.udp_limit() {
             out.truncate(HEADER_LEN + self.query.question_bytes().len());
             out[ANSWER_COUNT..HEADER_LEN].fill(0);
             let truncated_flags = u16::from_be_bytes([out[2], out[3]]) | flags::TC;
@@ -366,19 +356,36 @@ pub fn header_only(request: &Header, rcode: u8, out: &mut Vec<u8>) {
 /// the ID, flags, the question as sent, and an OPT record with the client's
 /// size and DO bit. A padded 64 KiB query shrinks to a few dozen bytes.
 pub fn compact_query(query: &Query<'_>) -> Vec<u8> {
-    let question = query.question_bytes();
-    let opt_len = if query.edns.is_some() {
-        OPT_RECORD_LEN
-    } else {
-        0
-    };
-    let mut out = Vec::with_capacity(HEADER_LEN + question.len() + opt_len);
+    with_question(query, &[query.question_bytes()])
+}
+
+/// `compact_query` with `name` asked in place of the client's name: the same type, flags and
+/// EDNS, so it is cached and coalesced like a client asking for `name` itself.
+pub fn query_for(query: &Query<'_>, name: &Name) -> Vec<u8> {
+    let question = &query.question;
+
+    with_question(
+        query,
+        &[
+            name.as_wire(),
+            &question.qtype.to_be_bytes(),
+            &question.qclass.to_be_bytes(),
+        ],
+    )
+}
+
+fn with_question(query: &Query<'_>, question: &[&[u8]]) -> Vec<u8> {
+    let question_len: usize = question.iter().map(|part| part.len()).sum();
+    let mut out = Vec::with_capacity(HEADER_LEN + question_len + opt_len(query));
 
     out.extend_from_slice(&query.id().to_be_bytes());
     out.extend_from_slice(&query.header.flags.to_be_bytes());
     out.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
     out.extend_from_slice(&u16::from(query.edns.is_some()).to_be_bytes());
-    out.extend_from_slice(question);
+
+    for part in question {
+        out.extend_from_slice(part);
+    }
 
     if let Some(edns) = query.edns {
         push_opt_record(&mut out, edns.udp_size, query.dnssec_ok(), 0);
@@ -387,30 +394,13 @@ pub fn compact_query(query: &Query<'_>) -> Vec<u8> {
     out
 }
 
-/// `compact_query` with `name` asked in place of the client's name: the same type, flags and
-/// EDNS, so it is cached and coalesced like a client asking for `name` itself.
-pub fn query_for(query: &Query<'_>, name: &Name) -> Vec<u8> {
-    let wire = name.as_wire();
-    let opt_len = if query.edns.is_some() {
+/// The bytes our OPT record adds to a message that answers or repeats `query`.
+fn opt_len(query: &Query<'_>) -> usize {
+    if query.edns.is_some() {
         OPT_RECORD_LEN
     } else {
         0
-    };
-    let mut out = Vec::with_capacity(HEADER_LEN + wire.len() + 4 + opt_len);
-
-    out.extend_from_slice(&query.id().to_be_bytes());
-    out.extend_from_slice(&query.header.flags.to_be_bytes());
-    out.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
-    out.extend_from_slice(&u16::from(query.edns.is_some()).to_be_bytes());
-    out.extend_from_slice(wire);
-    out.extend_from_slice(&query.question.qtype.to_be_bytes());
-    out.extend_from_slice(&query.question.qclass.to_be_bytes());
-
-    if let Some(edns) = query.edns {
-        push_opt_record(&mut out, edns.udp_size, query.dnssec_ok(), 0);
     }
-
-    out
 }
 
 /// The query picoguard sends upstream: ID 0 (the transport sets it), RD and CD
