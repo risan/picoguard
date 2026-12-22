@@ -1160,7 +1160,7 @@ mod tests {
     use std::time::Duration;
 
     use rustls::RootCertStore;
-    use rustls::crypto::ring::{self, cipher_suite};
+    use rustls::crypto::ring::cipher_suite;
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 
@@ -1169,6 +1169,7 @@ mod tests {
     use crate::test_dir::TestDir;
     use crate::upstream::test_dns::fake_dns;
     use crate::upstream::test_tls::{TestPki, TlsServer};
+    use crate::upstream::tls::ring_provider;
 
     #[derive(Clone, Debug)]
     struct Request {
@@ -2419,7 +2420,7 @@ mod tests {
     #[tokio::test]
     async fn https_lists_negotiate_http_1_1_and_the_certificate_is_checked() {
         let pki = TestPki::new();
-        let https = https_server(&pki, ring::default_provider()).await;
+        let https = https_server(&pki, ring_provider()).await;
         let url = format!("https://localhost:{}/list", https.server.address.port());
 
         let pumped = fetch_body(&https_downloader(&pki, true), &url, &Limits::default()).await;
@@ -2442,7 +2443,7 @@ mod tests {
     #[tokio::test]
     async fn https_to_an_ip_address_uses_the_ip_certificate() {
         let pki = TestPki::new();
-        let https = https_server(&pki, ring::default_provider()).await;
+        let https = https_server(&pki, ring_provider()).await;
         let url = format!("https://127.0.0.1:{}/list", https.server.address.port());
 
         let pumped = fetch_body(&https_downloader(&pki, true), &url, &Limits::default()).await;
@@ -2453,7 +2454,7 @@ mod tests {
     #[tokio::test]
     async fn without_aes_a_list_download_offers_chacha_first() {
         let pki = TestPki::new();
-        let https = https_server(&pki, ring::default_provider()).await;
+        let https = https_server(&pki, ring_provider()).await;
         let url = format!("https://localhost:{}/list", https.server.address.port());
 
         let pumped = fetch_body(&https_downloader(&pki, false), &url, &Limits::default()).await;
@@ -2468,7 +2469,7 @@ mod tests {
     #[tokio::test]
     async fn a_server_without_chacha_gets_the_full_list_once_and_is_remembered() {
         let pki = TestPki::new();
-        let mut provider = ring::default_provider();
+        let mut provider = ring_provider();
         provider.cipher_suites = vec![cipher_suite::TLS13_AES_128_GCM_SHA256];
         let https = https_server(&pki, provider).await;
         let url = format!("https://localhost:{}/list", https.server.address.port());

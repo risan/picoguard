@@ -1524,7 +1524,7 @@ mod tests {
     }
 
     async fn dot_echo_server(pki: &TestPki) -> TlsServer {
-        let config = pki.server_config(&["dot"], rustls::crypto::ring::default_provider());
+        let config = pki.server_config(&["dot"], tls::ring_provider());
 
         TlsServer::start(config, answer_frames).await
     }
@@ -1633,7 +1633,7 @@ mod tests {
         let pki = TestPki::new();
         let open = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&open);
-        let config = pki.server_config(&["dot"], rustls::crypto::ring::default_provider());
+        let config = pki.server_config(&["dot"], tls::ring_provider());
         let server = TlsServer::start(config, move |stream| {
             counted(Arc::clone(&counter), answer_frames(stream))
         })

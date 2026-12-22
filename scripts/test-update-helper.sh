@@ -17,7 +17,7 @@ fixtures=$work/fixtures
 cases_dir=$repo/scripts/test-update-helper
 asset=picoguard-x86_64-unknown-linux-musl
 CARGO_VOLUME=picoguard-test-cargo
-BUILD_IMAGE=rust:1.99.1-alpine
+BUILD_IMAGE=rust:1.100.1-alpine
 CONTAINERS="picoguard-test-build picoguard-test-systemd picoguard-test-openrc"
 
 die() {

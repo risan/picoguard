@@ -15,11 +15,11 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use rustls::crypto::ring;
 
 use super::doh::DNS_MESSAGE;
 use super::test_dns::{ANSWER_MARKER, answer};
 use super::test_tls::{TestPki, TlsServer};
+use super::tls::ring_provider;
 
 pub type ReplyBody = BoxBody<Bytes, Infallible>;
 type ServerStream = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
@@ -141,7 +141,7 @@ pub fn gated_response(message: Vec<u8>, first: usize) -> (Response<ReplyBody>, R
 }
 
 pub fn doh_config(pki: &TestPki) -> rustls::ServerConfig {
-    pki.server_config(&["h2"], ring::default_provider())
+    pki.server_config(&["h2"], ring_provider())
 }
 
 pub async fn doh_server(

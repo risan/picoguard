@@ -311,7 +311,7 @@ mod tests {
         respond_with_answer, serve_doh,
     };
     use crate::upstream::test_tls::{TestPki, TlsServer};
-    use crate::upstream::tls::{Alpn, Tls};
+    use crate::upstream::tls::{Alpn, Tls, ring_provider};
 
     fn upstream_for(pki: &TestPki, address: SocketAddr, limits: &LimitsConfig) -> DohUpstream {
         let tls = Arc::new(Tls::with_roots(pki.roots(), true));
@@ -929,7 +929,7 @@ mod tests {
         let pki = TestPki::new();
         let (received, bytes_seen) = tokio::sync::mpsc::unbounded_channel();
         let server = TlsServer::start(
-            pki.server_config(&[], rustls::crypto::ring::default_provider()),
+            pki.server_config(&[], ring_provider()),
             move |mut stream| {
                 let received = received.clone();
 

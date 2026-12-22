@@ -992,7 +992,6 @@ mod tests {
     mod dot {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        use rustls::crypto::ring;
         use rustls::pki_types::ServerName;
         use tokio_rustls::server::TlsStream;
 
@@ -1000,7 +999,7 @@ mod tests {
         use crate::upstream::endpoint::Remote;
         use crate::upstream::test_dns::{address_of, answer, query_for};
         use crate::upstream::test_tls::{TestPki, TlsServer};
-        use crate::upstream::tls::{Alpn, Tls};
+        use crate::upstream::tls::{Alpn, Tls, ring_provider};
 
         async fn read_query(stream: &mut TlsStream<TcpStream>) -> Option<Vec<u8>> {
             let mut length = [0u8; 2];
@@ -1022,7 +1021,7 @@ mod tests {
         }
 
         fn dot_server_config(pki: &TestPki) -> rustls::ServerConfig {
-            pki.server_config(&["dot"], ring::default_provider())
+            pki.server_config(&["dot"], ring_provider())
         }
 
         fn upstream_for(
