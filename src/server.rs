@@ -3,7 +3,7 @@
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use socket2::{Domain, Protocol as SocketProtocol, Socket, Type};
@@ -146,7 +146,7 @@ pub fn spawn(listeners: Listeners, pipeline: Arc<Pipeline>, config: &Config) {
         ));
     }
 
-    let connections = Arc::new(Semaphore::new(settings.max_connections));
+    let connections = Arc::new(Connections::new(settings.max_connections));
     for listener in listeners.tcp {
         tokio::spawn(serve_tcp(
             listener,
@@ -217,12 +217,62 @@ async fn answer_udp(
     }
 }
 
+/// The open TCP connections. One client gets at most half of them, so that a device which
+/// keeps connections open leaves some to the others.
+struct Connections {
+    /// The client of each open connection.
+    open: Mutex<Vec<IpAddr>>,
+    max: usize,
+    max_per_client: usize,
+}
+
+/// A held connection; dropping it gives the slot back.
+struct ConnectionSlot {
+    connections: Arc<Connections>,
+    client: IpAddr,
+}
+
+impl Connections {
+    fn new(max: usize) -> Connections {
+        Connections {
+            open: Mutex::new(Vec::new()),
+            max,
+            max_per_client: (max / 2).max(1),
+        }
+    }
+
+    /// A slot for `client`, or `None` when all are taken or the client holds its share.
+    fn admit(self: &Arc<Connections>, client: IpAddr) -> Option<ConnectionSlot> {
+        let mut open = self.open.lock().unwrap();
+        let held = open.iter().filter(|holder| **holder == client).count();
+        if open.len() >= self.max || held >= self.max_per_client {
+            return None;
+        }
+
+        open.push(client);
+
+        Some(ConnectionSlot {
+            connections: Arc::clone(self),
+            client,
+        })
+    }
+}
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        let mut open = self.connections.open.lock().unwrap();
+        if let Some(position) = open.iter().position(|holder| *holder == self.client) {
+            open.swap_remove(position);
+        }
+    }
+}
+
 async fn serve_tcp(
     listener: TcpListener,
     pipeline: Arc<Pipeline>,
     allowed: Arc<[Cidr]>,
     settings: Arc<TcpSettings>,
-    connections: Arc<Semaphore>,
+    connections: Arc<Connections>,
 ) {
     loop {
         let Ok((stream, peer)) = listener.accept().await else {
@@ -236,9 +286,13 @@ async fn serve_tcp(
             continue;
         }
 
-        let Ok(slot) = Arc::clone(&connections).try_acquire_owned() else {
+        let Some(slot) = connections.admit(peer.ip()) else {
             continue;
         };
+
+        // A reply is one small write, so there is nothing to gain from holding it back for
+        // more. Without the option the connection works all the same.
+        let _ = stream.set_nodelay(true);
 
         tokio::spawn(serve_connection(
             stream,
@@ -264,7 +318,7 @@ async fn serve_connection(
     client: IpAddr,
     pipeline: Arc<Pipeline>,
     settings: Arc<TcpSettings>,
-    connection_slot: OwnedSemaphorePermit,
+    connection_slot: ConnectionSlot,
 ) {
     let (read_half, write_half) = stream.into_split();
     let mut reader = BufReader::with_capacity(settings.read_buffer, read_half);
@@ -456,6 +510,28 @@ mod tests {
             port,
             ..ServerConfig::default()
         }
+    }
+
+    #[test]
+    fn one_client_gets_at_most_half_of_the_connections_and_at_least_one() {
+        let client = |number: u8| IpAddr::from([192, 168, 1, number]);
+        let connections = Arc::new(Connections::new(4));
+
+        let first = connections.admit(client(1)).unwrap();
+        let _second = connections.admit(client(1)).unwrap();
+        assert!(connections.admit(client(1)).is_none());
+
+        let _third = connections.admit(client(2)).unwrap();
+        let _fourth = connections.admit(client(3)).unwrap();
+        assert!(connections.admit(client(4)).is_none(), "all taken");
+
+        drop(first);
+        assert!(connections.admit(client(1)).is_some());
+
+        let single = Arc::new(Connections::new(1));
+        let held = single.admit(client(1));
+        assert!(held.is_some());
+        assert!(single.admit(client(2)).is_none());
     }
 
     #[tokio::test]

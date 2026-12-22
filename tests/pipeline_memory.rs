@@ -12,7 +12,7 @@ use picoguard::pipeline::Pipeline;
 use picoguard::policy::Policy;
 use picoguard::server::{self, Listeners};
 use tokio::io::AsyncWriteExt;
-use tokio::net::{TcpStream, UdpSocket};
+use tokio::net::UdpSocket;
 
 const MAX_MESSAGE: usize = 65_535;
 const OPTION_PADDING: u16 = 12;
@@ -22,6 +22,11 @@ const SETTLE: Duration = Duration::from_millis(500);
 mod counting;
 
 use counting::live;
+
+#[path = "common/loopback.rs"]
+mod loopback;
+
+use loopback::connect_from;
 
 #[global_allocator]
 static ALLOCATOR: counting::Counting = counting::Counting;
@@ -57,13 +62,14 @@ async fn padded_tcp_queries_waiting_for_a_stalled_upstream_hold_little_memory() 
     let pipeline = Pipeline::new(&config, Arc::new(Policy::new())).unwrap();
     let listeners = Listeners::bind(&config.server).unwrap();
     let tcp = listeners.tcp_addresses()[0];
-    server::spawn(listeners, pipeline, &config);
+    server::spawn(listeners, Arc::clone(&pipeline), &config);
     tokio::task::yield_now().await;
     let before = live();
 
     let mut clients = Vec::new();
     for connection in 0..CONNECTIONS {
-        let mut stream = TcpStream::connect(tcp).await.unwrap();
+        // One address may hold only half of the connections.
+        let mut stream = connect_from(1 + (connection % 2) as u8, tcp).await;
         for query in 0..QUERIES_PER_CONNECTION {
             let request = padded_query(&format!("q{query}.c{connection}.example."));
             stream
@@ -78,6 +84,10 @@ async fn padded_tcp_queries_waiting_for_a_stalled_upstream_hold_little_memory() 
 
     tokio::time::sleep(SETTLE).await;
 
+    assert_eq!(
+        pipeline.waiting_clients(),
+        CONNECTIONS * QUERIES_PER_CONNECTION
+    );
     let held = live().saturating_sub(before);
     assert!(
         held < 1024 * 1024,
