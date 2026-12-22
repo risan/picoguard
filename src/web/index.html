@@ -1197,8 +1197,9 @@ let rewrites = [];
 let chosen = new Set();
 let catalog = [];
 let catalogAt = null;
-// The list of services changes once a day at most, so a page reads it until it is there.
-let catalogDone = false;
+// The list of services changes once a day at most: once it is there, it is read again each minute.
+const CATALOG_REFRESH_MS = 60000;
+let catalogReadAt = 0;
 const timers = {};
 
 // Several changes in a row are saved once, when they stop.
@@ -1266,16 +1267,16 @@ function showSaving(saving) {
 
 // The catalog is read on the first visit of the Settings tab, not before.
 async function loadServices() {
-  if (catalogDone) {
+  if (Date.now() - catalogReadAt < CATALOG_REFRESH_MS) {
     return;
   }
 
   const v = await api("/api/services");
   const state = $("services-state");
-  catalogDone = Boolean(v.loaded_at) && !v.loading && !v.error;
+  catalogReadAt = v.loaded_at && !v.loading && !v.error ? Date.now() : 0;
   state.className = v.error ? "err" : "empty";
   state.textContent = v.loading ? "Loading the list of services\u2026"
-    : v.error ? "The list of services could not be downloaded: " + v.error
+    : v.error ? (v.unavailable.length ? "" : "The list of services could not be downloaded: ") + v.error
     : v.loaded_at ? "List of services downloaded " + when(v.loaded_at) + "." : "";
 
   if (catalogAt !== v.loaded_at || catalog.length !== v.services.length) {
@@ -2083,7 +2084,7 @@ $("service-groups").addEventListener("change", (event) => {
   edited("services");
   chosen[event.target.checked ? "add" : "delete"](event.target.value);
   showServicesCount();
-  saveSoon("services", () => saveSetting("services", [...chosen]));
+  saveSoon("services", () => saveSetting("services", [...chosen], () => { catalogReadAt = 0; }));
 });
 $("check-form").addEventListener("submit", (event) => {
   event.preventDefault();
