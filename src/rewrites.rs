@@ -36,10 +36,13 @@ const GOOGLE_SAFE: &str = "forcesafesearch.google.com";
 const BING_SAFE: &str = "strict.bing.com";
 const DUCKDUCKGO_SAFE: &str = "safe.duckduckgo.com";
 const YOUTUBE_SAFE: &str = "restrictmoderate.youtube.com";
+const ECOSIA_SAFE: &str = "strict-safe-search.ecosia.org";
+const PIXABAY_SAFE: &str = "safesearch.pixabay.com";
 /// The SafeSearch names besides Google's search domains.
-const SAFE_SEARCH: [(&str, &str); 10] = [
+const SAFE_SEARCH: [(&str, &str); 13] = [
     ("bing.com", BING_SAFE),
     ("www.bing.com", BING_SAFE),
+    ("edgeservices.bing.com", BING_SAFE),
     ("duckduckgo.com", DUCKDUCKGO_SAFE),
     ("www.duckduckgo.com", DUCKDUCKGO_SAFE),
     ("start.duckduckgo.com", DUCKDUCKGO_SAFE),
@@ -48,6 +51,8 @@ const SAFE_SEARCH: [(&str, &str); 10] = [
     ("youtubei.googleapis.com", YOUTUBE_SAFE),
     ("youtube.googleapis.com", YOUTUBE_SAFE),
     ("www.youtube-nocookie.com", YOUTUBE_SAFE),
+    ("www.ecosia.org", ECOSIA_SAFE),
+    ("pixabay.com", PIXABAY_SAFE),
 ];
 
 /// What a rewritten name answers.
@@ -175,10 +180,17 @@ impl Rewrites {
         };
         let exact = resolved(self, &self.exact);
         let wildcards = resolved(self, &self.wildcards);
-        self.safe_search_addresses = [GOOGLE_SAFE, BING_SAFE, DUCKDUCKGO_SAFE, YOUTUBE_SAFE]
-            .into_iter()
-            .filter_map(|target| Some((target, addresses_of(self, target)?)))
-            .collect();
+        self.safe_search_addresses = [
+            GOOGLE_SAFE,
+            BING_SAFE,
+            DUCKDUCKGO_SAFE,
+            YOUTUBE_SAFE,
+            ECOSIA_SAFE,
+            PIXABAY_SAFE,
+        ]
+        .into_iter()
+        .filter_map(|target| Some((target, addresses_of(self, target)?)))
+        .collect();
 
         for (table, resolved) in [(&mut self.exact, exact), (&mut self.wildcards, wildcards)] {
             for ((_, answer), owner) in table.iter_mut().zip(resolved) {
@@ -450,6 +462,7 @@ mod tests {
             ("www.google.cat", GOOGLE_SAFE),
             ("bing.com", BING_SAFE),
             ("www.bing.com", BING_SAFE),
+            ("edgeservices.bing.com", BING_SAFE),
             ("duckduckgo.com", DUCKDUCKGO_SAFE),
             ("www.duckduckgo.com", DUCKDUCKGO_SAFE),
             ("start.duckduckgo.com", DUCKDUCKGO_SAFE),
@@ -458,6 +471,8 @@ mod tests {
             ("youtubei.googleapis.com", YOUTUBE_SAFE),
             ("youtube.googleapis.com", YOUTUBE_SAFE),
             ("www.youtube-nocookie.com", YOUTUBE_SAFE),
+            ("www.ecosia.org", ECOSIA_SAFE),
+            ("pixabay.com", PIXABAY_SAFE),
         ] {
             assert_eq!(
                 rewrites.find(&name(asked), true),
@@ -510,6 +525,7 @@ mod tests {
             ("tv.lan", "box.room.lan"),
             ("*.room.lan", "10.0.0.7"),
             ("forcesafesearch.google.com", "10.0.0.8"),
+            ("safesearch.pixabay.com", "10.0.0.9"),
         ]);
 
         assert_eq!(
@@ -523,6 +539,10 @@ mod tests {
         assert_eq!(
             rewrites.find(&name("www.google.com"), true),
             Some((Found::Addresses(&[ip("10.0.0.8")]), By::SafeSearch))
+        );
+        assert_eq!(
+            rewrites.find(&name("pixabay.com"), true),
+            Some((Found::Addresses(&[ip("10.0.0.9")]), By::SafeSearch))
         );
         assert_eq!(
             rewrites.find(&name("www.bing.com"), true),
