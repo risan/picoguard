@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::config::{Config, ListConfig};
@@ -118,11 +118,6 @@ pub struct ListStatus {
 /// The most rules the status page may add.
 pub const MAX_BUTTON_RULES: usize = 500;
 
-/// The most changes that save (rules and settings) that may wait or run at once. A change
-/// runs as a task of its own, so a client that goes away does not cancel it; this bounds those
-/// tasks whatever the request rate.
-pub const MAX_PENDING_CHANGES: usize = 4;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
@@ -143,6 +138,8 @@ pub enum RuleError {
     NotADomainName,
     TooMany,
     NoSuchRule,
+    /// The change before this one is still being applied.
+    Busy,
     /// The task that applies the change ended without an answer.
     NotApplied,
     /// The change was not saved, so it is not in force either.
@@ -182,6 +179,8 @@ pub enum ListError {
     ConfigFileOnly,
     /// An add is being checked already.
     AddInFlight,
+    /// The change before this one is still being applied.
+    Busy,
     /// The list would pass the memory budget. `needs` is what it adds to the estimate, `None`
     /// when its compile stopped at the room that was `left`.
     OverBudget {
@@ -216,7 +215,7 @@ struct Replace {
     blocklists: Vec<ListConfig>,
     allowlists: Vec<ListConfig>,
     from_page: bool,
-    settings: Settings,
+    settings: Arc<Settings>,
     reply: oneshot::Sender<Result<(), ListError>>,
 }
 
@@ -260,44 +259,36 @@ enum Edit {
     Remove(String),
 }
 
-/// `rules` (in the order first added) after `edit`, or `None` when it changes nothing.
-fn edited(rules: &[ButtonRule], edit: &Edit) -> Result<Option<Vec<ButtonRule>>, RuleError> {
+/// Applies `edit` to `rules`, which stay in the order first added. False when it changes
+/// nothing.
+fn edit_rules(rules: &mut Vec<ButtonRule>, edit: Edit) -> Result<bool, RuleError> {
     match edit {
-        Edit::Add(name, action) => match rules.iter().position(|rule| rule.name == *name) {
-            Some(at) if rules[at].action == *action => Ok(None),
+        Edit::Add(name, action) => {
+            if let Some(rule) = rules.iter_mut().find(|rule| rule.name == name) {
+                let changes = rule.action != action;
+                rule.action = action;
 
-            Some(at) => {
-                let mut rules = rules.to_vec();
-                rules[at].action = *action;
-
-                Ok(Some(rules))
+                return Ok(changes);
             }
 
-            None if rules.len() >= MAX_BUTTON_RULES => Err(RuleError::TooMany),
-
-            None => {
-                let mut edited = Vec::with_capacity(rules.len() + 1);
-                edited.extend_from_slice(rules);
-                edited.push(ButtonRule {
-                    name: name.clone(),
-                    action: *action,
-                });
-
-                Ok(Some(edited))
+            if rules.len() >= MAX_BUTTON_RULES {
+                return Err(RuleError::TooMany);
             }
-        },
+
+            rules.reserve_exact(1);
+            rules.push(ButtonRule { name, action });
+        }
 
         Edit::Remove(name) => {
             let at = rules
                 .iter()
-                .position(|rule| rule.name == *name)
+                .position(|rule| rule.name == name)
                 .ok_or(RuleError::NoSuchRule)?;
-            let mut rules = rules.to_vec();
             rules.remove(at);
-
-            Ok(Some(rules))
         }
     }
+
+    Ok(true)
 }
 
 impl Assembly {
@@ -340,11 +331,11 @@ pub struct ListControl {
     statuses: Mutex<Vec<ListStatus>>,
     refresh_requested: Notify,
     policy: Arc<Policy>,
-    /// Holds the page rules; its lock comes before the admission and the assembly lock.
+    /// Holds the page rules; its change lock comes before the admission and the assembly lock.
     saved: Arc<Saved>,
     /// Held from working out the room of a compile, or of a larger cache, until the result is
     /// in force and what it replaced is freed, so two of them never count the same room
-    /// (plan D6). Every list refresh holds it too. Lock order: the settings lock, this, the
+    /// (plan D6). Every list refresh holds it too. Lock order: the change lock, this, the
     /// assembly lock.
     admission: tokio::sync::Mutex<()>,
     budget_bytes: usize,
@@ -353,7 +344,6 @@ pub struct ListControl {
     /// The cache's `max_bytes` in force.
     cache_max_bytes: AtomicUsize,
     assembly: tokio::sync::Mutex<Assembly>,
-    pending: Arc<Semaphore>,
     /// To the scheduler's task, which owns the lists.
     commands: mpsc::Sender<Replace>,
     pending_list: Mutex<Option<PendingList>>,
@@ -389,7 +379,6 @@ impl ListControl {
             services: Services::new(&file.services, Timing::default().hour),
             saved,
             assembly: tokio::sync::Mutex::new(Assembly::default()),
-            pending: Arc::new(Semaphore::new(MAX_PENDING_CHANGES)),
             commands,
             pending_list: Mutex::new(None),
             lists_on_page: AtomicBool::new(false),
@@ -420,7 +409,7 @@ impl ListControl {
         }
     }
 
-    /// The admission lock (see the field). The caller holds the settings lock or none.
+    /// The admission lock (see the field). The caller holds the change lock or none.
     pub(crate) async fn admission(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.admission.lock().await
     }
@@ -519,7 +508,7 @@ impl ListControl {
     /// the room the memory budget leaves while the lists in force are held, and the new set
     /// must fit with the others and a cache of `cache_max_bytes`, the cache of the same change
     /// (plan D8); one switched off drops its list. Nothing is in force before
-    /// `put_services_in_force`. The caller holds the settings and admission locks.
+    /// `put_services_in_force`. The caller holds the change and admission locks.
     pub(crate) async fn prepare_services(
         &self,
         old: &[String],
@@ -822,12 +811,6 @@ impl ListControl {
         self.services.state.lock().unwrap().next_check
     }
 
-    /// Calls `f` with the rules from the status page, in the order added. The rules are only
-    /// borrowed: nothing is copied out.
-    pub async fn with_button_rules<R>(&self, f: impl FnOnce(&[ButtonRule]) -> R) -> R {
-        f(&self.saved.lock().await.page_rules)
-    }
-
     /// Which list and rule decide `name` asked as `A`, with blocking on. The engine and the list
     /// positions are read under the lock every swap holds, so they always match.
     pub async fn explain(&self, name: &str) -> Option<Explained> {
@@ -885,9 +868,12 @@ impl ListControl {
     }
 
     async fn change(self: &Arc<Self>, edit: Edit) -> Result<(), RuleError> {
-        self.spawn_change(|control, answer| async move { control.apply(edit, answer).await })
-            .await
-            .unwrap_or(Err(RuleError::NotApplied))
+        self.spawn_change(
+            |control, answer| async move { control.apply(edit, answer).await },
+            RuleError::Busy,
+            RuleError::NotApplied,
+        )
+        .await
     }
 
     /// Changes the upstream and cache settings of the page: saved, then put in force.
@@ -898,11 +884,14 @@ impl ListControl {
     ) -> Result<(), ChangeError> {
         let pipeline = Arc::clone(pipeline);
 
-        self.spawn_change(|control, answer| async move {
-            settings::apply(&control, &pipeline, change, answer).await;
-        })
+        self.spawn_change(
+            |control, answer| async move {
+                settings::apply(&control, &pipeline, change, answer).await;
+            },
+            ChangeError::Busy,
+            ChangeError::NotApplied,
+        )
         .await
-        .unwrap_or(Err(ChangeError::NotApplied))
     }
 
     /// The list added last from the page, while it is checked and after.
@@ -945,21 +934,24 @@ impl ListControl {
         };
 
         let accepted = self
-            .spawn_change(|control, answer| {
-                reserved.spawned.store(true, Ordering::Relaxed);
+            .spawn_change(
+                |control, answer| {
+                    reserved.spawned.store(true, Ordering::Relaxed);
 
-                async move {
-                    let outcome = control.apply_lists(edit, Some(answer)).await;
-                    if let Some(pending) = control.pending_list.lock().unwrap().as_mut()
-                        && pending.id == id
-                        && pending.outcome.is_none()
-                    {
-                        pending.outcome = Some(outcome);
+                    async move {
+                        let outcome = control.apply_lists(edit, Some(answer)).await;
+                        if let Some(pending) = control.pending_list.lock().unwrap().as_mut()
+                            && pending.id == id
+                            && pending.outcome.is_none()
+                        {
+                            pending.outcome = Some(outcome);
+                        }
                     }
-                }
-            })
-            .await
-            .unwrap_or(Err(ListError::NotApplied));
+                },
+                ListError::Busy,
+                ListError::NotApplied,
+            )
+            .await;
         if accepted.is_ok() {
             reserved.previous = None;
         } else {
@@ -973,17 +965,20 @@ impl ListControl {
     /// A list that is turned on again, or that a reset brings back, is downloaded and admitted
     /// against the memory budget first.
     pub async fn change_lists(self: &Arc<Self>, edit: ListEdit) -> Result<(), ListError> {
-        self.spawn_change(|control, answer| async move {
-            let outcome = control.apply_lists(edit, None).await;
-            let _ = answer.send(outcome);
-        })
+        self.spawn_change(
+            |control, answer| async move {
+                let outcome = control.apply_lists(edit, None).await;
+                let _ = answer.send(outcome);
+            },
+            ListError::Busy,
+            ListError::NotApplied,
+        )
         .await
-        .unwrap_or(Err(ListError::NotApplied))
     }
 
-    /// Under the settings lock: the page's lists after `edit`, checked as a whole, then handed
-    /// to the scheduler, which admits, saves and puts them in force. `accepted` is answered as
-    /// soon as the edit is checked; the outcome is returned.
+    /// The page's lists after `edit`, checked as a whole, then handed to the scheduler, which
+    /// admits, saves and puts them in force. `accepted` is answered as soon as the edit is
+    /// checked; the outcome is returned. The caller holds the change lock.
     async fn apply_lists(
         &self,
         edit: ListEdit,
@@ -994,7 +989,7 @@ impl ListControl {
                 let _ = accepted.send(result.clone());
             }
         };
-        let mut settings = self.saved.lock().await;
+        let settings = self.saved.settings();
         let file = self.saved.file_config();
         let current = settings
             .lists
@@ -1015,11 +1010,13 @@ impl ListControl {
                 return Err(error);
             }
         };
-        let mut next = settings.clone();
-        next.lists = lists;
+        let next = Arc::new(Settings {
+            lists,
+            ..(*settings).clone()
+        });
         let checked = {
             let file = file.clone();
-            let next = next.clone();
+            let next = Arc::clone(&next);
             tokio::task::spawn_blocking(move || settings::merged(&file, &next))
                 .await
                 .unwrap_or_else(|_| Err("the check was stopped".to_string()))
@@ -1036,13 +1033,12 @@ impl ListControl {
         };
 
         answer_early(&Ok(()));
-        let lists = next.lists.clone();
         let (reply, replied) = oneshot::channel();
         let command = Replace {
             blocklists: config.lists,
             allowlists: config.allowlists,
             from_page: next.lists.is_some(),
-            settings: next,
+            settings: Arc::clone(&next),
             reply,
         };
         if self.commands.send(command).await.is_err() {
@@ -1051,83 +1047,83 @@ impl ListControl {
 
         let outcome = replied.await.unwrap_or(Err(ListError::NotApplied));
         if outcome.is_ok() {
-            settings.lists = lists;
+            self.saved.publish(next);
         }
 
         outcome
     }
 
-    /// Waiting for a permit holds nothing and can be cancelled. Once the change is spawned it
-    /// runs to its end, whether or not its caller still waits, so a change sent is applied
-    /// once and no build is ever dropped half done on the runtime thread. `None` when the
-    /// change ended without an answer.
-    async fn spawn_change<T, F>(
+    /// Runs `change` with the change lock held, one at a time. Waiting for the lock ends with
+    /// `busy` after `CHANGE_WAIT`, holds nothing and can be cancelled. Once the change is
+    /// spawned it runs to its end, whether or not its caller still waits, so a change sent is
+    /// applied once and no build is ever dropped half done on the runtime thread. `lost` is
+    /// the answer of a change that ended without one.
+    async fn spawn_change<E, F>(
         self: &Arc<Self>,
-        change: impl FnOnce(Arc<Self>, oneshot::Sender<T>) -> F,
-    ) -> Option<T>
+        change: impl FnOnce(Arc<Self>, oneshot::Sender<Result<(), E>>) -> F,
+        busy: E,
+        lost: E,
+    ) -> Result<(), E>
     where
-        T: Send + 'static,
+        E: Send + 'static,
         F: Future<Output = ()> + Send + 'static,
     {
-        let permit = Arc::clone(&self.pending).acquire_owned().await.ok()?;
+        let Some(changing) = self.saved.begin_change().await else {
+            return Err(busy);
+        };
+
         let (answer, answered) = oneshot::channel();
         let change = change(Arc::clone(self), answer);
         tokio::spawn(async move {
             change.await;
-            drop(permit);
+            drop(changing);
         });
 
-        answered.await.ok()
+        answered.await.unwrap_or(Err(lost))
     }
 
-    /// Holds the locks from the check until the replaced engine and lists are freed, so changes
-    /// never stack more than one extra copy of the page rules. The engine is built first, then
-    /// the rules are saved, and only a saved change is put in force.
+    /// The caller holds the change lock until the replaced engine and lists are freed, so
+    /// changes never stack more than one extra copy of the page rules. The engine is built
+    /// first, then the rules are saved, and only a saved change is put in force.
     async fn apply(&self, edit: Edit, answer: oneshot::Sender<Result<(), RuleError>>) {
-        let mut settings = self.saved.lock().await;
-        let rules = match edited(&settings.page_rules, &edit) {
-            Ok(Some(rules)) => rules,
+        let mut next = (*self.saved.settings()).clone();
+        match edit_rules(&mut next.page_rules, edit) {
+            Ok(true) => {}
 
-            Ok(None) => {
-                let _ = answer.send(Ok(()));
-
-                return;
-            }
-
-            Err(error) => {
-                let _ = answer.send(Err(error));
+            unchanged => {
+                let _ = answer.send(unchanged.map(|_| ()));
 
                 return;
             }
-        };
+        }
 
+        let next = Arc::new(next);
         let mut assembly = self.assembly.lock().await;
         let current = self.policy.engine();
+        let settings = Arc::clone(&next);
         // The engine goes into its `Arc` here: the struct is over a kilobyte, and returned by
         // value it would be one more copy in the task's output and in this future.
         let built = tokio::task::spawn_blocking(move || {
-            let block = page_list(&rules, Action::Block);
-            let allow = page_list(&rules, Action::Allow);
+            let block = page_list(&settings.page_rules, Action::Block);
+            let allow = page_list(&settings.page_rules, Action::Allow);
             let engine = Arc::new(current.with_pinned(
                 block.iter().cloned().collect(),
                 allow.iter().cloned().collect(),
             ));
             drop(current);
 
-            (rules, block, allow, engine)
+            (block, allow, engine)
         })
         .await;
-        let Ok((rules, block, allow, engine)) = built else {
+        let Ok((block, allow, engine)) = built else {
             let _ = answer.send(Err(RuleError::NotApplied));
 
             return;
         };
 
-        let old_rules = std::mem::replace(&mut settings.page_rules, rules);
-        if let Err(error) = self.saved.save(&settings).await {
-            let unsaved = std::mem::replace(&mut settings.page_rules, old_rules);
+        if let Err(error) = self.saved.save(&next).await {
             let _ = answer.send(Err(RuleError::NotSaved(error)));
-            drop_off_runtime((unsaved, block, allow, engine)).await;
+            drop_off_runtime((next, block, allow, engine)).await;
 
             return;
         }
@@ -1135,9 +1131,10 @@ impl ListControl {
         let old_engine = self.policy.swap_engine(engine);
         let old_block = std::mem::replace(&mut assembly.block, block);
         let old_allow = std::mem::replace(&mut assembly.allow, allow);
+        let old_settings = self.saved.publish(next);
         let _ = answer.send(Ok(()));
 
-        drop_off_runtime((old_engine, old_rules, old_block, old_allow)).await;
+        drop_off_runtime((old_engine, old_settings, old_block, old_allow)).await;
     }
 
     /// Puts the lists of a refresh in force with the page rules in force, and swaps the engine
@@ -1408,7 +1405,7 @@ impl Scheduler {
         timing: Timing,
     ) -> Result<Scheduler, String> {
         let user_rules = compile_user_rules(&config.rules, &worker).await?;
-        let from_page = saved.lock().await.lists.is_some();
+        let from_page = saved.settings().lists.is_some();
         let blocklists = config.lists.iter().map(|list| (Role::Blocklist, list));
         let allowlists = config.allowlists.iter().map(|list| (Role::Allowlist, list));
         let entries = blocklists
@@ -1439,7 +1436,7 @@ impl Scheduler {
 
         let (main, allow) = scheduler.lists_in_force(None);
         let (page_block, page_allow) = {
-            let settings = saved.lock().await;
+            let settings = saved.settings();
 
             (
                 page_list(&settings.page_rules, Action::Block),
@@ -2413,7 +2410,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn waiting_changes_are_bounded_and_cancellable() {
+    async fn one_change_runs_at_a_time_and_those_that_wait_are_cancellable() {
         let dir = TestDir::new("scheduler-waiting");
         let control = Arc::new(ListControl::new(Arc::new(Policy::new()), saved_in(&dir)));
         let held = control.assembly.lock().await;
@@ -2431,28 +2428,46 @@ mod tests {
             }
         }
 
-        assert!(Arc::strong_count(&control) <= 1 + MAX_PENDING_CHANGES);
-        assert_eq!(control.pending.available_permits(), 0);
+        // The test's own and the running change's; the others left nothing behind.
+        assert_eq!(Arc::strong_count(&control), 2);
 
         drop(held);
-        let mut in_force = 0;
-        for _ in 0..200 {
-            in_force = control.with_button_rules(<[ButtonRule]>::len).await;
-            if in_force == MAX_PENDING_CHANGES
-                && control.pending.available_permits() == MAX_PENDING_CHANGES
-            {
-                break;
-            }
-
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-
-        assert_eq!(in_force, MAX_PENDING_CHANGES);
-        assert_eq!(control.pending.available_permits(), MAX_PENDING_CHANGES);
         assert_eq!(
             control
                 .add_button_rule("later.example", Action::Block)
                 .await,
+            Ok(())
+        );
+        let names: Vec<_> = control
+            .saved
+            .settings()
+            .page_rules
+            .iter()
+            .map(|rule| rule.name.clone())
+            .collect();
+        assert_eq!(names, ["waiting-0.example", "later.example"]);
+    }
+
+    #[tokio::test]
+    async fn a_change_behind_a_slow_one_is_refused_after_two_seconds() {
+        let dir = TestDir::new("scheduler-busy");
+        let control = Arc::new(ListControl::new(Arc::new(Policy::new()), saved_in(&dir)));
+        let held = control.saved.begin_change().await.unwrap();
+        let started = Instant::now();
+
+        let (rule, lists) = tokio::join!(
+            control.add_button_rule("late.example", Action::Block),
+            control.change_lists(ListEdit::Reset)
+        );
+
+        assert_eq!(rule, Err(RuleError::Busy));
+        assert_eq!(lists, Err(ListError::Busy));
+        assert!(started.elapsed() >= Duration::from_secs(2));
+        assert!(control.saved.settings().page_rules.is_empty());
+
+        drop(held);
+        assert_eq!(
+            control.add_button_rule("late.example", Action::Block).await,
             Ok(())
         );
     }
@@ -2496,10 +2511,7 @@ mod tests {
     async fn an_add_whose_caller_leaves_before_it_starts_leaves_no_add_in_flight() {
         let dir = TestDir::new("scheduler-add-left");
         let control = Arc::new(ListControl::new(Arc::new(Policy::new()), saved_in(&dir)));
-        let held = Arc::clone(&control.pending)
-            .acquire_many_owned(MAX_PENDING_CHANGES as u32)
-            .await
-            .unwrap();
+        let held = control.saved.begin_change().await.unwrap();
         let add = || ListEdit::Add {
             role: ListRole::Block,
             name: None,
@@ -2511,7 +2523,7 @@ mod tests {
             biased;
 
             _ = control.add_list(add()) => {
-                panic!("the add started without a permit");
+                panic!("the add started without the lock");
             }
 
             () = std::future::ready(()) => {}
@@ -2540,7 +2552,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_cut_off_at_shutdown_changes_nothing_and_frees_its_permit() {
+    fn a_change_cut_off_at_shutdown_changes_nothing_and_frees_its_lock() {
         let dir = TestDir::new("scheduler-cut-off");
         let policy = Arc::new(Policy::new());
         let control = Arc::new(ListControl::new(Arc::clone(&policy), saved_in(&dir)));
@@ -2563,20 +2575,16 @@ mod tests {
             tokio::spawn(
                 async move { changer.add_button_rule("cut.example", Action::Block).await },
             );
-            while control.pending.available_permits() == MAX_PENDING_CHANGES {
+            while !control.saved.is_changing() {
                 tokio::task::yield_now().await;
             }
         });
         drop(runtime);
 
         assert_eq!(policy.view(std::time::Instant::now()).generation, 0);
-        let rules = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(control.with_button_rules(<[ButtonRule]>::len));
-        assert_eq!(rules, 0);
+        assert!(control.saved.settings().page_rules.is_empty());
         assert!(!dir.path().join(crate::settings::FILE_NAME).exists());
-        assert_eq!(control.pending.available_permits(), MAX_PENDING_CHANGES);
+        assert!(!control.saved.is_changing());
     }
 
     /// A name of `length` characters in labels of 63 and one shorter last label.

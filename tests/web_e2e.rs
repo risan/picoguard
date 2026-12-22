@@ -1428,7 +1428,7 @@ async fn seeded_site(config: Config, full: bool) -> SeededSite {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    assert!(!no_page_rules(&site).await, "the rule is seeded");
+    assert!(!no_page_rules(&site), "the rule is seeded");
     if full {
         site.updates.show(Some(offered()));
     }
@@ -1445,21 +1445,16 @@ async fn seeded_site(config: Config, full: bool) -> SeededSite {
 struct Changeable {
     paused: bool,
     settings_in_force: String,
-    page_rules_in_force: String,
     settings_file: Option<Value>,
     lists: String,
     lists_on_page: bool,
     pending_list: String,
 }
 
-async fn changeable(site: &Site) -> Changeable {
+fn changeable(site: &Site) -> Changeable {
     Changeable {
         paused: site.is_paused(),
-        settings_in_force: format!("{:?}", *site.control.saved().lock().await),
-        page_rules_in_force: site
-            .control
-            .with_button_rules(|rules| format!("{rules:?}"))
-            .await,
+        settings_in_force: format!("{:?}", site.control.saved().settings()),
         settings_file: saved_settings(site),
         lists: format!("{:?}", site.control.statuses()),
         lists_on_page: site.control.lists_on_page(),
@@ -1664,13 +1659,13 @@ const NEW_RULE_BODY: &str = "{\"name\":\"new.example\",\"action\":\"block\"}";
 const REMOVE_BODY: &str = "{\"name\":\"x.example\"}";
 
 /// True when no rule was added from the page.
-async fn no_page_rules(site: &Site) -> bool {
-    site.control.with_button_rules(<[_]>::is_empty).await
+fn no_page_rules(site: &Site) -> bool {
+    site.control.saved().settings().page_rules.is_empty()
 }
 
 async fn assert_mutations_are_rejected(site: &SeededSite, sign_in: impl Fn(Request) -> Request) {
     let cached = cache_one_answer(site).await;
-    let before = changeable(site).await;
+    let before = changeable(site);
 
     for (what, request, status) in rejected_mutations(&site.list) {
         let reply = site.send_as_is(sign_in(request)).await;
@@ -1679,7 +1674,7 @@ async fn assert_mutations_are_rejected(site: &SeededSite, sign_in: impl Fn(Reque
         assert_eq!(reply.header("set-cookie"), None, "{what} set a cookie");
         assert_nothing_was_started(site, &what);
         assert_cache_kept(site, cached, &what);
-        assert_eq!(changeable(site).await, before, "{what} changed something");
+        assert_eq!(changeable(site), before, "{what} changed something");
     }
 }
 
@@ -1843,7 +1838,7 @@ async fn without_a_password_the_log_and_every_change_are_forbidden() {
     let site = seeded_site(config, false).await;
     ask(&site.dns, "ads.example.", RecordType::A).await;
     let cached = cache_one_answer(&site).await;
-    let before = changeable(&site).await;
+    let before = changeable(&site);
 
     let log = site.send(get("/api/querylog")).await;
     assert_eq!(log.status, 403);
@@ -1876,7 +1871,7 @@ async fn without_a_password_the_log_and_every_change_are_forbidden() {
     }
 
     assert_cache_kept(&site, cached, "a forbidden change");
-    assert_eq!(changeable(&site).await, before);
+    assert_eq!(changeable(&site), before);
 }
 
 #[tokio::test]
@@ -1896,7 +1891,7 @@ async fn unsafe_mutations_are_rejected_without_a_password() {
     without_credentials(&mut config);
     let site = seeded_site(config, true).await;
     let cached = cache_one_answer(&site).await;
-    let before = changeable(&site).await;
+    let before = changeable(&site);
 
     for (what, request, _) in rejected_mutations(&site.list) {
         let target = request.path.clone();
@@ -1911,7 +1906,7 @@ async fn unsafe_mutations_are_rejected_without_a_password() {
         assert_eq!(reply.status, expected, "{what}");
         assert_nothing_was_started(&site, &what);
         assert_cache_kept(&site, cached, &what);
-        assert_eq!(changeable(&site).await, before, "{what} changed something");
+        assert_eq!(changeable(&site), before, "{what} changed something");
     }
 }
 
@@ -1991,7 +1986,7 @@ async fn a_get_of_a_mutation_names_the_method_that_works() {
 async fn with_a_password_the_page_opens_without_a_prompt_and_the_api_needs_a_sign_in() {
     let upstream = answering_upstream([9, 9, 9, 9], Duration::ZERO).await;
     let site = seeded_site(local_config(&upstream), false).await;
-    let before = changeable(&site).await;
+    let before = changeable(&site);
     let reads = [
         "/api/status",
         "/api/querylog",
@@ -2061,7 +2056,7 @@ async fn with_a_password_the_page_opens_without_a_prompt_and_the_api_needs_a_sig
         }
     }
 
-    assert_eq!(changeable(&site).await, before);
+    assert_eq!(changeable(&site), before);
 
     for path in reads {
         let reply = site.send_as_is(get(path).signed_in(ADMIN)).await;
@@ -2744,7 +2739,7 @@ async fn a_peer_outside_allow_from_gets_nothing_from_reads_or_changes() {
             .await
     );
     assert!(!site.is_paused());
-    assert!(no_page_rules(&site).await);
+    assert!(no_page_rules(&site));
     assert_nothing_was_started(&site, "a peer outside allow_from");
 }
 
@@ -3301,7 +3296,7 @@ async fn bad_names_and_bodies_are_400_and_the_501st_name_is_409() {
         assert_eq!(reply.json()["error"], "send {\"name\": \"...\"}", "{body}");
     }
 
-    assert!(no_page_rules(&site).await);
+    assert!(no_page_rules(&site));
 
     for index in 0..500 {
         site.control
@@ -3446,7 +3441,7 @@ async fn a_rule_that_cannot_be_saved_answers_503_and_changes_nothing() {
         "{}",
         reply.body
     );
-    assert!(no_page_rules(&site).await);
+    assert!(no_page_rules(&site));
     let answer = ask(&site.dns, "kept.example.", RecordType::A).await;
     assert_eq!(addresses(&answer), ["9.9.9.9"]);
 }
@@ -3485,7 +3480,7 @@ async fn a_client_that_leaves_during_a_save_leaves_the_file_and_the_rules_in_agr
     release.send(()).unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(5);
-    while no_page_rules(&site).await {
+    while no_page_rules(&site) {
         assert!(Instant::now() < deadline, "the change was dropped");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -3657,7 +3652,7 @@ async fn only_the_settings_route_takes_a_body_of_64_kib() {
 
     assert_eq!(rule.status, 413);
     assert_eq!(rule.json()["error"], "the body is limited to 1 KiB");
-    assert!(no_page_rules(&site).await);
+    assert!(no_page_rules(&site));
 }
 
 fn rewrite_body(entries: &[(&str, &str)]) -> String {
@@ -4222,6 +4217,54 @@ async fn a_list_added_from_the_page_is_checked_then_added_and_blocks() {
         saved_settings(&site).unwrap()["lists"],
         serde_json::json!([{"role": "block", "name": "Added", "url": url, "refresh_hours": 12, "enabled": true}])
     );
+}
+
+#[tokio::test]
+async fn while_a_list_downloads_the_reads_answer_at_once_and_another_change_is_refused_soon() {
+    let (site, server, _upstream) = list_site(|_| {}).await;
+    server.serve("/slow.txt", "||slow.example^\n", None);
+    server.set_delay(Duration::from_secs(4));
+    let accepted = site
+        .send(post(
+            "/api/lists/add",
+            &add_body("Slow", &server.url("/slow.txt")),
+        ))
+        .await;
+    assert_eq!(accepted.status, 202, "{}", accepted.body);
+    wait_for_requests(&server, 1).await;
+
+    let started = Instant::now();
+    let rules = site.send(get("/api/rules")).await;
+    let settings = site.send(get("/api/settings")).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the reads waited {:?} for the download",
+        started.elapsed()
+    );
+    assert_eq!((rules.status, settings.status), (200, 200));
+
+    let block = post("/api/rules", &rule_body("ads2.example", "block"));
+    let refused = site.send(block).await;
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    assert!(
+        refused
+            .body
+            .contains("another change is still being applied"),
+        "{}",
+        refused.body
+    );
+    assert!(no_page_rules(&site));
+    assert!(saved_settings(&site).is_none());
+
+    let lists = after_the_add(&site).await;
+    assert_eq!(lists["pending"]["state"], "added");
+    let block = post("/api/rules", &rule_body("ads2.example", "block"));
+    let accepted = site.send(block).await;
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
+    // Each change keeps what the other one set.
+    let saved = saved_settings(&site).unwrap();
+    assert_eq!(saved["lists"][0]["name"], "Slow");
+    assert_eq!(saved["page_rules"][0]["name"], "ads2.example");
 }
 
 #[tokio::test]
