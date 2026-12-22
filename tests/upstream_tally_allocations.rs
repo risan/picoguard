@@ -1,4 +1,4 @@
-//! Counting an exchange allocates nothing. This file has its own test binary so that the
+//! Checking a reply and counting its exchange allocate nothing. This file has its own test binary so that the
 //! counting allocator sees only this one test.
 
 // The allocator wrappers only forward to `System`, so each unsafe call upholds the
@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use picoguard::dns::wire::ResponseInfo;
 use picoguard::upstream::Tally;
 
 struct CountingAllocator;
@@ -52,13 +53,20 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 const EXCHANGES: u64 = 10_000;
 
+/// A reply for `a.b`: a CNAME to `c.b`, then its address.
+const REPLY: &[u8] = b"\x12\x34\x81\x80\0\x01\0\x02\0\0\0\0\
+    \x01a\x01b\0\0\x01\0\x01\
+    \xC0\x0C\0\x05\0\x01\0\0\0\x3C\0\x04\x01c\xC0\x0E\
+    \xC0\x21\0\x01\0\x01\0\0\0\x3C\0\x04\xC0\0\x02\x01";
+
 #[test]
-fn counting_exchanges_allocates_nothing() {
+fn checking_replies_and_counting_exchanges_allocates_nothing() {
     let tally = Mutex::new(Tally::default());
 
     COUNTING.with(|counting| counting.set(true));
     for number in 0..EXCHANGES {
         let mut tally = tally.lock().unwrap();
+        assert_eq!(ResponseInfo::rcode_of(REPLY), Ok(0));
 
         if number % 4 == 3 {
             tally.count_failure();
