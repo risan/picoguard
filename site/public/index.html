@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>picoguard: tiny DNS ad blocker for your whole network</title>
+<meta name="description" content="Block ads, trackers and malware on every device at home. picoguard is a free, open source DNS blocker that needs about 16 MB of memory. Runs on a Raspberry Pi, Proxmox or Docker.">
+<link rel="canonical" href="https://picoguard.risanb.com/">
+<meta name="theme-color" content="#9ed8f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1c33" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="picoguard">
+<meta property="og:url" content="https://picoguard.risanb.com/">
+<meta property="og:title" content="picoguard: tiny DNS ad blocker for your whole network">
+<meta property="og:description" content="Block ads, trackers and malware on every device at home, with about 16 MB of memory. Free and open source.">
+<meta property="og:image" content="https://picoguard.risanb.com/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A tiny royal guard with a microchip for a body, next to the words: Block ads on every device at home.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "name": "picoguard",
+      "url": "https://picoguard.risanb.com/"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "picoguard",
+      "description": "A DNS ad, tracker and malware blocker for the whole home network that needs about 16 MB of memory.",
+      "url": "https://picoguard.risanb.com/",
+      "image": "https://picoguard.risanb.com/og.png",
+      "screenshot": "https://picoguard.risanb.com/dashboard.webp",
+      "applicationCategory": "SecurityApplication",
+      "operatingSystem": "Linux",
+      "license": "https://github.com/risan/picoguard/blob/main/LICENSE-MIT",
+      "downloadUrl": "https://github.com/risan/picoguard/releases/latest",
+      "sameAs": ["https://github.com/risan/picoguard", "https://crates.io/crates/picoguard"],
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <a class="brand" href="/"><svg viewBox="0 0 64 64" width="34" height="34" aria-hidden="true"><use href="#guard"/></svg>picoguard</a>
+  <nav aria-label="Main">
+    <a href="#blocks">What it blocks</a>
+    <a href="#install">Install</a>
+    <a href="#questions">Questions</a>
+    <a class="button" href="https://github.com/risan/picoguard">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="pitch">
+      <h1>Block ads on every device at home</h1>
+      <p class="lead">picoguard is a tiny DNS server that stops ads, trackers and malware for your whole network. Phones, TVs and consoles are covered, with nothing to install on them.</p>
+      <div class="install" id="get">
+        <div class="tabs" role="tablist" aria-label="Where to install">
+          <button type="button" role="tab" id="t-linux" aria-controls="p-linux" aria-selected="true">Raspberry Pi or Linux</button>
+          <button type="button" role="tab" id="t-proxmox" aria-controls="p-proxmox" aria-selected="false" tabindex="-1">Proxmox</button>
+          <button type="button" role="tab" id="t-docker" aria-controls="p-docker" aria-selected="false" tabindex="-1">Docker</button>
+        </div>
+        <div role="tabpanel" id="p-linux" aria-labelledby="t-linux" class="cmd"><code>curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div>
+        <div role="tabpanel" id="p-proxmox" aria-labelledby="t-proxmox" class="cmd" hidden><code>curl -fsSL https://github.com/risan/picoguard/releases/latest/download/proxmox-lxc.sh | bash</code><button type="button" class="copy">Copy</button></div>
+        <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" class="cmd" hidden><code>git clone https://github.com/risan/picoguard &amp;&amp; cd picoguard &amp;&amp; cp dist/picoguard.docker.toml picoguard.toml &amp;&amp; docker compose up -d --build</code><button type="button" class="copy">Copy</button></div>
+      </div>
+      <p class="fine">Free and open source. <a href="#install">See the three steps</a></p>
+    </div>
+    <div class="scene" aria-hidden="true">
+      <svg class="house" viewBox="0 0 240 200" width="240" height="200">
+        <path class="chimney" d="M168 26h22v50h-22z"/>
+        <path class="wall" d="M28 84h184v116H28z"/>
+        <path class="shade" d="M150 84h62v116h-62z"/>
+        <path class="roof" d="M10 92 120 10l110 82z"/>
+        <path class="roof2" d="M120 10l110 82h-80z"/>
+        <path class="lit" d="M52 108h44v36H52zM164 108h30v36h-30z"/>
+        <path class="bars" d="M73 108h3v36h-3zM52 125h44v3H52zM164 125h30v3h-30z"/>
+        <path class="door" d="M110 130h34v70h-34z"/><circle class="knob" cx="137" cy="167" r="2.500"/>
+      </svg>
+      <div class="post"><svg viewBox="0 0 64 74" width="180" height="208"><path class="boots" d="M20 62h9v12H18v-3zM35 62h9v9l2 3H35z"/><use href="#guard" width="64" height="64"/></svg></div>
+      <div class="road"></div>
+      <div class="lane" id="lane">
+        <span class="tag" style="left:34%">wikipedia.org</span>
+        <span class="tag bad" style="left:49%">doubleclick.net</span>
+        <span class="tag" style="left:80%">github.com</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="small">
+    <h2>It leaves almost all of a 256 MB board free</h2>
+    <p class="intro">Each square is 1 MB of memory. The red ones are the DNS blocker.</p>
+    <div class="boards">
+      <figure>
+        <figcaption><strong>picoguard</strong> <span>about 16 MB, with the default lists and a full cache</span></figcaption>
+        <svg viewBox="0 0 640 40" role="img" aria-label="16 of 256 squares are filled"><rect width="640" height="40" fill="url(#free)"/><rect width="40" height="40" fill="url(#used)"/></svg>
+      </figure>
+      <figure>
+        <figcaption><strong>AdGuard Home</strong> <span>80 to 93 MB, with its one default list</span></figcaption>
+        <svg viewBox="0 0 640 40" role="img" aria-label="80 to 93 of 256 squares are filled"><rect width="640" height="40" fill="url(#free)"/><rect width="200" height="40" fill="url(#used)"/><rect x="200" width="30" height="40" fill="url(#used)" opacity=".45"/></svg>
+      </figure>
+    </div>
+    <p class="note">The AdGuard Home figure was seen in everyday use in one home, not in a controlled test. The <a href="https://github.com/risan/picoguard/blob/main/docs/benchmarks.md">benchmarks</a> explain how picoguard was measured.</p>
+  </section>
+
+  <section class="band tint" id="blocks">
+    <h2>Good blocklists from the first minute</h2>
+    <p class="intro">picoguard starts with four well-kept blocklists and refreshes them by itself. You can add your own in AdGuard, hosts, dnsmasq, RPZ or plain domain format.</p>
+    <dl class="kinds">
+      <div><dt>Ads and trackers</dt><dd>Banner networks, analytics and app telemetry, from the AdGuard DNS filter and HaGeZi Pro.</dd></div>
+      <div><dt>Malware and scams</dt><dd>Phishing pages and hosts that serve malware, from HaGeZi Threat Intelligence and URLhaus.</dd></div>
+      <div><dt>Disguised trackers</dt><dd>Some trackers borrow a name from the site you visit. picoguard also checks where that name leads.</dd></div>
+      <div><dt>Whole services</dt><dd>Turn off TikTok, YouTube or a game for the whole house with one tick. SafeSearch is one switch.</dd></div>
+    </dl>
+    <p class="versus"><b>2,606</b> names blocked with picoguard's default lists, <b>2,225</b> with the AdGuard Home default, in the same 52,137 DNS queries from a real home.</p>
+    <p class="note">DNS blocking has a limit: it cannot remove ads that come from the same address as the content. YouTube video ads are the best-known example. No DNS blocker can stop those.</p>
+  </section>
+
+  <section class="band" id="page">
+    <h2>See what your devices are up to</h2>
+    <p class="intro">The built-in status page shows the latest queries, who asked, and what was blocked. When a site breaks, find its name in the log and press Allow.</p>
+    <picture>
+      <source srcset="/dashboard-dark.webp" media="(prefers-color-scheme: dark)">
+      <img class="shot" src="/dashboard.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The picoguard dashboard: total queries, share blocked, a chart of the last 24 hours, top domains, top blocked domains and top clients.">
+    </picture>
+    <ul class="ticks">
+      <li>Pause blocking for five minutes, an hour or a day.</li>
+      <li>Search the query log, then block or allow a name in one click.</li>
+      <li>Change lists, DNS servers and local names without a restart.</li>
+      <li>Update with one click. If the new version fails, the old one comes back.</li>
+    </ul>
+  </section>
+
+  <section class="band red" id="install">
+    <h2>Three steps to a quieter network</h2>
+    <ol class="steps">
+      <li><h3>Run the installer</h3><p>Use the command <a href="#get">at the top of this page</a>. It picks the right file for your CPU, checks it, asks a few questions and starts the service.</p></li>
+      <li><h3>Point your router at it</h3><p>In the DHCP settings of your router, set the DNS server to the address the installer printed. Devices follow when they reconnect.</p></li>
+      <li><h3>Open the status page</h3><p>Go to that address on port 8080 and sign in with the password the installer printed. Blocked names show up right away.</p></li>
+    </ol>
+    <p><a class="button" href="https://github.com/risan/picoguard/blob/main/docs/install.md">Read the install guide</a></p>
+  </section>
+
+  <section class="band" id="questions">
+    <h2>Questions</h2>
+    <div class="faq">
+      <details open><summary>What hardware do I need?</summary><p>Any Linux device that stays on, with an x86_64, ARM64 or ARMv7 CPU and 256 MB of memory. A Raspberry Pi 2 or newer, an Orange Pi Zero, an old TV box with Armbian, a Proxmox container or a home server with Docker all work. The Raspberry Pi 1 and the first Zero do not.</p></details>
+      <details><summary>How is it different from Pi-hole or AdGuard Home?</summary><p>It does one job in one small program. On the same lists it makes the same decisions as AdGuard Home, checked on 13.5 million queries. It has no DHCP server, no settings per device and no parental control. If you need those, AdGuard Home is the better choice.</p></details>
+      <details><summary>Will it break websites?</summary><p>The default lists are chosen to avoid that, but no list is perfect. The query log shows what was blocked, and one click allows it again. You can also pause blocking for a few minutes to check.</p></details>
+      <details><summary>Does it see or send my browsing data?</summary><p>picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. Names that are not blocked go encrypted to the DNS servers you choose, such as Cloudflare or Quad9.</p></details>
+      <details><summary>Will it wear out my SD card?</summary><p>It writes very little: a blocklist only when it changed, and its statistics at most once an hour. You can turn off both.</p></details>
+      <details><summary>What happens when the device is off?</summary><p>Names stop resolving, so websites do not load. For a backup, run a second picoguard on another device and give your router both addresses.</p></details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p class="brand"><svg viewBox="0 0 64 64" width="44" height="44" aria-hidden="true"><use href="#guard"/></svg>picoguard</p>
+  <nav aria-label="Footer">
+    <a href="https://github.com/risan/picoguard">Source code</a>
+    <a href="https://github.com/risan/picoguard/releases">Releases</a>
+    <a href="https://github.com/risan/picoguard/blob/main/docs/configuration.md">Configuration</a>
+    <a href="https://github.com/risan/picoguard/issues">Report a problem</a>
+  </nav>
+  <p>MIT or Apache 2.0 license. Made by <a href="https://risanb.com">Risan</a>. Not connected to AdGuard or Pi-hole.</p>
+</footer>
+
+<svg width="0" height="0" class="defs" aria-hidden="true">
+  <symbol id="guard" viewBox="0 0 64 64">
+    <path fill="#f0b429" d="M6 43h9v4H6zM6 50h9v4H6zM6 57h9v4H6zM49 43h9v4h-9zM49 50h9v4h-9zM49 57h9v4h-9z"/>
+    <rect x="13" y="40" width="38" height="24" rx="4" fill="#d3262e"/>
+    <path fill="#fff" d="M13 52h38v4H13z"/>
+    <path fill="#f0b429" d="M28.500 50.500h7v7h-7z"/>
+    <path fill="#f4c49a" d="M21 26h22v10a7 7 0 0 1-7 7h-8a7 7 0 0 1-7-7z"/>
+    <path fill="none" stroke="#f0b429" stroke-width="2" d="M22 31c0 6 4 9.500 10 9.500S42 37 42 31"/>
+    <path class="hat" d="M14 30V17C14 6.500 21.500 0 32 0s18 6.500 18 17v13a3.500 3.500 0 0 1-7 0H21a3.500 3.500 0 0 1-7 0z"/>
+    <circle cx="27.500" cy="33.700" r="1.800" fill="#17181c"/><circle cx="36.500" cy="33.700" r="1.800" fill="#17181c"/>
+  </symbol>
+  <pattern id="free" width="10" height="10" patternUnits="userSpaceOnUse"><rect class="cell" x="1" y="1" width="8" height="8" rx="1"/></pattern>
+  <pattern id="used" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="8" height="8" rx="1" fill="#d3262e"/></pattern>
+</svg>
+<script src="/site.js" defer></script>
+</body>
+</html>

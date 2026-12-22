@@ -640,7 +640,7 @@ mod tests {
     fn cookie_headers(values: &[&str]) -> HeaderMap {
         let mut headers = HeaderMap::new();
         for value in values {
-            headers.append(header::COOKIE, HeaderValue::from_str(value).unwrap());
+            headers.append(header::COOKIE, HeaderValue::from_bytes(value.as_bytes()).unwrap());
         }
 
         headers
