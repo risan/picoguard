@@ -3,6 +3,11 @@
 // Pico at work. Names run from the devices to the internet. Pico swats the bad ones, they pile up
 // on the trapdoor, and the trapdoor drops them down the 0.0.0.0 shaft. Physics: Matter.js.
 (() => {
+  if (!window.Matter) {
+    document.querySelectorAll(".play, .tally").forEach((part) => { part.hidden = true; });
+    return;
+  }
+
   const { Engine, Bodies, Body, Composite } = Matter;
   const $ = (id) => document.getElementById(id);
   const scene = $("scene");
@@ -28,7 +33,7 @@
     tv: ["samsungads.com", "samsungacr.com", "alphonso.tv", "smartclip.net", "doubleclick.net"],
     phone: ["app-measurement.com", "applovin.com", "unityads.unity3d.com", "vungle.com", "chartboost.com", "adcolony.com", "supersonicads.com"],
   };
-  const FAKE = ["stats.news.example", "it's omtrdc.net"];
+  const FAKE = ["stats.news.example", "it's 2o7.net"];
   const SHOUTS = ["NOPE", "BONK", "DENIED", "NOT TODAY", "SHOO", "NO"];
   const LINES = ["Papers, please.", "Move along.", "The hat is regulation size.", "I weigh 16 MB.", "No ticket, no entry.", "That tickles."];
 
@@ -48,7 +53,7 @@
   let trapUntil = 0;
   let clock = 0;
   let nextName = 90;
-  let frame = 0;
+  let waiting = [];
   const counts = { out: 0, in: 0 };
   const pico = { x: 0, vx: 0, y: 0, vy: 0, dir: 1, swing: 0, rest: 0, spin: false, stride: 0, salute: 0, hat: 0, hatV: 0, hatY: 0, hatYV: 0 };
 
@@ -110,8 +115,7 @@
   }
 
   function addName(device, name, bad, fake) {
-    // Nothing moves while it is paused or off the screen, so nothing may appear either.
-    if (!frame || tags.length >= place.limit) {
+    if (tags.length >= place.limit) {
       return;
     }
 
@@ -149,6 +153,12 @@
     } else {
       addName(device, pick(BAD[device]), true);
     }
+  }
+
+  // Names that come out one after the other, starting after `delay` steps.
+  function addWave(devices, share, delay) {
+    waiting.push(...devices.map((device, i) => ({ at: clock + delay + i * 4, device, share })));
+    waiting.sort((a, b) => a.at - b.at);
   }
 
   function drop(tag) {
@@ -434,6 +444,11 @@
   function tick() {
     clock++;
 
+    while (waiting.length && waiting[0].at <= clock) {
+      const { device, share } = waiting.shift();
+      addRandom(device, share);
+    }
+
     if (clock >= nextName) {
       addRandom();
       nextName = clock + (place.small ? between(60, 120) : between(24, 66));
@@ -470,8 +485,10 @@
     drawPico();
   }
 
-  let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  let paused = calm.matches;
   let visible = true;
+  let frame = 0;
   let last = 0;
   let owed = 0;
 
@@ -492,14 +509,12 @@
   function update() {
     const run = !paused && visible && !document.hidden;
 
-    if (run && !scene.classList.contains("live")) {
+    if (!paused && !scene.classList.contains("live")) {
       scene.classList.add("live");
       crowd.replaceChildren();
       measure();
       say("I'm Pico. I'm on duty.");
-      ["laptop", "tv", "phone", "tv", "laptop", "phone", "laptop", "tv", "laptop"].forEach((device, i) => {
-        setTimeout(() => addRandom(device, .75), 900 + i * 130);
-      });
+      addWave(["laptop", "tv", "phone", "tv", "laptop", "phone", "laptop", "tv", "laptop"], .75, 55);
     }
 
     if (run && !frame) {
@@ -510,17 +525,17 @@
       frame = 0;
     }
 
+    // The legs, the eyes and everything that is on its way out stop and go with the names.
+    scene.getAnimations({ subtree: true }).forEach((animation) => (run ? animation.play() : animation.pause()));
+    document.documentElement.classList.toggle("halt", paused);
     $("rest").textContent = paused ? "Play the animation" : "Pause the animation";
   }
 
   document.querySelectorAll("[data-wave]").forEach((button) => button.addEventListener("click", () => {
-    const device = button.dataset.wave;
     paused = false;
     update();
-
-    for (let i = 0; i < (place.small ? 9 : 20); i++) {
-      setTimeout(() => addRandom(device, .84), i * 65);
-    }
+    addWave(Array(place.small ? 9 : 20).fill(button.dataset.wave), .84, 0);
+    scene.scrollIntoView({ block: "nearest" });
   }));
 
   $("rest").addEventListener("click", () => {
@@ -551,11 +566,14 @@
     }
   });
   addEventListener("pointermove", (event) => {
-    if (pointer) {
+    // The button can go up outside the window.
+    if (pointer && !event.buttons) {
+      pointer = null;
+    } else if (pointer) {
       Object.assign(pointer, point(event));
     }
   });
-  addEventListener("pointerup", () => { pointer = null; });
+  ["pointerup", "pointercancel", "blur"].forEach((name) => addEventListener(name, () => { pointer = null; }));
 
   $("pico").addEventListener("click", () => {
     if (scene.classList.contains("live") && !paused) {
@@ -570,8 +588,16 @@
     update();
   }).observe(scene);
   document.addEventListener("visibilitychange", update);
+  calm.addEventListener("change", () => {
+    paused = calm.matches;
+    update();
+  });
   document.fonts.ready.then(() => new ResizeObserver(() => {
-    if (scene.classList.contains("live")) {
+    // The names belong to the old layout, so a new one starts empty.
+    if (place && (place.width !== scene.clientWidth || place.floor !== scene.clientHeight - PLANK)) {
+      tags.forEach((tag) => tag.element.remove());
+      tags = [];
+      pointer = null;
       measure();
     }
   }).observe(scene));

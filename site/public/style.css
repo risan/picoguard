@@ -106,7 +106,8 @@ section[id] { scroll-margin-top: 12px; }
 #cross { display: none; }
 .pico.angry #cross { display: block; }
 .pico.angry #calm { display: none; }
-#eyes { transform-box: fill-box; transform-origin: 50% 50%; animation: blink 4.300s infinite; }
+#eyes { transform-box: fill-box; transform-origin: 50% 50%; }
+.live #eyes { animation: blink 4.300s infinite; }
 @keyframes blink { 0%, 96%, 100% { transform: none; } 98% { transform: scaleY(.1); } }
 .says { position: absolute; z-index: 4; left: 0; top: 0; padding: 9px 15px; font-weight: 700; line-height: 1.25; white-space: nowrap; color: var(--ink); background: #fff; border-radius: 12px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .says::after { content: ""; position: absolute; left: 50%; top: 100%; margin-left: -8px; border: 8px solid #0000; border-top-color: #fff; border-bottom: 0; }
@@ -187,11 +188,11 @@ figcaption b { display: block; font-size: 21px; font-weight: 800; }
 .proof > p { font-size: 21px; font-weight: 700; line-height: 1.35; }
 .proof dl { display: grid; gap: 14px; }
 .proof dt { font-weight: 600; }
-.proof dd { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+.proof dd { display: grid; grid-template-columns: minmax(0, 1fr) 5.200em 3.400em; align-items: center; gap: 12px; white-space: nowrap; }
 .proof i { height: 30px; border-radius: 0 8px 8px 0; }
 .proof b { font: 24px/1 var(--display); }
-.w1 { width: 74%; background: var(--red); }
-.w2 { width: 63.180%; background: var(--pink); }
+.w1 { background: var(--red); }
+.w2 { width: 85.380%; background: var(--pink); }
 
 /* Status page */
 .page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.700fr); gap: 36px 60px; padding: 88px var(--gutter); background: var(--blue); }
@@ -251,7 +252,8 @@ footer { padding-top: 56px; background: var(--pink); overflow: hidden; }
 .missing { display: grid; justify-items: center; align-content: center; gap: 18px; min-height: 100vh; padding: 24px; text-align: center; background: var(--pink); }
 
 @media (max-width: 1100px) {
-  .w1 { width: 60%; } .w2 { width: 51.230%; }
+  /* No shaft here: what falls through the floor is gone. */
+  .scene { clip-path: inset(-900px 0 0); }
   .under { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-top: 28px; }
   .shaft { display: none; }
   .play, .why { grid-column: 1; }
@@ -272,8 +274,7 @@ footer { padding-top: 56px; background: var(--pink); overflow: hidden; }
   .top { padding-block: 10px; }
   .top nav a:not(.button) { display: none; }
   .pitch { padding-top: 88px; }
-  /* No shaft here: what falls through the floor is gone. */
-  .scene { height: 330px; clip-path: inset(-900px 0 0); }
+  .scene { height: 330px; }
   .lid { width: 200px; margin-left: -100px; }
   .pico { width: 205px; }
   .tag { padding: 0 9px 0 34px; font-size: 12px; line-height: 28px; }
@@ -295,7 +296,6 @@ footer { padding-top: 56px; background: var(--pink); overflow: hidden; }
   .lineup h3 { font-size: 18px; margin-top: 18px; }
   .lineup h3, .lineup p { margin-inline: 14px; overflow-wrap: break-word; }
   .proof { grid-template-columns: minmax(0, 1fr); margin-top: 24px; }
-  .w1 { width: 50%; } .w2 { width: 42.690%; }
   .ask-us svg { display: none; }
   .install ol, .hardware, .faq { grid-template-columns: minmax(0, 1fr); }
   .install li { padding-left: 0; padding-top: 64px; }
@@ -309,7 +309,15 @@ footer { padding-top: 56px; background: var(--pink); overflow: hidden; }
   td::before { content: attr(data-l); flex: 0 0 126px; font-weight: 700; }
   td:nth-child(2) { border-radius: 7px; }
 }
+.halt .bed svg { animation-play-state: paused; }
+/* Without a script the tabs cannot open, so all their contents show. */
+@media (scripting: none) {
+  .tabs, .copy, .play, .tally { display: none; }
+  [role=tabpanel][hidden] { display: block; }
+  [role=tabpanel] { margin-top: 18px; }
+  [role=tabpanel]::before { content: attr(data-name); display: block; margin-bottom: 6px; font-weight: 700; }
+}
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .seen .fill, #eyes, .bed svg { animation: none; }
+  .seen .fill, .bed svg { animation: none; }
 }

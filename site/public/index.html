@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>picoguard: tiny DNS ad blocker for your whole network</title>
-<meta name="description" content="Block ads, trackers and malware on every device at home. picoguard is a free, open source DNS ad blocker for Raspberry Pi, Proxmox and Docker. It needs about 16 MB.">
+<meta name="description" content="Block ads, trackers and malware on every device at home. picoguard is a free DNS ad blocker for Raspberry Pi, Proxmox and Docker that needs about 16 MB.">
 <link rel="canonical" href="https://picoguard.risanb.com/">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="theme-color" content="#ffb9cb">
@@ -90,10 +90,18 @@
     },
     {
      "@type": "Question",
+     "name": "Can a device get around it?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Some TVs, streaming sticks and browsers use a DNS server of their own. The install guide shows how your router can catch most of them."
+     }
+    },
+    {
+     "@type": "Question",
      "name": "Do you see my browsing data?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "No. picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. Statistics are saved on the device, and you can turn that off."
+      "text": "No. picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. Statistics, with the most asked names and the busiest devices, are saved on the device. You can turn that off."
      }
     },
     {
@@ -109,7 +117,7 @@
      "name": "Will it wear out my SD card?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "It writes very little: a blocklist only when it changed, and statistics at most once an hour."
+      "text": "It writes very little. A blocklist is saved only when it changed, and statistics about once an hour and when picoguard stops."
      }
     },
     {
@@ -125,7 +133,7 @@
      "name": "How do updates work?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "The status page shows a new version, and you press Update. Releases are signed and checked. If the new version does not answer, the old one comes back."
+      "text": "If you used the Linux or Proxmox installer, press Update on the status page. The new version is checked first, and the old one comes back if the new one does not answer. With Docker, you build the image again."
      }
     },
     {
@@ -161,9 +169,9 @@
     <div class="pitch">
       <h1>One tiny guard blocks ads on every device at home</h1>
       <div class="start">
-        <p class="lead">picoguard is a free DNS ad blocker for your home network. Run it on one small device, and your phones, TVs and consoles are covered. There is nothing to install on them.</p>
+        <p class="lead">picoguard is a free DNS ad blocker for your home network. Run it on one small device and tell your router about it. Your phones, TVs and consoles then use it, with nothing to install on them.</p>
         <div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div>
-        <p class="fine">For Raspberry Pi and other Linux devices. Also for <a href="#install" data-tab="t-proxmox">Proxmox</a> and <a href="#install" data-tab="t-docker">Docker</a>.</p>
+        <p class="fine">For Raspberry Pi and other Linux devices. Also for <a href="#p-proxmox">Proxmox</a> and <a href="#p-docker">Docker</a>.</p>
       </div>
     </div>
 
@@ -212,7 +220,7 @@
     <div class="tally">
       <p><b id="n-out">0</b> blocked</p>
       <p><b id="n-in">0</b> let through</p>
-      <button type="button" id="rest" aria-pressed="false">Pause the animation</button>
+      <button type="button" id="rest">Pause the animation</button>
     </div>
     <div class="why">
       <h2>Blocked names go nowhere</h2>
@@ -232,7 +240,7 @@
         <div><dt>450,000</dt><dd>blocking rules fit in that memory, with a full cache of 10,000 answers</dd></div>
         <div><dt>About 1 s</dt><dd>from start to blocking, in our test</dd></div>
         <div><dt>3.5 MB</dt><dd>is the whole program for a 32-bit ARM board, in one file</dd></div>
-        <div><dt>Once an hour</dt><dd>at most, it saves statistics. That is kind to an SD card</dd></div>
+        <div><dt>Once an hour</dt><dd>at most, it saves statistics while it runs. That is kind to an SD card</dd></div>
       </dl>
       <p class="fine">picoguard was measured on x86_64 with three of its four default lists. AdGuard Home was seen in everyday use in one home, with its one default list. That was not a controlled test. <a href="https://github.com/risan/picoguard/blob/main/docs/benchmarks.md">Read the benchmarks</a></p>
     </div>
@@ -305,11 +313,11 @@
       <p>The status page is built in. Open it in a browser on any device at home.</p>
       <ul>
         <li><b>Fix a broken site.</b> Find the name in the log and press Allow.</li>
-        <li><b>Ask why.</b> It shows the list and the rule that blocked a name.</li>
+        <li><b>Ask why.</b> See which list and rule match a name.</li>
         <li><b>Take a break.</b> Pause blocking for five minutes, an hour or a day.</li>
         <li><b>Use your own names.</b> Reach your server at nas.lan, for example.</li>
         <li><b>Change lists and DNS servers.</b> No restart needed.</li>
-        <li><b>Update with one click.</b> If the new version fails, the old one returns.</li>
+        <li><b>Update with one click.</b> If the new version fails, the old one returns. (Not with Docker.)</li>
       </ul>
     </div>
     <div class="screens">
@@ -320,13 +328,13 @@
       </div>
       <div role="tabpanel" id="p-dash" aria-labelledby="t-dash"><img src="/dashboard.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The picoguard dashboard: total queries, share blocked, a chart of the last 24 hours, top domains, top blocked domains and top clients."></div>
       <div role="tabpanel" id="p-log" aria-labelledby="t-log" hidden><img src="/query-log.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The query log: each lookup with its time, device, domain and result, a search field, and buttons to allow or block a name."></div>
-      <div role="tabpanel" id="p-lists" aria-labelledby="t-lists" hidden><img src="/lists.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The lists page: the active blocklists with their number of rules, your own rules, and a field to check a domain."></div>
+      <div role="tabpanel" id="p-lists" aria-labelledby="t-lists" hidden><img src="/lists.webp" width="2240" height="1500" loading="lazy" decoding="async" alt="The lists page: the active blocklists with their number of rules, a form to add a list, and your own rules."></div>
     </div>
   </section>
 
   <section class="compare" id="compare">
     <h2>picoguard, AdGuard Home or Pi-hole?</h2>
-    <p class="intro">All three are good and free. picoguard is the small one: it does one job. On the same lists it makes the same decisions as AdGuard Home, checked on 13.5 million lookups.</p>
+    <p class="intro">All three are good and free. picoguard is the small one: it does one job. In a test with 16 popular lists and 13.5 million lookups, it made the same decisions as AdGuard Home. There are <a href="https://github.com/risan/picoguard/blob/main/docs/adguard-home.md#known-differences">a few known differences</a>.</p>
     <div class="scroll" tabindex="0" role="region" aria-label="Comparison table">
       <table>
         <thead><tr><td></td><th scope="col">picoguard</th><th scope="col">AdGuard Home</th><th scope="col">Pi-hole</th></tr></thead>
@@ -351,16 +359,17 @@
         <div class="tabs" role="tablist" aria-label="Where to install">
           <button type="button" role="tab" id="t-linux" aria-controls="p-linux" aria-selected="true">Linux or Raspberry Pi</button><button type="button" role="tab" id="t-proxmox" aria-controls="p-proxmox" aria-selected="false" tabindex="-1">Proxmox</button><button type="button" role="tab" id="t-docker" aria-controls="p-docker" aria-selected="false" tabindex="-1">Docker</button>
         </div>
-        <div role="tabpanel" id="p-linux" aria-labelledby="t-linux"><div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div></div>
-        <div role="tabpanel" id="p-proxmox" aria-labelledby="t-proxmox" hidden><div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/proxmox-lxc.sh | bash</code><button type="button" class="copy">Copy</button></div><p class="fine">Run it on the Proxmox host. It makes a small container.</p></div>
-        <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" hidden><div class="cmd"><code tabindex="0">git clone https://github.com/risan/picoguard &amp;&amp; cd picoguard &amp;&amp; cp dist/picoguard.docker.toml picoguard.toml &amp;&amp; docker compose run --rm --build picoguard --hash-password</code><button type="button" class="copy">Copy</button></div><p class="fine">It asks for a password for the status page. Then <a href="https://github.com/risan/picoguard#docker">put it in the config and start picoguard</a>.</p></div>
+        <div role="tabpanel" id="p-linux" aria-labelledby="t-linux" data-name="Linux or Raspberry Pi"><div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div></div>
+        <div role="tabpanel" id="p-proxmox" aria-labelledby="t-proxmox" data-name="Proxmox" hidden><div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/proxmox-lxc.sh | bash</code><button type="button" class="copy">Copy</button></div><p class="fine">Run it on the Proxmox host. It makes a small container.</p></div>
+        <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" data-name="Docker" hidden><div class="cmd"><code tabindex="0">git clone https://github.com/risan/picoguard &amp;&amp; cd picoguard &amp;&amp; cp dist/picoguard.docker.toml picoguard.toml &amp;&amp; docker compose run --rm --build picoguard --hash-password</code><button type="button" class="copy">Copy</button></div><p class="fine">It asks you to choose a password for the status page. Then <a href="https://github.com/risan/picoguard#docker">put it in the config and start picoguard</a>.</p></div>
       </li>
       <li><h3>Tell your router</h3>
-        <p>In the DHCP settings of your router, set the DNS server to the address the installer printed. Devices follow when they reconnect.</p>
+        <p>First give the device a fixed address in your router. If that address changes later, your home has no DNS. Then set it as the DNS server in the DHCP settings. Devices follow when they reconnect.</p>
+        <p><a href="https://github.com/risan/picoguard/blob/main/docs/install.md#3-point-your-network-at-picoguard">Router help, with IPv6 and a second server</a></p>
         <p class="router" aria-hidden="true"><span>DNS server</span><b>192.168.1.53</b></p>
       </li>
       <li><h3>Look at the first catch</h3>
-        <p>Open that address on port 8080 and sign in with the password the installer printed. Then watch the names come in.</p>
+        <p>Open the status page at the address the installer printed. Sign in as admin with the password it printed. With Docker, open port 8080 of that device and use the password you chose.</p>
         <p><a class="button" href="https://github.com/risan/picoguard/blob/main/docs/install.md">Read the install guide</a></p>
       </li>
     </ol>
@@ -379,11 +388,12 @@
     <div>
       <details open><summary>What hardware do I need?</summary><p>Any Linux device that stays on, with an x86_64, ARM64 or ARMv7 processor and 256 MB of memory. A Raspberry Pi 2 or newer, an Orange Pi Zero, an old TV box with Armbian, a Proxmox container or a home server all work. The Raspberry Pi 1 and the first Zero do not.</p></details>
       <details><summary>Will it break websites?</summary><p>Now and then. The default lists are chosen to avoid it, but no list is perfect. Find the name in the query log and press Allow, or pause blocking for a few minutes to check.</p></details>
-      <details><summary>Do you see my browsing data?</summary><p>No. picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. Statistics are saved on the device, and you can turn that off.</p></details>
+      <details><summary>Can a device get around it?</summary><p>Yes. Some TVs, streaming sticks and browsers use a DNS server of their own. The install guide shows how your router can catch most of them.</p></details>
+      <details><summary>Do you see my browsing data?</summary><p>No. picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. Statistics, with the most asked names and the busiest devices, are saved on the device. You can turn that off.</p></details>
       <details><summary>Who answers the names that are not blocked?</summary><p>The DNS servers you choose. The default ones are Cloudflare and Quad9, asked over an encrypted connection. They see those names, as any DNS server would.</p></details>
-      <details><summary>Will it wear out my SD card?</summary><p>It writes very little: a blocklist only when it changed, and statistics at most once an hour.</p></details>
+      <details><summary>Will it wear out my SD card?</summary><p>It writes very little. A blocklist is saved only when it changed, and statistics about once an hour and when picoguard stops.</p></details>
       <details><summary>What happens when the device is off?</summary><p>Names stop resolving, so websites do not load. For a backup, run a second picoguard on another device and give your router both addresses.</p></details>
-      <details><summary>How do updates work?</summary><p>The status page shows a new version, and you press Update. Releases are signed and checked. If the new version does not answer, the old one comes back.</p></details>
+      <details><summary>How do updates work?</summary><p>If you used the Linux or Proxmox installer, press Update on the status page. The new version is checked first, and the old one comes back if the new one does not answer. With Docker, you build the image again.</p></details>
       <details><summary>Is it really free?</summary><p>Yes. It is open source under the MIT or Apache 2.0 license. There is no paid version and no account.</p></details>
     </div>
   </section>

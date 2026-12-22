@@ -27,9 +27,21 @@ document.querySelectorAll("[role=tablist]").forEach((list) => {
   });
 });
 
-document.querySelectorAll("[data-tab]").forEach((link) => {
-  link.addEventListener("click", () => openTab(document.getElementById(link.dataset.tab)));
-});
+// A link to #p-docker opens that tab, also when it comes from another page.
+function openLinked(hash) {
+  const panel = /^#p-\w+$/.test(hash) && document.querySelector(hash);
+
+  if (panel) {
+    openTab(document.getElementById(panel.getAttribute("aria-labelledby")));
+    panel.closest("section").scrollIntoView();
+  }
+}
+
+document.querySelectorAll('a[href^="#p-"]').forEach((link) => link.addEventListener("click", (event) => {
+  event.preventDefault();
+  openLinked(link.hash);
+}));
+openLinked(location.hash);
 
 document.querySelectorAll(".copy").forEach((button) => button.addEventListener("click", async () => {
   const code = button.previousElementSibling;
