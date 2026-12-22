@@ -37,7 +37,7 @@ use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
 
 use super::compile::{
     COMPILE_PEAK_BYTES_PER_RULE, COMPILER_VERSION, CompileOptions, Compiled, NAME_OVERHEAD_BYTES,
-    SlowRuleBudget, TEXT_BYTE_COST, blocks_a_canary,
+    SlowRuleBudget, TEXT_BYTE_COST, blocks_a_canary, oldest_usable_compiler,
 };
 use super::engine::{CompiledList, FAST_KINDS, HostRules, MAX_HOST_GROUPS, PlainRules, SlowRule};
 use super::hash_set::{HashSet48, MAX_BUCKET_BITS, RESIDUAL_BYTES};
@@ -65,8 +65,8 @@ pub enum SnapshotError {
     Io(io::Error),
     BadMagic,
     BadVersion(u32),
-    /// Written by another compiler version, so its meaning may differ.
-    OldCompiler(u32),
+    /// Written by a compiler version whose output for this format may differ.
+    OtherCompiler(u32),
     Truncated,
     /// A length field above the limits of plan D12.
     TooLarge(&'static str),
@@ -92,7 +92,7 @@ impl std::fmt::Display for SnapshotError {
                 write!(formatter, "unknown snapshot file version {version}")
             }
 
-            SnapshotError::OldCompiler(version) => {
+            SnapshotError::OtherCompiler(version) => {
                 write!(formatter, "made by compiler version {version}")
             }
 
@@ -851,12 +851,16 @@ pub fn load(path: &Path, options: &CompileOptions) -> Result<Snapshot, SnapshotE
     let stored_fingerprint = decoder.u128()?;
     let content_hash = decoder.u128()?;
     let compiler_version = decoder.u32()?;
-    if compiler_version != COMPILER_VERSION {
-        return Err(SnapshotError::OldCompiler(compiler_version));
+    if compiler_version > COMPILER_VERSION {
+        return Err(SnapshotError::OtherCompiler(compiler_version));
     }
 
     let configured_format = format_from_code(decoder.u8()?)?;
     let effective_format = format_from_code(decoder.u8()?)?;
+    if compiler_version < oldest_usable_compiler(effective_format) {
+        return Err(SnapshotError::OtherCompiler(compiler_version));
+    }
+
     let meta_max_rules = decoder.u32()?;
     let meta_allow_redirects = match decoder.u8()? {
         0 => false,
@@ -1653,20 +1657,74 @@ ads.*.tracker
         assert!(matches!(rejected(&path), SnapshotError::BadChecksum));
     }
 
-    #[tokio::test]
-    async fn an_older_compiler_version_is_refused() {
+    /// A snapshot of `text` read as `format`, as compiler `version` would have written it.
+    async fn written_by(version: u32, text: &str, format: ListFormat) -> (TestDir, PathBuf) {
         let state = TestDir::new("snap");
-        let (path, mut bytes) = saved_bytes(&state, MIXED).await;
-        let at = PREAMBLE_BYTES as usize + 32;
-        bytes[at..at + 4].copy_from_slice(&(COMPILER_VERSION + 1).to_le_bytes());
-        fix_checksum(&mut bytes);
-        fs::write(&path, &bytes).unwrap();
+        let worker = CompileWorker::spawn().unwrap();
+        let mut snapshot = snapshot_of(&worker, text, format).await;
+        let meta = &mut snapshot.meta;
+        meta.compiler_version = version;
+        meta.fingerprint = fingerprint(
+            meta.content_hash,
+            meta.configured_format,
+            meta.effective_format,
+            meta.max_rules,
+            meta.allow_redirects,
+            version,
+        );
+        let path = state.path().join("old.pgs");
+        encode(&snapshot, File::create(&path).unwrap()).unwrap();
 
-        assert!(matches!(rejected(&path), SnapshotError::OldCompiler(_)));
+        (state, path)
     }
 
     #[tokio::test]
-    async fn an_older_compiler_is_named_even_when_the_rest_of_the_body_cannot_be_decoded() {
+    async fn a_snapshot_of_compiler_10_serves_only_for_the_formats_that_did_not_change() {
+        for (format, text, usable) in [
+            (ListFormat::Adblock, "||ads.example^\n", true),
+            (ListFormat::Auto, "||ads.example^\n", true),
+            (ListFormat::Rpz, "ads.example CNAME .\n", true),
+            (
+                ListFormat::Auto,
+                "# Syntax: Domains Wildcard\n*.ads.example\n",
+                false,
+            ),
+            (ListFormat::Hosts, "0.0.0.0 ads.example\n", false),
+            (ListFormat::Domains, "ads.example\n", false),
+            (ListFormat::Wildcard, "*.ads.example\n", false),
+            (ListFormat::Dnsmasq, "server=/ads.example/\n", false),
+        ] {
+            let (_state, path) = written_by(10, text, format).await;
+
+            match load(&path, &options(format)) {
+                Ok(loaded) => {
+                    assert!(usable, "{format:?} {text}");
+                    assert_eq!(loaded.meta.compiler_version, 10);
+                    assert_eq!(loaded.list.rule_count(), 1);
+                }
+
+                Err(SnapshotError::OtherCompiler(10)) => {
+                    assert!(!usable, "{format:?} {text}");
+                }
+
+                Err(error) => panic!("{format:?} {text}: {error}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_of_a_compiler_before_10_or_after_this_one_is_refused() {
+        for version in [9, COMPILER_VERSION + 1] {
+            let (_state, path) = written_by(version, MIXED, ListFormat::Adblock).await;
+
+            assert!(
+                matches!(rejected(&path), SnapshotError::OtherCompiler(found) if found == version)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn another_compiler_is_named_even_when_the_rest_of_the_body_cannot_be_decoded() {
         let state = TestDir::new("snap");
         let (path, mut bytes) = saved_bytes(&state, MIXED).await;
         let at = PREAMBLE_BYTES as usize + 32;
@@ -1676,7 +1734,7 @@ ads.*.tracker
         fix_checksum(&mut bytes);
         fs::write(&path, &bytes).unwrap();
 
-        assert!(matches!(rejected(&path), SnapshotError::OldCompiler(_)));
+        assert!(matches!(rejected(&path), SnapshotError::OtherCompiler(_)));
     }
 
     #[tokio::test]

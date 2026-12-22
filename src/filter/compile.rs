@@ -20,9 +20,29 @@ use super::snapshot::{self, Snapshot, SnapshotError};
 use crate::lists::{PIECE_QUEUE, Piece, PieceSender};
 
 /// Bump on every change to compiled output (what any list text compiles to, in the parser,
-/// the compiler or the snapshot encoding), however small: snapshots written by an older
-/// compiler are then ignored and the lists compile again (plan D14).
+/// the compiler or the snapshot encoding), however small, and raise `oldest_usable_compiler`
+/// for the formats it changes: older snapshots of those are then ignored and the lists compile
+/// again (plan D14).
 pub const COMPILER_VERSION: u32 = 11;
+
+/// The oldest compiler whose snapshot of a list read as `format` still says what this one
+/// would. Such a list keeps blocking after an update even while it cannot be downloaded.
+///
+/// With every new `COMPILER_VERSION`, raise each format whose output it changes to that
+/// version, and leave the others. A change to what the formats share (`ListBuilder`, the
+/// hashes, the snapshot body) raises all of them, and so does a doubt.
+pub(super) fn oldest_usable_compiler(format: ListFormat) -> u32 {
+    match format {
+        ListFormat::Adblock | ListFormat::Rpz => 10,
+
+        // `Auto` is never the format a list was read as.
+        ListFormat::Hosts
+        | ListFormat::Domains
+        | ListFormat::Wildcard
+        | ListFormat::Dnsmasq
+        | ListFormat::Auto => 11,
+    }
+}
 
 /// Default memory budget of the slow rules of one list. Plan section 5 leaves about 8 MB
 /// between the steady total (20 MB) and the refresh peak (28 MB). The real lists are far

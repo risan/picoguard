@@ -1134,6 +1134,28 @@ async fn age_snapshot(config: &Config, version: u32) {
     store.save(snapshot).await.unwrap();
 }
 
+/// An update must not switch blocking off while the list hosts are down: compiler 11 reads an
+/// adblock list as 10 did, so its snapshots serve until the next download.
+#[tokio::test]
+async fn an_update_boots_from_the_adblock_snapshots_of_compiler_10_without_the_network() {
+    let dir = StateDir::new();
+    let server = ListServer::start().await;
+    server.serve("/l.txt", V1, None);
+    let config = config_of(&dir, vec![url_list("update", server.url("/l.txt"))]);
+    {
+        let (mut scheduler, _) = boot(&config).await;
+        scheduler.refresh(0, &downloader()).await;
+    }
+
+    age_snapshot(&config, 10).await;
+    server.stop().await;
+    let (mut scheduler, _) = boot(&config).await;
+    assert!(blocked(&scheduler.policy(), "ads.example."));
+
+    scheduler.refresh(0, &downloader()).await;
+    assert!(blocked(&scheduler.policy(), "ads.example."));
+}
+
 /// Compiler version 2 is the one that kept `$ORIGIN .` in RPZ owners (fixed in 3). Whatever
 /// it wrote must be compiled again, whether or not the server would answer 304.
 #[tokio::test]
