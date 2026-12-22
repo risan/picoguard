@@ -1,5 +1,5 @@
 //! The status page as source: what must hold for every version of it. `web_e2e` has the test
-//! that the server sends this exact text, and `scripts/test-page.mjs` runs the page's script.
+//! that the server sends this exact text.
 
 use std::collections::BTreeSet;
 
