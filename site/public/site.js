@@ -82,6 +82,7 @@ function send() {
 
 if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
   lane.replaceChildren();
+  lane.classList.add("moving");
   send();
   setInterval(send, 2100);
 }

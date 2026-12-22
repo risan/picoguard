@@ -503,8 +503,8 @@ In the `hosts`, `domains`, `wildcard` and `dnsmasq` formats a name may end with 
 (`ads.example.com.`), and in `wildcard` and `dnsmasq` it may also start with one (`.ads.example.com`).
 
 Rules that need features picoguard does not have (`$client`, `$ctag`, `$dnsrewrite`) are parsed and
-counted, not fatal. Unknown lines are counted and logged once per list. See the README for the
-exact differences from AdGuard Home.
+counted, not fatal. Unknown lines are counted and logged once per list. See
+[Move from AdGuard Home](adguard-home.md#known-differences) for the exact differences.
 
 ### Which rule wins
 
@@ -714,6 +714,12 @@ The dashboard's chart has the buttons 24 hours, 7 days, 30 days and 90 days, eac
 others ask `/api/history` when picked and then at most once a minute. The last choice is
 remembered in the browser. The history holds hours, so no names are in it: the top lists
 stay "since the last clear" and are not per range.
+
+`GET /api/querylog?limit=50&search=phone&result=blocked` (signed-in only) returns the newest queries
+first. `limit` is 1 to 1000 (default 100). `search` keeps the queries whose domain, device name or IP
+address contains the text; upper and lower case are the same. `result` is `blocked` or `allowed`
+(everything that was not blocked). Both filters look through all the queries in memory
+(`web.query_log_entries`).
 
 Two buttons clear, both signed-in only and both asking for confirmation:
 
