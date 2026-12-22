@@ -487,8 +487,7 @@ async fn plain_site() -> (Site, common::harness::FakeUpstream) {
     (site, upstream)
 }
 
-const PAGE_CSP: &str =
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'";
+const PAGE_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'";
 
 #[tokio::test]
 async fn the_page_is_served_with_protective_headers() {
@@ -726,6 +725,45 @@ async fn the_query_log_is_newest_first_and_never_longer_than_the_ring() {
     for bad in ["abc", "-1", "", "1.5"] {
         let reply = site.send(get(&format!("/api/querylog?limit={bad}"))).await;
         assert_eq!(reply.status, 400, "limit={bad}");
+    }
+}
+
+#[tokio::test]
+async fn the_query_log_is_searched_by_name_and_client_and_filtered_by_result() {
+    let upstream = answering_upstream([9, 9, 9, 9], Duration::ZERO).await;
+    let site = site(local_config(&upstream)).await;
+    record_client(&site, "192.168.1.7", "news.example.");
+    record_client(&site, "fd00::7", "shop.example.");
+    ask(&site.dns, "ads.example.", RecordType::A).await;
+    ask(&site.dns, "news.example.", RecordType::A).await;
+
+    for (query, wanted) in [
+        ("search=NEWS", vec!["news.example", "news.example"]),
+        ("search=news&limit=1", vec!["news.example"]),
+        ("search=192.168.1.7", vec!["news.example"]),
+        ("search=fd00%3A%3A7", vec!["shop.example"]),
+        ("result=blocked", vec!["ads.example"]),
+        (
+            "result=allowed",
+            vec!["news.example", "shop.example", "news.example"],
+        ),
+        ("result=blocked&search=news", vec![]),
+        ("search=&result=&limit=1", vec!["news.example"]),
+    ] {
+        let reply = site.send(get(&format!("/api/querylog?{query}"))).await;
+        let reply = reply.json();
+        let names: Vec<&str> = reply["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["qname"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, wanted, "{query}");
+    }
+
+    for bad in ["result=maybe", "search=%zz"] {
+        let reply = site.send(get(&format!("/api/querylog?{bad}"))).await;
+        assert_eq!(reply.status, 400, "{bad}");
     }
 }
 

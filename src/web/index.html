@@ -4,23 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>picoguard</title>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
 <style>
 :root {
   color-scheme: light dark;
   --bg: #f4f5f7; --panel: #fff; --sunk: #eef0f3; --line: #e1e4e8; --line-2: #cdd1d8;
-  --text: #16181c; --muted: #5c636e; --faint: #8b919b;
+  --text: #16181c; --muted: #5c636e; --faint: #6b727d; --edge: #868d98;
   --accent: #2563eb; --accent-text: #1d4ed8; --accent-soft: #2563eb17; --on-accent: #fff;
   --bad: #d92d33; --bad-soft: #d92d3314; --ok: #16803c; --ok-soft: #16803c14; --warn: #a75a00; --warn-soft: #f59e0b24;
-  --q: #86a8ec; --b: #e5484d;
+  --q: #86a8ec; --b: #e5484d; --hat: #16181c;
   --r: 6px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0d0e10; --panel: #15161a; --sunk: #1c1e22; --line: #26282e; --line-2: #363940;
-    --text: #e8e9ec; --muted: #9a9fa8; --faint: #6c727c;
+    --text: #e8e9ec; --muted: #9a9fa8; --faint: #858b95; --edge: #6d737e;
     --accent: #2f6ee0; --accent-text: #80aaff; --accent-soft: #3b82f624; --on-accent: #fff;
     --bad: #f2666b; --bad-soft: #f2666b1f; --ok: #4cc26a; --ok-soft: #4cc26a1f; --warn: #f2b14c; --warn-soft: #f2b14c1f;
-    --q: #3f6cc4; --b: #f2666b;
+    --q: #3f6cc4; --b: #f2666b; --hat: #5b606c;
   }
 }
 * { box-sizing: border-box; }
@@ -33,7 +34,7 @@ body { margin: 0; background: var(--bg); color: var(--text); -webkit-text-size-a
 header { position: sticky; top: 0; z-index: 3; background: var(--panel); border-bottom: 1px solid var(--line); }
 .bar { display: flex; align-items: center; flex-wrap: wrap; column-gap: 20px; min-height: 52px; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 15px; }
-.brand .ico { width: 18px; height: 18px; color: var(--accent-text); }
+.brand svg { width: 28px; height: 28px; }
 .brand small { font-size: 12px; font-weight: 400; color: var(--muted); }
 nav { display: flex; align-self: stretch; overflow: auto hidden; scrollbar-width: none; }
 nav::-webkit-scrollbar { display: none; }
@@ -44,7 +45,8 @@ nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(
 .spacer { flex: 1; }
 .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 #badge { padding: 2px 8px; font-size: 12px; font-weight: 600; color: var(--warn); background: var(--warn-soft);
-  border-radius: 4px; white-space: nowrap; }
+  border: 0; border-radius: 4px; white-space: nowrap; }
+#badge:hover { text-decoration: underline; }
 #state { font-size: 12px; color: var(--bad); }
 #badge:empty, #state:empty { display: none; }
 main.wrap { padding: 16px 16px 48px; }
@@ -70,7 +72,7 @@ button { display: inline-flex; align-items: center; justify-content: center; gap
   font-weight: 500; white-space: nowrap; background: var(--panel); border: 1px solid var(--line-2);
   border-radius: 5px; cursor: pointer; }
 button:hover { background: var(--sunk); }
-button:disabled { opacity: .45; cursor: default; }
+button:disabled, button[aria-busy="true"] { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.primary:hover { filter: brightness(1.1); }
 button.ghost { background: none; border-color: transparent; color: var(--muted); }
@@ -79,18 +81,22 @@ button.danger { color: var(--bad); }
 button.danger:hover { background: var(--bad-soft); }
 button.sm { height: 24px; padding: 0 8px; font-size: 12px; }
 button.icon { width: 26px; height: 26px; padding: 0; color: var(--muted); }
-input, select { height: 30px; padding: 0 9px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 5px; }
+input, select { height: 30px; padding: 0 9px; background: var(--panel); border: 1px solid var(--edge); border-radius: 5px; }
 input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 input::placeholder { color: var(--faint); }
 input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
 input.switch { appearance: none; position: relative; flex: none; width: 30px; height: 18px; padding: 0;
-  background: var(--line-2); border: 0; border-radius: 9px; cursor: pointer; transition: background .15s; }
+  background: var(--edge); border: 0; border-radius: 9px; cursor: pointer; transition: background .15s; }
 input.switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
   background: #fff; border-radius: 50%; transition: transform .15s; }
 input.switch:checked { background: var(--accent); }
 input.switch:checked::before { transform: translateX(12px); }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .row input:not([type]), .row input[type="search"] { flex: 1 1 12rem; min-width: 0; }
+button.link { height: auto; padding: 0; color: inherit; font-weight: 400; text-align: left; white-space: normal;
+  overflow-wrap: anywhere; background: none; border: 0; border-radius: 2px; }
+button.link:hover { color: var(--accent-text); text-decoration: underline; }
+.bars button.link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .field { display: grid; gap: 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .field input, .field select { width: 100%; }
 .fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); margin-bottom: 12px; }
@@ -132,7 +138,7 @@ td.name, td.who { overflow-wrap: anywhere; }
 #pause-form input { width: 5.5rem; }
 #pause-error { flex-basis: 100%; font-size: 12px; color: var(--bad); text-align: right; }
 #resume { display: none; }
-.paused #resume { display: inline-block; }
+.paused #resume { display: inline-flex; }
 #update { grid-column: 1 / -1; border-color: var(--accent); background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel); }
 #update h2 { font-size: 15px; }
 #update-notes, #install-state, #settings-file { overflow-wrap: anywhere; }
@@ -167,10 +173,9 @@ td.name, td.who { overflow-wrap: anywhere; }
 #queries td.who { white-space: normal; }
 #queries td { padding-top: 5px; padding-bottom: 5px; }
 #queries td:last-child { text-align: right; }
+.filters { margin-bottom: 12px; }
+#log-more { margin-top: 12px; }
 #queries tr:hover td { background: var(--sunk); }
-@media (hover: hover) {
-  #queries tr:not(:hover):not(:focus-within) td:last-child button { opacity: 0; }
-}
 #stats-card .fields { max-width: 16rem; }
 #bootstrap-field { max-width: 36rem; }
 #list-table td { white-space: nowrap; }
@@ -213,7 +218,7 @@ td.name, td.who { overflow-wrap: anywhere; }
 #toast { position: fixed; left: 50%; bottom: 20px; z-index: 5; max-width: min(92vw, 34rem); padding: 9px 14px;
   font-size: 13px; color: var(--panel); background: var(--text); border-radius: 6px; transform: translateX(-50%);
   box-shadow: 0 6px 24px #0000003d; }
-#toast.bad { color: #fff; background: var(--bad); }
+#toast.bad { color: #fff; background: #c4262c; }
 .signed-out nav, .signed-out [data-panel], .signed-out #logout { display: none; }
 #login { max-width: 22rem; margin: 48px auto; padding: 22px; }
 #login h2 { margin-bottom: 14px; font-size: 16px; }
@@ -238,6 +243,27 @@ td.name, td.who { overflow-wrap: anywhere; }
   #queries td.name { flex: 1 1 0; min-width: 0; order: -3; font-size: 13px; color: var(--text); }
   #queries td:nth-child(5) { order: -2; }
   #queries td:last-child { margin-left: auto; }
+  #list-table table, #list-table tbody { display: block; }
+  #list-table tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  #list-table tr:last-child { border: 0; }
+  #list-table tr:first-child, #list-table td:empty { display: none; }
+  #list-table td { padding: 0; border: 0; color: var(--muted); }
+  #list-table td.name { flex: 1 0 calc(100% - 110px); min-width: 0; color: var(--text); order: -2; }
+  #list-table td.switch-cell { order: -1; }
+  #list-table td.err { flex-basis: 100%; color: var(--bad); }
+  #list-table td:last-child { margin-left: auto; }
+}
+@media (pointer: coarse) {
+  button, input, select, button.sm { height: 40px; }
+  button.icon { width: 40px; height: 40px; }
+  button.link, nav button { height: auto; }
+  .seg button { height: 36px; }
+  input, select { font-size: 16px; }
+  input.switch { width: 44px; height: 26px; border-radius: 13px; }
+  input.switch::before { width: 22px; height: 22px; }
+  input.switch:checked::before { transform: translateX(18px); }
+  input[type="checkbox"]:not(.switch) { width: 20px; height: 20px; }
+  #service-groups label { padding: 8px 0; }
 }
 @media (min-width: 900px) {
   .split { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
@@ -247,15 +273,15 @@ td.name, td.who { overflow-wrap: anywhere; }
 <body class="signed-out">
 <header>
   <div class="wrap bar">
-    <div class="brand"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/></svg>picoguard <small id="version"></small></div>
-    <nav role="tablist">
+    <div class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#f0b429" d="M6 43h9v4H6zM6 50h9v4H6zM6 57h9v4H6zM49 43h9v4h-9zM49 50h9v4h-9zM49 57h9v4h-9z"/><rect x="13" y="40" width="38" height="24" rx="4" fill="#d3262e"/><path fill="#fff" d="M13 52h38v4H13z"/><path fill="#f0b429" d="M28.500 50.500h7v7h-7z"/><path fill="#f4c49a" d="M21 26h22v10a7 7 0 0 1-7 7h-8a7 7 0 0 1-7-7z"/><path fill="none" stroke="#f0b429" stroke-width="2" d="M22 31c0 6 4 9.500 10 9.500S42 37 42 31"/><path fill="var(--hat)" d="M14 30V17C14 6.500 21.500 0 32 0s18 6.500 18 17v13a3.500 3.500 0 0 1-7 0H21a3.500 3.500 0 0 1-7 0z"/><circle cx="27.500" cy="33.700" r="1.800"/><circle cx="36.500" cy="33.700" r="1.800"/></svg>picoguard <small id="version"></small></div>
+    <nav role="tablist" aria-label="Sections">
       <button role="tab" id="tab-dashboard" data-tab="dashboard" aria-controls="panel-dashboard" aria-selected="true">Dashboard</button>
       <button role="tab" id="tab-log" data-tab="log" aria-controls="panel-log" aria-selected="false">Query log</button>
       <button role="tab" id="tab-lists" data-tab="lists" aria-controls="panel-lists" aria-selected="false">Lists</button>
       <button role="tab" id="tab-settings" data-tab="settings" aria-controls="panel-settings" aria-selected="false">Settings</button>
     </nav>
     <span class="spacer"></span>
-    <span id="badge" title="Blocking is paused"></span>
+    <button id="badge" title="Resume blocking"></button>
     <span id="state" role="status"></span>
     <button id="logout" class="ghost" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/></svg>Sign out</button>
   </div>
@@ -269,7 +295,7 @@ td.name, td.who { overflow-wrap: anywhere; }
       <label class="field">Password <input id="login-password" type="password" autocomplete="current-password" required></label>
       <button class="primary">Sign in</button>
     </form>
-    <p id="login-note" class="err"></p>
+    <p id="login-note" class="err" role="alert"></p>
   </section>
 
   <div class="grid" role="tabpanel" id="panel-dashboard" data-panel="dashboard" aria-labelledby="tab-dashboard">
@@ -310,7 +336,7 @@ td.name, td.who { overflow-wrap: anywhere; }
         </form>
         <button id="resume" class="primary">Resume blocking</button>
       </div>
-      <span id="pause-error" hidden></span>
+      <span id="pause-error" role="alert" hidden></span>
     </section>
 
     <section class="wide">
@@ -335,7 +361,7 @@ td.name, td.who { overflow-wrap: anywhere; }
         <span id="chart-readout"></span>
         <span class="legend"><span><i></i>Queries</span><span><i class="b"></i>Blocked</span></span>
       </div>
-      <svg id="chart" width="100%" height="150"></svg>
+      <svg id="chart" width="100%" height="150" role="img"></svg>
     </section>
 
     <div id="tops" class="grid wide bars">
@@ -361,10 +387,19 @@ td.name, td.who { overflow-wrap: anywhere; }
   <div class="grid" role="tabpanel" id="panel-log" data-panel="log" aria-labelledby="tab-log" hidden>
     <section class="wide">
       <div class="head">
-        <h2>Query log</h2><span class="meta">The last 50 queries, newest first. Kept in memory only.</span>
+        <h2>Query log</h2><span class="meta" id="log-state"></span>
         <div class="tools"><button id="clear-log" class="danger">Clear query log</button></div>
       </div>
+      <div class="row filters">
+        <input id="log-search" type="search" autocapitalize="none" spellcheck="false" placeholder="Search a domain, device or IP address" aria-label="Search the query log">
+        <span id="log-results" class="seg">
+          <button data-result="" aria-pressed="true">All</button>
+          <button data-result="blocked" aria-pressed="false">Blocked</button>
+          <button data-result="allowed" aria-pressed="false">Not blocked</button>
+        </span>
+      </div>
       <div class="scroll" id="queries"></div>
+      <button id="log-more" hidden>Show more</button>
     </section>
   </div>
 
@@ -379,7 +414,6 @@ td.name, td.who { overflow-wrap: anywhere; }
       </div>
       <p id="list-memory" class="memory"></p>
       <div class="scroll" id="list-table"></div>
-      <p id="refresh-note" class="empty"></p>
     </section>
 
     <section id="list-add" class="wide">
@@ -394,15 +428,20 @@ td.name, td.who { overflow-wrap: anywhere; }
         </div>
         <div class="row">
           <button class="primary">Add list</button>
-          <span id="list-add-note"></span>
+          <span id="list-add-note" role="status"></span>
         </div>
       </form>
     </section>
 
     <section id="rules" class="wide">
       <div class="head"><h2>Your rules</h2><span id="rule-count" class="meta"></span></div>
-      <p class="desc">Single domains you blocked or allowed with the Block and Allow buttons in the query log. They win over every list.</p>
-      <p id="rules-note" class="err" hidden></p>
+      <p class="desc">Block or allow a domain and everything under it. Your rules win over every list.</p>
+      <form id="rule-form" class="row filters">
+        <input id="rule-name" autocapitalize="none" spellcheck="false" placeholder="ads.example.org" aria-label="Domain to block or allow">
+        <button value="block" class="primary">Block</button>
+        <button value="allow">Allow</button>
+      </form>
+      <p id="rules-note" class="err" role="alert" hidden></p>
       <div class="scroll" id="rule-table"></div>
       <div id="config-rules"></div>
     </section>
@@ -414,14 +453,14 @@ td.name, td.who { overflow-wrap: anywhere; }
         <input id="check-name" autocapitalize="none" placeholder="example.org" aria-label="Domain to check">
         <button class="primary">Check</button>
       </form>
-      <dl id="check-result"></dl>
+      <dl id="check-result" aria-live="polite"></dl>
     </section>
   </div>
 
   <div class="grid" role="tabpanel" id="panel-settings" data-panel="settings" aria-labelledby="tab-settings" hidden>
     <div id="settings-top" class="wide">
       <p id="settings-file"></p>
-      <p id="settings-note" class="err" hidden></p>
+      <p id="settings-note" class="err" role="alert" hidden></p>
       <p id="settings-memory" class="memory"></p>
     </div>
 
@@ -439,7 +478,7 @@ td.name, td.who { overflow-wrap: anywhere; }
       <div class="fields" id="bootstrap-field">
         <label class="field">Bootstrap: plain IP addresses that look up the names in the addresses above <input id="bootstrap" autocapitalize="none" placeholder="9.9.9.9, 1.1.1.1"></label>
       </div>
-      <p id="upstream-note" class="err" hidden></p>
+      <p id="upstream-note" class="err" role="alert" hidden></p>
     </section>
 
     <section id="rewrites-card" class="wide">
@@ -454,7 +493,7 @@ td.name, td.who { overflow-wrap: anywhere; }
         <input id="rewrite-answer" autocapitalize="none" placeholder="Answer: 192.168.1.10 or another name" aria-label="Answer">
         <button>Add rewrite</button>
       </form>
-      <p id="rewrites-note" class="err" hidden></p>
+      <p id="rewrites-note" class="err" role="alert" hidden></p>
     </section>
 
     <section id="services-card" class="wide">
@@ -468,7 +507,7 @@ td.name, td.who { overflow-wrap: anywhere; }
       <p class="desc">Tick a service to block every domain it uses, on every device. Off while blocking is paused. The list of services comes from AdGuard.</p>
       <div id="service-groups"></div>
       <p id="services-state" class="empty"></p>
-      <p id="services-note" class="err" hidden></p>
+      <p id="services-note" class="err" role="alert" hidden></p>
     </section>
 
     <section id="safe-search-card" class="wide">
@@ -478,7 +517,7 @@ td.name, td.who { overflow-wrap: anywhere; }
       </div>
       <label class="toggle"><input id="safe-search" class="switch" type="checkbox">
         <span>Force SafeSearch <small>Google, Bing and DuckDuckGo show only safe results, and YouTube uses Restricted Mode. Off while blocking is paused.</small></span></label>
-      <p id="safe_search-note" class="err" hidden></p>
+      <p id="safe_search-note" class="err" role="alert" hidden></p>
     </section>
 
     <section id="cache-card" class="wide">
@@ -495,7 +534,7 @@ td.name, td.who { overflow-wrap: anywhere; }
       </div>
       <label class="toggle"><input id="c-optimistic" class="switch" type="checkbox">
         <span>Answer from expired entries <small>Answers at once with the old address while it is looked up again. Faster, rarely out of date.</small></span></label>
-      <p id="cache-note" class="err" hidden></p>
+      <p id="cache-note" class="err" role="alert" hidden></p>
     </section>
 
     <section id="stats-card" class="wide">
@@ -507,7 +546,7 @@ td.name, td.who { overflow-wrap: anywhere; }
         <label class="field">Keep the chart history for <select id="retention"><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
       </div>
       <p id="stats-saving" class="desc"></p>
-      <p id="stats-note" class="err" hidden></p>
+      <p id="stats-note" class="err" role="alert" hidden></p>
       <div class="danger-zone">
         <p>Set all counters, the chart, the top lists and the upstream numbers back to zero.</p>
         <button id="stats-clear" class="danger">Clear statistics</button>
@@ -546,7 +585,10 @@ let latestVersion = null;
 // Set while this page watches an install, so only that page hears how it ended.
 let watchingInstall = false;
 const RANGE_KEY = "picoguard.range";
+const UPDATED_KEY = "picoguard.updated";
 const HISTORY_REFRESH_MS = 60000;
+const READ_TIMEOUT_MS = 10000;
+const TYPING_MS = 600;
 // Where the date labels of a day chart go: every this many bars.
 const LABEL_STEP = { 1: 4, 7: 1, 30: 6, 90: 15 };
 let chartData = [];
@@ -563,6 +605,15 @@ let authBusy = false;
 let signedIn = false;
 let toastTimer = 0;
 let upstreamOrder = [];
+// The version this page was served by: a newer server gets its own page.
+let pageVersion = null;
+const LOG_PAGE = 50;
+const LOG_MOST = 1000;
+let logLimit = LOG_PAGE;
+let logResult = "";
+let logTimer = 0;
+// The button a request started from does nothing more until the answer is here.
+let pressed = null;
 
 // Names and errors come from the network: only ever set as text.
 function el(tag, text, className) {
@@ -577,6 +628,23 @@ function el(tag, text, className) {
   }
 
   return node;
+}
+
+// Puts new nodes in a container that is drawn again on every poll, and gives the keyboard focus
+// back to the control that had it.
+function redraw(id, ...nodes) {
+  const box = $(id);
+  const key = (node) => ["act", "name", "role", "source"].map((k) => node.dataset[k]).join("|");
+  const focused = box.contains(document.activeElement) ? key(document.activeElement) : null;
+  box.replaceChildren(...nodes);
+
+  if (focused) {
+    const again = [...box.querySelectorAll("[data-act]")].find((node) => key(node) === focused);
+
+    if (again) {
+      again.focus({ preventScroll: true });
+    }
+  }
 }
 
 function table(head, rows) {
@@ -625,6 +693,18 @@ function who(name, ip) {
   return td;
 }
 
+// The same cell as a button that shows its queries in the log.
+function searchCell(name, ip) {
+  const td = who(name, ip);
+  const button = el("button", undefined, "link");
+  button.title = "Show " + (name || ip) + " in the query log";
+  button.dataset.search = ip;
+  button.append(...td.childNodes);
+  td.append(button);
+
+  return td;
+}
+
 function duration(seconds) {
   if (seconds === null || seconds === undefined) {
     return "never";
@@ -646,8 +726,14 @@ function duration(seconds) {
 }
 
 function when(seconds) {
-  return new Date(seconds * 1000).toLocaleString(undefined,
-    { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const date = new Date(seconds * 1000);
+  const options = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+
+  if (date.getFullYear() !== new Date().getFullYear()) {
+    options.year = "numeric";
+  }
+
+  return date.toLocaleString(undefined, options);
 }
 
 function count(n) {
@@ -679,7 +765,14 @@ async function api(path, body) {
     options.body = JSON.stringify(body);
   }
 
-  const response = await fetch(path, options);
+  // A change can take minutes (a list is downloaded first), so only reads give up.
+  if (body === undefined) {
+    options.signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+  }
+
+  const response = await fetch(path, options).catch(() => {
+    throw new Error("no answer from picoguard");
+  });
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
@@ -699,6 +792,7 @@ function showLogin(note) {
   $("logout").hidden = true;
   $("login-note").textContent = note;
   $("state").textContent = "";
+  $("login-user").focus();
 }
 
 function sessionEnded() {
@@ -715,7 +809,10 @@ function setBusy(busy) {
 function showTab() {
   const tabs = [...document.querySelectorAll("[data-tab]")];
   const open = tabs.find((tab) => tab.dataset.tab === location.hash.slice(1) && !tab.hidden) || tabs[0];
-  tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab === open)));
+  tabs.forEach((tab) => {
+    tab.setAttribute("aria-selected", String(tab === open));
+    tab.tabIndex = tab === open ? 0 : -1;
+  });
   document.querySelectorAll("[data-panel]").forEach((panel) => {
     panel.hidden = panel.dataset.panel !== open.dataset.tab;
   });
@@ -754,22 +851,27 @@ function svg(tag, attributes, text) {
   return node;
 }
 
-function storedRange() {
+// Private mode or blocked storage only means that nothing is remembered.
+function recall(storage, key) {
   try {
-    const days = Number(localStorage.getItem(RANGE_KEY));
-
-    return LABEL_STEP[days] ? days : 1;
+    return window[storage].getItem(key);
   } catch (error) {
-    return 1;
+    return null;
   }
 }
 
-function rememberRange() {
+function remember(storage, key, value) {
   try {
-    localStorage.setItem(RANGE_KEY, String(range));
+    window[storage].setItem(key, value);
   } catch (error) {
-    // Private mode or blocked storage: the range is kept until the page closes.
+    // As above.
   }
+}
+
+function storedRange() {
+  const days = Number(recall("localStorage", RANGE_KEY));
+
+  return LABEL_STEP[days] ? days : 1;
 }
 
 // The range asked for, or the longest one the retention keeps.
@@ -781,8 +883,10 @@ function hourOf(bucket) {
   return new Date(bucket.start * 1000).getHours();
 }
 
+// Read at noon: the server counts days with today's offset, so after a clock change an older day
+// starts at 23:00 of the day before.
 function dayOf(bucket, options) {
-  return new Date(bucket.start * 1000).toLocaleDateString(undefined, options);
+  return new Date((bucket.start + 43200) * 1000).toLocaleDateString(undefined, options);
 }
 
 function chooseBucket(i) {
@@ -812,6 +916,7 @@ function showChart(buckets) {
   const blocked = buckets.reduce((sum, b) => sum + b.blocked, 0);
   $("chart-totals").textContent = buckets.length ? count(total) + " queries, "
     + count(blocked) + " blocked (" + (total ? blocked / total * 100 : 0).toFixed(1) + " %)" : "";
+  $("chart").setAttribute("aria-label", $("chart-title").textContent + ": " + $("chart-totals").textContent);
 
   if (!buckets.length) {
     $("chart").replaceChildren();
@@ -899,7 +1004,9 @@ async function loadHistory(force) {
       }
     }
   } finally {
-    historyLoading = 0;
+    if (historyLoading === days) {
+      historyLoading = 0;
+    }
   }
 }
 
@@ -919,7 +1026,7 @@ function showTop(id, top, name) {
       cell.title = "Estimated: may be too high by up to " + e.max_error;
     }
 
-    const key = who(e.name, e.key);
+    const key = searchCell(e.name, e.key);
     key.classList.add("name");
     key.style.setProperty("--share", e.count / shown[0].count * 100 + "%");
     const tr = el("tr");
@@ -927,7 +1034,7 @@ function showTop(id, top, name) {
 
     return tr;
   });
-  $(id).replaceChildren(rows.length ? table([name, ["Queries", "num"]], rows) : el("p", "Nothing yet.", "empty"));
+  redraw(id, rows.length ? table([name, ["Queries", "num"]], rows) : el("p", "Nothing yet.", "empty"));
 }
 
 // A button that a delegated listener reads by its data-act and data-name.
@@ -950,13 +1057,59 @@ function serverName(i) {
   return server ? server.label.replace(/^[a-z]+:\/\//, "").replace(/[/#].*$/, "") : "#" + i;
 }
 
+// New queries push the rows down, so the table waits while someone points at it, selects text in
+// it or uses it with the keyboard: a click must not land on another domain.
+function logInUse() {
+  const box = $("queries");
+  const selection = getSelection();
+
+  return box.matches(":hover") && matchMedia("(hover: hover)").matches || box.querySelector(":focus-visible")
+    || !selection.isCollapsed && box.contains(selection.anchorNode);
+}
+
+function logPath() {
+  return "/api/querylog?limit=" + logLimit + "&result=" + logResult
+    + "&search=" + encodeURIComponent($("log-search").value.trim());
+}
+
+// A new search, filter or length is drawn at once, whatever the pointer does.
+async function loadLog(forced) {
+  if (!forced && logInUse()) {
+    $("log-state").textContent = "Waiting while you use the list";
+
+    return;
+  }
+
+  const path = logPath();
+  const data = await api(path);
+
+  if (path === logPath() && (forced || !logInUse())) {
+    showQueries(data.entries);
+  }
+}
+
+function reloadLog() {
+  loadLog(true).catch((error) => error.status === 401 ? sessionEnded() : toast(error.message, true));
+}
+
+function searchLog(text) {
+  $("log-search").value = text;
+  logLimit = LOG_PAGE;
+  location.hash = "log";
+  reloadLog();
+}
+
 function showQueries(entries) {
+  const filtered = logResult || $("log-search").value.trim();
+  $("log-state").textContent = (filtered ? "Matches in the last 1,000 queries" : "Newest first")
+    + ". Kept in memory only.";
+  $("log-more").hidden = entries.length < logLimit || logLimit >= LOG_MOST;
   const rows = entries.map((e) => {
     const time = new Date(e.time * 1000).toLocaleTimeString();
     const result = RESULTS[e.result] || e.result;
     const ms = e.latency_us < 1000 ? "<1" : Math.round(e.latency_us / 1000);
     const blocked = e.result === "blocked_request" || e.result === "blocked_response";
-    const tr = row([[time], who(e.name, e.client), [e.qname, "name"], [QTYPES[e.qtype] || e.qtype],
+    const tr = row([[time], searchCell(e.name, e.client), [e.qname, "name"], [QTYPES[e.qtype] || e.qtype],
       [result, "", "r-" + e.result], [serverName(e.upstream)], [ms + " ms", "num"]]);
     const buttons = el("td");
     buttons.append(blocked ? actButton("Allow", "allow", e.qname) : actButton("Block", "block", e.qname),
@@ -965,9 +1118,9 @@ function showQueries(entries) {
 
     return tr;
   });
-  $("queries").replaceChildren(rows.length
+  redraw("queries", rows.length
     ? table(["Time", "Client", "Domain", "Type", "Result", "Server", ["Took", "num"], ""], rows)
-    : el("p", "No queries yet.", "empty"));
+    : el("p", filtered ? "No query matches." : "No queries yet.", "empty"));
 }
 
 function showRules(data) {
@@ -980,7 +1133,7 @@ function showRules(data) {
 
     return tr;
   });
-  $("rule-table").replaceChildren(rows.length
+  redraw("rule-table", rows.length
     ? table(["Domain", "Rule", ""], rows)
     : el("p", "No rules yet.", "empty"));
   $("config-rules").replaceChildren(el("h3", "From the config file (change them there)"),
@@ -1025,8 +1178,15 @@ function showMemory(m) {
   });
 }
 
-// A card being edited is left alone by the refresh until its change is saved.
+// A card is left alone by the refresh while it is edited (true) and until that is saved ("saving").
 const editing = { upstream: false, cache: false, rewrites: false, safe_search: false, services: false, stats: false };
+// Counts the edits of a card, so the answer to a save does not undo what was typed since.
+const edits = { upstream: 0, cache: 0, rewrites: 0, safe_search: 0, services: 0, stats: 0 };
+
+function edited(key) {
+  editing[key] = true;
+  edits[key]++;
+}
 const CACHE_FIELDS = [["c-entries", "max_entries", 1], ["c-kib", "max_bytes", 1024],
   ["c-min", "min_ttl", 1], ["c-max", "max_ttl", 1]];
 let servers = [];
@@ -1034,7 +1194,15 @@ let rewrites = [];
 let chosen = new Set();
 let catalog = [];
 let catalogAt = null;
-let servicesTimer = 0;
+// The list of services changes once a day at most, so a page reads it until it is there.
+let catalogDone = false;
+const timers = {};
+
+// Several changes in a row are saved once, when they stop.
+function saveSoon(key, save) {
+  clearTimeout(timers[key]);
+  timers[key] = setTimeout(save, TYPING_MS);
+}
 
 function same(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -1095,8 +1263,13 @@ function showSaving(saving) {
 
 // The catalog is read on the first visit of the Settings tab, not before.
 async function loadServices() {
+  if (catalogDone) {
+    return;
+  }
+
   const v = await api("/api/services");
   const state = $("services-state");
+  catalogDone = Boolean(v.loaded_at) && !v.loading && !v.error;
   state.className = v.error ? "err" : "empty";
   state.textContent = v.loading ? "Loading the list of services\u2026"
     : v.error ? "The list of services could not be downloaded: " + v.error
@@ -1179,9 +1352,14 @@ function showServers() {
 // Every change is saved at once; `value` null goes back to the config file. A refused change
 // shows why in its card, and the next refresh puts the card back as it is saved.
 function saveSetting(key, value, done) {
-  editing[key] = true;
+  edited(key);
+  editing[key] = "saving";
+  const revision = edits[key];
+  const settle = () => {
+    editing[key] = edits[key] !== revision;
+  };
   act("/api/settings", { [key]: value }, (data) => {
-    editing[key] = false;
+    settle();
     note(key, "");
     showSettings(data);
     toast(LABELS[key] + (value === null ? ": back to the config file" : ": saved"));
@@ -1190,7 +1368,7 @@ function saveSetting(key, value, done) {
       done();
     }
   }, (message) => {
-    editing[key] = false;
+    settle();
     note(key, "Not saved: " + message);
   });
 }
@@ -1209,7 +1387,7 @@ function showExplain(data) {
   const lines = [["Domain", data.name], ["Decision", el("span", data.decision, "pill d-" + data.decision)]];
 
   if (data.decision === "none") {
-    lines.push(["Rule", "No list or rule matches it, so it is answered normally."]);
+    lines.push(["Rule", "No list or rule matches this name. It can still be blocked when its answer leads to a blocked name or address."]);
   } else if (data.decision === "rewritten") {
     lines.push(["Answer", data.rule]);
   } else {
@@ -1222,6 +1400,10 @@ function showExplain(data) {
 
     return [el("dt", label), dd];
   }));
+  const dd = el("dd");
+  dd.className = "row";
+  dd.append(actButton("Block", "block", data.name), actButton("Allow", "allow", data.name));
+  $("check-result").append(el("dt", "Your rule"), dd);
 }
 
 async function checkName() {
@@ -1232,6 +1414,7 @@ async function checkName() {
   }
 
   const epoch = authEpoch;
+  $("check-result").replaceChildren(el("dt", "Domain"), el("dd", name + ": checking\u2026"));
 
   try {
     const data = await api("/api/explain?name=" + encodeURIComponent(name));
@@ -1269,9 +1452,10 @@ function showLists(data) {
   showMemory(data.memory);
   showPending(data.pending);
   const page = data.from === "page";
+  const canEdit = $("limited").hidden;
   $("lists-from").textContent = page ? "Set on this page"
-    : "From the config file. Your first change here copies them to this page.";
-  $("lists-reset").hidden = !page;
+    : "From the config file" + (canEdit ? ". Your first change here copies them to this page." : "");
+  $("lists-reset").hidden = !page || !canEdit;
 
   // A refresh would take the hours being typed away.
   if ($("list-table").contains(document.activeElement) && document.activeElement.type === "number") {
@@ -1286,8 +1470,8 @@ function showLists(data) {
         name.append(el("small", text));
       }
     });
-    const on = el("td");
-    const hours = el("td", "every " + l.refresh_hours + " h", "num");
+    const on = el("td", undefined, "switch-cell");
+    const hours = el("td", "every " + l.refresh_hours + " h", "num hours");
     const remove = el("td");
 
     if (l.editable && l.source) {
@@ -1309,7 +1493,7 @@ function showLists(data) {
     }
 
     return row([name, [l.kind === "allowlist" ? "Allow" : "Block", "", l.kind === "allowlist" ? "d-allowed" : "d-blocked"], on,
-      [l.format || "-"], [count(l.rules), "num"], hours,
+      [l.format || ""], [count(l.rules), "num rules"], hours,
       [l.age_seconds === null || l.age_seconds === undefined ? "never" : duration(l.age_seconds) + " ago", "num"],
       [l.last_error || "", "err"], remove]);
   });
@@ -1319,7 +1503,7 @@ function showLists(data) {
       [""], [""], [""], ["checking\u2026", "empty"], [""]]));
   }
 
-  $("list-table").replaceChildren(rows.length
+  redraw("list-table", rows.length
     ? table(["Name", "Type", "On", "Format", ["Rules", "num"], ["Refresh", "num"], ["Updated", "num"], "Last error", ""], rows)
     : el("p", "No lists yet. Add one below.", "empty"));
 }
@@ -1380,7 +1564,7 @@ function tick() {
   $("pause-text").textContent = paused ? "Blocking is paused" : "Blocking is on";
   $("pause-sub").textContent = !paused ? "Ads, trackers and malware are blocked on every device that uses picoguard."
     : left > 0 ? "Everything gets through. Blocking comes back on in " + duration(left) + "."
-    : "Everything gets through until you resume.";
+    : "Blocking comes back on now.";
   $("badge").textContent = paused ? "Paused" + (left > 0 ? " \u00b7 " + duration(left) : "") : "";
 }
 
@@ -1394,13 +1578,18 @@ function showUpdate(status) {
   const installing = INSTALLING.includes(state);
   $("version").textContent = "v" + status.version;
 
-  if (installing) {
-    watchingInstall = true;
+  if (pageVersion && pageVersion !== status.version) {
+    remember("sessionStorage", UPDATED_KEY, status.version);
+    location.reload();
+  } else if (!pageVersion && recall("sessionStorage", UPDATED_KEY) === status.version) {
+    remember("sessionStorage", UPDATED_KEY, "");
+    toast("picoguard is updated to v" + status.version + ".");
   }
 
-  if (watchingInstall && state === "updated") {
-    watchingInstall = false;
-    toast("picoguard is updated to v" + u.install.version + ".");
+  pageVersion = status.version;
+
+  if (installing) {
+    watchingInstall = true;
   }
 
   // A finished install is news only to the page that watched it; after that, the version in
@@ -1431,6 +1620,23 @@ function showLimited(note) {
   $("limited").hidden = !note;
   ["pause", "tops", "upstreams", "cache", "tab-log", "tab-settings", "refresh-row", "list-add", "rules", "check"].forEach((id) => { $(id).hidden = Boolean(note); });
   showTab();
+}
+
+function showDashboard(status) {
+  showCards(status.counters, status.blocked_percent);
+  hourly = status.hourly;
+  showRanges();
+  drawChart();
+  loadHistory(false);
+  $("totals-since").textContent = "since " + when(status.since);
+
+  if (!status.limited) {
+    showTop("top-queried", status.top_queried, "Domain");
+    showTop("top-blocked", status.top_blocked, "Domain");
+    showTop("top-clients", status.top_clients, "Client");
+    showUpstreams(status.upstreams);
+    showCache(status.cache);
+  }
 }
 
 // One update at a time: a slow answer must not pile requests up on a board that serves 16.
@@ -1464,36 +1670,31 @@ async function update() {
     showUpdate(status);
     showLimited(status.limited);
     showPause(status.pause);
-    showCards(status.counters, status.blocked_percent);
     retention = status.retention_days;
-    hourly = status.hourly;
-    showRanges();
-    drawChart();
-    loadHistory(false);
-    $("totals-since").textContent = "since " + when(status.since);
-    showLists(await api("/api/lists"));
+
+    // Only the open tab is drawn and its data fetched; opening a tab runs an update.
+    if (!$("panel-dashboard").hidden) {
+      showDashboard(status);
+    }
+
+    if (!$("panel-lists").hidden) {
+      showLists(await api("/api/lists"));
+    }
 
     if (!status.limited) {
       upstreamOrder = status.upstreams;
-      showUpstreams(status.upstreams);
-      showCache(status.cache);
       showSaving(status.stats_saving);
-      // Only the open tab's data is fetched; opening a tab runs an update.
-      const log = $("panel-log").hidden ? null : await api("/api/querylog?limit=50");
+
+      if (!$("panel-log").hidden) {
+        await loadLog(false);
+      }
+
       const rules = $("panel-lists").hidden ? null : await api("/api/rules");
       // The Lists tab shows the memory estimate and the saved-settings warning too.
       const saved = $("panel-settings").hidden && $("panel-lists").hidden ? null : await api("/api/settings");
 
       if (epoch !== authEpoch) {
         return;
-      }
-
-      showTop("top-queried", status.top_queried, "Domain");
-      showTop("top-blocked", status.top_blocked, "Domain");
-      showTop("top-clients", status.top_clients, "Client");
-
-      if (log) {
-        showQueries(log.entries);
       }
 
       if (rules) {
@@ -1534,6 +1735,15 @@ async function update() {
 
 async function act(path, body, done, failed) {
   const epoch = authEpoch;
+  const button = pressed;
+
+  if (button) {
+    if (button.ariaBusy === "true") {
+      return;
+    }
+
+    button.ariaBusy = "true";
+  }
 
   try {
     const data = await api(path, body);
@@ -1561,21 +1771,54 @@ async function act(path, body, done, failed) {
     } else {
       toast(error.message, true);
     }
+  } finally {
+    if (button) {
+      button.ariaBusy = null;
+    }
   }
 
   update();
 }
 
+function setRule(name, action, done) {
+  act("/api/rules", { name, action }, (data) => {
+    showRules(data);
+    toast((action === "block" ? "Blocked " : "Allowed ") + name + ". Undo it under Lists, Your rules.");
+
+    if (done) {
+      done();
+    }
+  });
+}
+
+// Seen before any other listener, and forgotten when nothing was sent.
+document.addEventListener("click", (event) => {
+  pressed = event.target.closest("button");
+  setTimeout(() => { pressed = null; });
+}, true);
+
 document.querySelectorAll("[data-tab]").forEach((tab) =>
   tab.addEventListener("click", () => { location.hash = tab.dataset.tab; }));
+document.querySelector("nav").addEventListener("keydown", (event) => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+
+  if (step) {
+    const tabs = [...document.querySelectorAll("[data-tab]")].filter((tab) => !tab.hidden);
+    const next = tabs[(tabs.indexOf(event.target) + step + tabs.length) % tabs.length];
+    location.hash = next.dataset.tab;
+    next.focus();
+  }
+});
 window.addEventListener("hashchange", () => {
   showTab();
   update();
 });
 document.addEventListener("visibilitychange", update);
 document.querySelectorAll("button[data-minutes]").forEach((button) =>
-  button.addEventListener("click", () =>
-    act("/api/pause", { minutes: Number(button.dataset.minutes) })));
+  button.addEventListener("click", () => {
+    $("pause-error").hidden = true;
+    act("/api/pause", { minutes: Number(button.dataset.minutes) });
+  }));
 $("pause-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const minutes = Number($("pause-minutes").value);
@@ -1588,7 +1831,7 @@ $("pause-form").addEventListener("submit", (event) => {
     $("pause-error").textContent = "Enter 1 to 1440 minutes";
   }
 });
-$("resume").addEventListener("click", () => act("/api/resume", {}));
+["resume", "badge"].forEach((id) => $(id).addEventListener("click", () => act("/api/resume", {})));
 $("install").addEventListener("click", () => {
   if (confirm("Update to v" + latestVersion + "? picoguard restarts, and DNS stops for a few seconds.")) {
     watchingInstall = true;
@@ -1596,17 +1839,14 @@ $("install").addEventListener("click", () => {
   }
 });
 $("refresh").addEventListener("click", () =>
-  act("/api/lists/refresh", {}, () => {
-    $("refresh-note").textContent = "Refreshing. The table updates as each list finishes.";
-  }));
+  act("/api/lists/refresh", {}, () => toast("Refreshing. The table updates as each list finishes.")));
 $("list-table").addEventListener("change", (event) => {
   const node = event.target.closest("[data-act]");
 
   if (node && node.dataset.act === "enabled") {
     editList(node, "edit", { enabled: node.checked });
   } else if (node && node.dataset.act === "hours") {
-    editList(node, "edit", { refresh_hours: Number(node.value) });
-    node.blur();
+    saveSoon(node.dataset.source, () => editList(node, "edit", { refresh_hours: Number(node.value) }));
   }
 });
 $("list-table").addEventListener("click", (event) => {
@@ -1660,11 +1900,18 @@ $("stats-clear").addEventListener("click", () => {
 document.querySelectorAll("button[data-days]").forEach((button) =>
   button.addEventListener("click", () => {
     range = Number(button.dataset.days);
-    rememberRange();
+    remember("localStorage", RANGE_KEY, String(range));
     showRanges();
     drawChart();
     loadHistory(true);
   }));
+document.addEventListener("click", (event) => {
+  const cell = event.target.closest("[data-search]");
+
+  if (cell) {
+    searchLog(cell.dataset.search);
+  }
+});
 $("queries").addEventListener("click", (event) => {
   const button = event.target.closest("[data-act]");
 
@@ -1677,12 +1924,46 @@ $("queries").addEventListener("click", (event) => {
   if (button.dataset.act === "why") {
     $("check-name").value = name;
     location.hash = "lists";
+    showTab();
+    $("check").scrollIntoView({ block: "center" });
     checkName();
   } else {
-    act("/api/rules", { name, action: button.dataset.act }, (data) => {
-      showRules(data);
-      toast((button.dataset.act === "block" ? "Blocked " : "Allowed ") + name + ". Undo it under Lists, Your rules.");
-    });
+    setRule(name, button.dataset.act);
+  }
+});
+$("log-search").addEventListener("input", () => {
+  logLimit = LOG_PAGE;
+  clearTimeout(logTimer);
+  logTimer = setTimeout(reloadLog, 250);
+});
+$("log-results").addEventListener("click", (event) => {
+  const chosenResult = event.target.closest("button");
+
+  if (chosenResult) {
+    logResult = chosenResult.dataset.result;
+    logLimit = LOG_PAGE;
+    $("log-results").querySelectorAll("button").forEach((button) =>
+      button.setAttribute("aria-pressed", String(button === chosenResult)));
+    reloadLog();
+  }
+});
+$("log-more").addEventListener("click", () => {
+  logLimit = Math.min(LOG_MOST, logLimit * 4);
+  reloadLog();
+});
+$("rule-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const name = $("rule-name").value.trim();
+
+  if (name) {
+    setRule(name, event.submitter.value, () => { $("rule-name").value = ""; });
+  }
+});
+$("check-result").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-act]");
+
+  if (button) {
+    setRule(button.dataset.name, button.dataset.act, checkName);
   }
 });
 $("rule-table").addEventListener("click", (event) => {
@@ -1724,10 +2005,20 @@ $("upstream-add").addEventListener("submit", (event) => {
     saveServers([...servers, server], () => { $("upstream-new").value = ""; });
   }
 });
-$("bootstrap").addEventListener("input", () => { editing.upstream = true; });
+$("bootstrap").addEventListener("input", () => edited("upstream"));
 $("bootstrap").addEventListener("change", () => saveServers(servers));
-$("cache-card").addEventListener("input", () => { editing.cache = true; });
-$("cache-card").addEventListener("change", saveCache);
+$("cache-card").addEventListener("input", () => edited("cache"));
+$("cache-card").addEventListener("change", () => {
+  editing.cache = "saving";
+  saveSoon("cache", saveCache);
+});
+// Text put back as it was fires no change event, so leaving the card ends the edit.
+[["bootstrap", "upstream"], ["cache-card", "cache"]].forEach(([id, key]) =>
+  $(id).addEventListener("focusout", () => {
+    if (editing[key] !== "saving") {
+      editing[key] = false;
+    }
+  }));
 $("rewrite-table").addEventListener("click", (event) => {
   const button = event.target.closest("button");
 
@@ -1773,11 +2064,10 @@ document.querySelectorAll("[data-reset]").forEach((button) => button.addEventLis
 $("service-filter").addEventListener("input", showServiceSwitches);
 // Ticking several services in a row saves them once.
 $("service-groups").addEventListener("change", (event) => {
-  editing.services = true;
+  edited("services");
   chosen[event.target.checked ? "add" : "delete"](event.target.value);
   showServicesCount();
-  clearTimeout(servicesTimer);
-  servicesTimer = setTimeout(() => saveSetting("services", [...chosen]), 600);
+  saveSoon("services", () => saveSetting("services", [...chosen]));
 });
 $("check-form").addEventListener("submit", (event) => {
   event.preventDefault();

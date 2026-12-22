@@ -50,7 +50,7 @@ use crate::settings::{
     UpstreamSettings,
 };
 use crate::stage::{Refused, Stager};
-use crate::stats::{Counters, DailyBucket, HourlyBucket, QueryLogEntry, TopEntry};
+use crate::stats::{Counters, DailyBucket, HourlyBucket, QueryLogEntry, QueryResult, TopEntry};
 use crate::stats_store::{SaveStatus, StatsSaver};
 use crate::update::{Tag, UpdateView, Updates, parse_tag};
 
@@ -59,6 +59,7 @@ mod auth;
 pub use auth::LIMITER_ADDRESSES;
 
 const PAGE: &str = include_str!("web/index.html");
+const LOGO: &str = include_str!("web/logo.svg");
 
 const MAX_BODY_BYTES: usize = 1024;
 /// A settings change carries whole lists (upstreams, rewrites, services).
@@ -99,7 +100,6 @@ pub struct Web {
     hostnames: Vec<String>,
     /// What a client is checked against; `None` when no password is set.
     auth: Option<Auth>,
-    query_log_entries: usize,
     /// The config's `rules`, shown read-only beside the page's own.
     config_rules: Arc<[String]>,
 }
@@ -134,7 +134,6 @@ impl Web {
             allow_from: web.allow_from.clone(),
             hostnames: web.hostnames.clone(),
             auth,
-            query_log_entries: config.stats.query_log_entries,
             config_rules: Arc::clone(&config.rules),
         })
     }
@@ -293,6 +292,7 @@ async fn serve_connection(stream: TcpStream, peer: IpAddr, web: Arc<Web>, _slot:
 #[derive(Clone, Copy)]
 enum Read {
     Page,
+    Logo,
     Status,
     History,
     QueryLog,
@@ -350,6 +350,7 @@ impl Route {
             "/api/explain" => Some(Route::Read(Read::Explain)),
             "/api/services" => Some(Route::Read(Read::Services)),
             "/" => Some(Route::Read(Read::Page)),
+            "/logo.svg" => Some(Route::Read(Read::Logo)),
             "/api/status" => Some(Route::Read(Read::Status)),
             "/api/history" => Some(Route::Read(Read::History)),
             "/api/querylog" => Some(Route::Read(Read::QueryLog)),
@@ -384,7 +385,10 @@ impl Route {
     /// Open without a sign-in even when a password is set: the page shows its own form, which
     /// posts to the sign-in.
     fn is_public(&self) -> bool {
-        matches!(self, Route::Read(Read::Page) | Route::Change(Change::Login))
+        matches!(
+            self,
+            Route::Read(Read::Page | Read::Logo) | Route::Change(Change::Login)
+        )
     }
 
     /// Whether the page shows this only to a signed-in user: the query log, the top lists,
@@ -395,7 +399,9 @@ impl Route {
                 Read::QueryLog | Read::Rules | Read::Explain | Read::Settings | Read::Services,
             )
             | Route::Change(_) => true,
-            Route::Read(Read::Page | Read::Status | Read::History | Read::Lists) => false,
+            Route::Read(Read::Page | Read::Logo | Read::Status | Read::History | Read::Lists) => {
+                false
+            }
         }
     }
 }
@@ -549,6 +555,11 @@ impl Web {
                 .body(Full::new(Bytes::from_static(PAGE.as_bytes())))
                 .expect("static response is valid")),
 
+            Read::Logo => Ok(Response::builder()
+                .header(header::CONTENT_TYPE, "image/svg+xml")
+                .body(Full::new(Bytes::from_static(LOGO.as_bytes())))
+                .expect("static response is valid")),
+
             Read::Status => {
                 let snapshot = self.pipeline.stats().snapshot();
                 let view = self.policy.view(Instant::now());
@@ -608,7 +619,14 @@ impl Web {
             }
 
             Read::QueryLog => {
-                let limit = self.query_log_limit(query)?;
+                let wanted = LogQuery::parse(query)?;
+                let is_filtered = wanted.is_filtered();
+                // A filter looks at every entry, but only the matches are sent.
+                let read = if is_filtered {
+                    MAX_QUERY_LOG_ANSWER
+                } else {
+                    wanted.limit
+                };
 
                 Ok(json(
                     StatusCode::OK,
@@ -616,12 +634,14 @@ impl Web {
                         entries: self
                             .pipeline
                             .stats()
-                            .query_log(limit)
+                            .query_log(read)
                             .into_iter()
                             .map(|entry| LogEntryView {
                                 name: self.pipeline.device_name(entry.client),
                                 entry,
                             })
+                            .filter(|view| !is_filtered || wanted.matches(view))
+                            .take(wanted.limit)
                             .collect(),
                     },
                 ))
@@ -852,7 +872,7 @@ impl Web {
 
             Change::Login => {
                 let auth = self.required_auth()?;
-                let request = login_request(body).ok_or_else(|| {
+                let request: LoginRequest = object_request(body).ok_or_else(|| {
                     Rejection::new(
                         StatusCode::BAD_REQUEST,
                         "send {\"user\": \"...\", \"password\": \"...\"}",
@@ -879,7 +899,7 @@ impl Web {
             )),
 
             Change::AddRule => {
-                let request = rule_request(body).ok_or_else(|| {
+                let request: RuleRequest = object_request(body).ok_or_else(|| {
                     Rejection::new(
                         StatusCode::BAD_REQUEST,
                         "send {\"name\": \"...\", \"action\": \"block\" or \"allow\"}",
@@ -894,7 +914,7 @@ impl Web {
             }
 
             Change::RemoveRule => {
-                let request = remove_request(body).ok_or_else(|| {
+                let request: RemoveRequest = object_request(body).ok_or_else(|| {
                     Rejection::new(StatusCode::BAD_REQUEST, "send {\"name\": \"...\"}")
                 })?;
                 self.lists
@@ -977,7 +997,7 @@ impl Web {
             }
 
             Change::Settings => {
-                let request = settings_request(body).ok_or_else(|| {
+                let request: SettingsRequest = object_request(body).ok_or_else(|| {
                     Rejection::new(
                         StatusCode::BAD_REQUEST,
                         "send an object of upstream, cache, rewrites, safe_search, services and stats",
@@ -1027,20 +1047,6 @@ impl Web {
         view.install = self.stager.view();
 
         view
-    }
-
-    fn query_log_limit(&self, query: Option<&str>) -> Result<usize, Rejection> {
-        let mut limit = DEFAULT_QUERY_LOG_LIMIT;
-
-        for pair in query.unwrap_or_default().split('&') {
-            if let Some(value) = pair.strip_prefix("limit=") {
-                limit = value.parse().map_err(|_| {
-                    Rejection::new(StatusCode::BAD_REQUEST, "limit must be a number")
-                })?;
-            }
-        }
-
-        Ok(limit.min(self.query_log_entries).min(MAX_QUERY_LOG_ANSWER))
     }
 
     fn pause_view(&self) -> PauseView {
@@ -1153,6 +1159,110 @@ fn unix_now() -> u64 {
         .as_secs()
 }
 
+/// What `/api/querylog` is asked for: `limit`, `search` (part of a name, a client address or a
+/// device name) and `result` (`blocked` or `allowed`).
+struct LogQuery {
+    limit: usize,
+    search: String,
+    result: Option<LogResult>,
+}
+
+enum LogResult {
+    Blocked,
+    NotBlocked,
+}
+
+impl LogQuery {
+    fn parse(query: Option<&str>) -> Result<LogQuery, Rejection> {
+        let bad = |message: &'static str| Rejection::new(StatusCode::BAD_REQUEST, message);
+        let mut wanted = LogQuery {
+            limit: DEFAULT_QUERY_LOG_LIMIT,
+            search: String::new(),
+            result: None,
+        };
+
+        for (key, value) in query
+            .unwrap_or_default()
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+        {
+            match key {
+                "limit" => {
+                    wanted.limit = value.parse().map_err(|_| bad("limit must be a number"))?;
+                }
+
+                "search" => {
+                    wanted.search = percent_decoded(value)
+                        .ok_or_else(|| bad("search is not valid text"))?
+                        .trim()
+                        .to_lowercase();
+                }
+
+                "result" => {
+                    wanted.result = match value {
+                        "" => None,
+                        "blocked" => Some(LogResult::Blocked),
+                        "allowed" => Some(LogResult::NotBlocked),
+                        _ => return Err(bad("result must be blocked or allowed")),
+                    };
+                }
+
+                _ => {}
+            }
+        }
+
+        wanted.limit = wanted.limit.min(MAX_QUERY_LOG_ANSWER);
+
+        Ok(wanted)
+    }
+
+    fn is_filtered(&self) -> bool {
+        self.result.is_some() || !self.search.is_empty()
+    }
+
+    fn matches(&self, view: &LogEntryView) -> bool {
+        let is_blocked = matches!(
+            view.entry.result,
+            QueryResult::BlockedRequest | QueryResult::BlockedResponse
+        );
+        let result_fits = match self.result {
+            None => true,
+            Some(LogResult::Blocked) => is_blocked,
+            Some(LogResult::NotBlocked) => !is_blocked,
+        };
+
+        result_fits
+            && (view.entry.qname.contains(&self.search)
+                || view
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.to_lowercase().contains(&self.search))
+                || view.entry.client.to_string().contains(&self.search))
+    }
+}
+
+/// The text of a query parameter as `encodeURIComponent` sends it; `None` for a broken escape
+/// or text that is not UTF-8.
+fn percent_decoded(value: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(value.len());
+    let mut rest = value.as_bytes();
+
+    while let Some((&first, tail)) = rest.split_first() {
+        if first != b'%' {
+            bytes.push(first);
+            rest = tail;
+            continue;
+        }
+
+        let (hex, tail) = tail.split_at_checked(2)?;
+        let digit = |byte: u8| char::from(byte).to_digit(16);
+        bytes.push(u8::try_from(digit(hex[0])? * 16 + digit(hex[1])?).ok()?);
+        rest = tail;
+    }
+
+    String::from_utf8(bytes).ok()
+}
+
 /// Empty, or a colon and a port number.
 fn is_port_suffix(suffix: &str) -> bool {
     match suffix.strip_prefix(':') {
@@ -1163,7 +1273,7 @@ fn is_port_suffix(suffix: &str) -> bool {
     }
 }
 
-/// The page is served over plain HTTP from `Host`, so that is the only origin it can have.
+/// The page's own origin is `Host`, over HTTP or behind a proxy that adds HTTPS.
 fn check_origin(headers: &HeaderMap, host: &str) -> Result<(), Rejection> {
     let Some(origin) = headers.get(header::ORIGIN) else {
         return Ok(());
@@ -1172,7 +1282,11 @@ fn check_origin(headers: &HeaderMap, host: &str) -> Result<(), Rejection> {
     let is_own_origin = origin
         .to_str()
         .ok()
-        .and_then(|origin| origin.strip_prefix("http://"))
+        .and_then(|origin| {
+            origin
+                .strip_prefix("http://")
+                .or_else(|| origin.strip_prefix("https://"))
+        })
         .is_some_and(|origin_host| origin_host.eq_ignore_ascii_case(host));
 
     if is_own_origin {
@@ -1268,7 +1382,7 @@ fn with_protective_headers(mut response: Response<Full<Bytes>>) -> Response<Full
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'",
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'",
         ),
     );
 
@@ -1280,16 +1394,6 @@ fn with_protective_headers(mut response: Response<Full<Bytes>>) -> Response<Full
 struct LoginRequest {
     user: String,
     password: String,
-}
-
-/// `{"user": "...", "password": "..."}` and nothing else; like `install_version`, the first byte
-/// must open an object.
-fn login_request(body: &[u8]) -> Option<LoginRequest> {
-    if body.trim_ascii_start().first() != Some(&b'{') {
-        return None;
-    }
-
-    serde_json::from_slice(body).ok()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1310,8 +1414,7 @@ struct PauseRequest {
     minutes: u32,
 }
 
-/// The version to install: `{"version": "X.Y.Z"}` and nothing else. A JSON array would also
-/// fill the struct, so the first byte must open an object.
+/// The version to install: `{"version": "X.Y.Z"}` and nothing else.
 fn install_version(body: &[u8]) -> Option<String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -1319,11 +1422,7 @@ fn install_version(body: &[u8]) -> Option<String> {
         version: String,
     }
 
-    if body.trim_ascii_start().first() != Some(&b'{') {
-        return None;
-    }
-
-    let request: InstallRequest = serde_json::from_slice(body).ok()?;
+    let request: InstallRequest = object_request(body)?;
 
     match parse_tag(&request.version) {
         Tag::Release(_) if !request.version.starts_with('v') => Some(request.version),
@@ -1338,35 +1437,17 @@ struct RuleRequest {
     action: Action,
 }
 
-/// `{"name": "...", "action": "block" | "allow"}` and nothing else; the first byte must open an
-/// object, as for `install_version`.
-fn rule_request(body: &[u8]) -> Option<RuleRequest> {
-    if body.trim_ascii_start().first() != Some(&b'{') {
-        return None;
-    }
-
-    serde_json::from_slice(body).ok()
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RemoveRequest {
     name: String,
 }
 
-fn remove_request(body: &[u8]) -> Option<RemoveRequest> {
-    if body.trim_ascii_start().first() != Some(&b'{') {
-        return None;
-    }
-
-    serde_json::from_slice(body).ok()
-}
-
 /// The longest name of a list the page may give.
 const MAX_LIST_NAME_CHARS: usize = 100;
 
-/// A JSON object of `T` and nothing else; the first byte must open an object, as for
-/// `install_version`.
+/// A JSON object of `T` and nothing else. A JSON array would also fill a struct, so the first
+/// byte must open an object.
 fn object_request<T: serde::de::DeserializeOwned>(body: &[u8]) -> Option<T> {
     if body.trim_ascii_start().first() != Some(&b'{') {
         return None;
@@ -1506,15 +1587,6 @@ struct SettingsRequest {
     services: Option<Option<Vec<String>>>,
     #[serde(default, deserialize_with = "set_or_reset")]
     stats: Option<Option<StatsPageSettings>>,
-}
-
-/// Like `rule_request`, the first byte must open an object.
-fn settings_request(body: &[u8]) -> Option<SettingsRequest> {
-    if body.trim_ascii_start().first() != Some(&b'{') {
-        return None;
-    }
-
-    serde_json::from_slice(body).ok()
 }
 
 fn rule_rejection(error: RuleError) -> Rejection {
@@ -2081,9 +2153,24 @@ mod tests {
         assert!(check(Some("http://Picoguard.lan"), "picoguard.lan"));
         assert!(!check(Some("http://evil.example"), "192.168.1.2:8080"));
         assert!(!check(Some("http://192.168.1.2:8081"), "192.168.1.2:8080"));
-        assert!(!check(Some("https://192.168.1.2:8080"), "192.168.1.2:8080"));
+        // Behind a proxy that adds HTTPS.
+        assert!(check(Some("https://dns.home.example"), "dns.home.example"));
+        assert!(!check(Some("https://evil.example"), "dns.home.example"));
         assert!(!check(Some("null"), "192.168.1.2:8080"));
         assert!(!check(Some(""), "192.168.1.2:8080"));
+    }
+
+    #[test]
+    fn a_search_text_is_percent_decoded() {
+        assert_eq!(
+            percent_decoded("tv%20r%C3%B6om").as_deref(),
+            Some("tv röom")
+        );
+        assert_eq!(percent_decoded("fd00%3A%3a1").as_deref(), Some("fd00::1"));
+
+        for broken in ["%", "%2", "%zz", "%ff", "%+1"] {
+            assert_eq!(percent_decoded(broken), None, "{broken}");
+        }
     }
 
     #[test]
