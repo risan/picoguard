@@ -482,6 +482,13 @@ enum Class {
 /// One of the `for_each_*_candidate` walks of [`super::pattern`].
 type CandidateWalk = fn(&str, &mut dyn FnMut(&str));
 
+/// The walk of each shape of plain rule, with the kinds that block and allow by it.
+const FAST_WALKS: [(CandidateWalk, usize, usize); 3] = [
+    (for_each_suffix_candidate, SUB_BLOCK, SUB_ALLOW),
+    (for_each_exact_candidate, EXACT_BLOCK, EXACT_ALLOW),
+    (for_each_strict_suffix_candidate, STRICT_BLOCK, STRICT_ALLOW),
+];
+
 fn class_of(rule: &NetworkRule) -> Class {
     match (rule.whitelist, rule.important) {
         (true, true) => Class::ImportantAllow,
@@ -910,46 +917,24 @@ impl RuleSet {
         let best = Cell::new(None::<Class>);
         let note = |class: Class| best.set(best.get().max(Some(class)));
 
-        if self.has_fast[SUB_BLOCK] || self.has_fast[SUB_ALLOW] {
-            for_each_suffix_candidate(query.host(), &mut |candidate| {
+        for (candidates, block, allow) in FAST_WALKS {
+            if !self.has_fast[block] && !self.has_fast[allow] {
+                continue;
+            }
+
+            candidates(query.host(), &mut |candidate| {
                 let name = hash(candidate);
-                if self.has_fast[SUB_BLOCK] && self.fast_hit(SUB_BLOCK, name, query) {
+                if self.has_fast[block] && self.fast_hit(block, name, query) {
                     note(Class::Block);
                 }
 
-                if self.has_fast[SUB_ALLOW] && self.fast_hit(SUB_ALLOW, name, query) {
+                if self.has_fast[allow] && self.fast_hit(allow, name, query) {
                     note(Class::Allow);
                 }
             });
         }
 
-        if self.has_fast[EXACT_BLOCK] || self.has_fast[EXACT_ALLOW] {
-            for_each_exact_candidate(query.host(), &mut |candidate| {
-                let name = hash(candidate);
-                if self.has_fast[EXACT_BLOCK] && self.fast_hit(EXACT_BLOCK, name, query) {
-                    note(Class::Block);
-                }
-
-                if self.has_fast[EXACT_ALLOW] && self.fast_hit(EXACT_ALLOW, name, query) {
-                    note(Class::Allow);
-                }
-            });
-        }
-
-        if self.has_fast[STRICT_BLOCK] || self.has_fast[STRICT_ALLOW] {
-            for_each_strict_suffix_candidate(query.host(), &mut |candidate| {
-                let name = hash(candidate);
-                if self.has_fast[STRICT_BLOCK] && self.fast_hit(STRICT_BLOCK, name, query) {
-                    note(Class::Block);
-                }
-
-                if self.has_fast[STRICT_ALLOW] && self.fast_hit(STRICT_ALLOW, name, query) {
-                    note(Class::Allow);
-                }
-            });
-        }
-
-        if !self.has_slow || best.get() == Some(Class::ImportantAllow) {
+        if !self.has_slow {
             return best.get();
         }
 
@@ -1090,13 +1075,16 @@ impl RuleSet {
 struct ListSets {
     main: RuleSet,
     allow: RuleSet,
+    services: RuleSet,
 }
 
 /// The decision engine: the main lists (user rules included) and the allowlists, which
 /// form a separate engine that is asked first (plan 4.5), and the two pinned sets of the rules
-/// added from the status page. Any `pinned_allow` match allows, before everything else; any
-/// `pinned_block` match counts as an `$important` block. Each pinned set has its own
-/// `$badfilter` index, so no list can disable them.
+/// added from the status page. The lists of the blocked services count with the main lists, but
+/// only for the name that was asked: a service often shares a CDN with names that have nothing
+/// to do with it. Any `pinned_allow` match allows, before everything else; any
+/// `pinned_block` match counts as an `$important` block. The services and each pinned set have
+/// their own `$badfilter` index, so no list can disable them.
 pub struct Engine {
     lists: Arc<ListSets>,
     pinned_block: RuleSet,
@@ -1105,10 +1093,20 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(main: Vec<Arc<CompiledList>>, allow: Vec<Arc<CompiledList>>) -> Engine {
+        Engine::with_services(main, allow, Vec::new())
+    }
+
+    /// An engine that also blocks the names of `services`, the lists of the blocked services.
+    pub fn with_services(
+        main: Vec<Arc<CompiledList>>,
+        allow: Vec<Arc<CompiledList>>,
+        services: Vec<Arc<CompiledList>>,
+    ) -> Engine {
         Engine {
             lists: Arc::new(ListSets {
                 main: RuleSet::new(main),
                 allow: RuleSet::new(allow),
+                services: RuleSet::new(services),
             }),
             pinned_block: RuleSet::new(Vec::new()),
             pinned_allow: RuleSet::new(Vec::new()),
@@ -1128,28 +1126,39 @@ impl Engine {
         }
     }
 
-    /// Decides for `input` (a host name, or the text of an IP address when `input_is_ip`)
-    /// checked as `record_type`: the question type for request filtering, or the type of
-    /// the answer record being checked (CNAME, A, AAAA, HTTPS).
+    /// Decides for a record of an answer: `input` is its target name, or the text of its IP
+    /// address when `input_is_ip`, and `record_type` its type (CNAME, A, AAAA, HTTPS). The
+    /// blocked services do not count here.
     pub fn check(&self, input: &str, record_type: u16, input_is_ip: bool) -> Decision {
-        match self.verdict(input, record_type, input_is_ip) {
+        match self.decide(input, record_type, input_is_ip, false) {
             Verdict::Block { ips } => Decision::Block { ips },
             Verdict::Allow | Verdict::NoMatch => Decision::Pass,
         }
     }
 
-    /// `check`, telling a rule that allows the input from no rule at all.
+    /// Decides for the name that was asked, with the type of the question. Tells a rule that
+    /// allows it from no rule at all.
     pub fn verdict(&self, input: &str, record_type: u16, input_is_ip: bool) -> Verdict {
+        self.decide(input, record_type, input_is_ip, true)
+    }
+
+    fn decide(
+        &self,
+        input: &str,
+        record_type: u16,
+        input_is_ip: bool,
+        with_services: bool,
+    ) -> Verdict {
         if input.is_empty() {
             return Verdict::NoMatch;
         }
 
         with_query(input, record_type, input_is_ip, |query| {
-            self.verdict_of(query)
+            self.verdict_of(query, with_services)
         })
     }
 
-    fn verdict_of(&self, query: &Query<'_>) -> Verdict {
+    fn verdict_of(&self, query: &Query<'_>, with_services: bool) -> Verdict {
         let host = query.host();
         let record_type = query.record_type;
 
@@ -1167,13 +1176,16 @@ impl Engine {
             .pinned_block
             .class(query)
             .map(|_| Class::ImportantBlock);
-        match lists.main.class(query).max(pinned_block) {
+        let services = with_services.then_some(&lists.services);
+        let service_class = services.and_then(|services| services.class(query));
+        match lists.main.class(query).max(service_class).max(pinned_block) {
             Some(Class::Allow | Class::ImportantAllow) => Verdict::Allow,
             Some(Class::Block | Class::ImportantBlock) => Verdict::Block { ips: Vec::new() },
-            None => match lists.main.host_rules(host, record_type) {
-                Some(ips) => Verdict::Block { ips },
-                None => Verdict::NoMatch,
-            },
+            None => lists
+                .main
+                .host_rules(host, record_type)
+                .or_else(|| services?.host_rules(host, record_type))
+                .map_or(Verdict::NoMatch, |ips| Verdict::Block { ips }),
         }
     }
 
@@ -1226,7 +1238,8 @@ impl Engine {
         }
 
         let main = lists.main.class(query);
-        let pinned_block_decides = main.is_none_or(|class| class <= Class::ImportantBlock)
+        let class = main.max(lists.services.class(query));
+        let pinned_block_decides = class.is_none_or(|class| class <= Class::ImportantBlock)
             && self.pinned_block.class(query).is_some();
         if pinned_block_decides {
             let (list, rule) = self.pinned_block.find(query, Class::Block)?;
@@ -1239,16 +1252,23 @@ impl Engine {
             });
         }
 
-        match main {
-            Some(class) => {
-                let allowed = matches!(class, Class::Allow | Class::ImportantAllow);
-
-                found(allowed, Side::Main, lists.main.find(query, class))
-            }
-            None => lists
+        let Some(class) = class else {
+            return lists
                 .main
                 .host_rule(host)
-                .map(|rule| host_rule(false, Side::Main, rule)),
+                .map(|rule| host_rule(false, Side::Main, rule))
+                .or_else(|| {
+                    let rule = lists.services.host_rule(host)?;
+
+                    Some(host_rule(false, Side::Services, rule))
+                });
+        };
+
+        let allowed = matches!(class, Class::Allow | Class::ImportantAllow);
+        if main == Some(class) {
+            found(allowed, Side::Main, lists.main.find(query, class))
+        } else {
+            found(allowed, Side::Services, lists.services.find(query, class))
         }
     }
 }
@@ -1263,6 +1283,8 @@ pub enum Side {
     PinnedBlock,
     /// The user's `rules` and the blocklists.
     Main,
+    /// The lists of the blocked services.
+    Services,
 }
 
 /// The rule that decides a name, from [`Engine::explain`].
@@ -1676,6 +1698,89 @@ mod tests {
             engine.check("1.2.3.4", TYPE_A, true),
             Decision::Block { .. }
         ));
+    }
+
+    /// An engine with one main list and the lists of two blocked services.
+    fn with_services(main: &str) -> Engine {
+        let compile = |text: &str| Arc::new(CompiledList::from_text(ListFormat::Adblock, text).0);
+
+        Engine::with_services(
+            vec![compile(main)],
+            Vec::new(),
+            vec![
+                compile("||chat.example^\n"),
+                compile(
+                    "||shop.example^\n||cdn.example^\nplain.example\n/^shop[0-9]+\\.example$/\n",
+                ),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_service_blocks_the_name_asked_but_no_answer_that_points_at_it() {
+        let engine = with_services("||ads.example^\n");
+
+        for name in ["chat.example", "www.shop.example", "shop7.example"] {
+            assert_eq!(engine.verdict(name, TYPE_A, false), null_block(), "{name}");
+            assert_eq!(
+                engine.check(name, TYPE_CNAME, false),
+                Decision::Pass,
+                "{name}"
+            );
+        }
+
+        assert_eq!(
+            engine.verdict("plain.example", TYPE_A, false),
+            Verdict::Block {
+                ips: ips(&["0.0.0.0"])
+            }
+        );
+        assert_eq!(
+            engine.check("plain.example", TYPE_CNAME, false),
+            Decision::Pass
+        );
+        assert!(blocked(&engine, "ads.example", TYPE_CNAME));
+        assert_eq!(engine.verdict("x.example", TYPE_A, false), Verdict::NoMatch);
+    }
+
+    #[test]
+    fn allow_rules_beat_a_service_and_a_badfilter_of_a_list_does_not_undo_it() {
+        let engine = with_services(
+            "@@||ok.shop.example^\n||shop.example^$badfilter\n||chat.example^\n1.2.3.4 www.cdn.example\n",
+        );
+        let allowed_on_the_page =
+            engine.with_pinned(Vec::new(), page_list(&["cdn.example"], FastKind::SubAllow));
+        let explain = |name| engine.explain(name, TYPE_A, false);
+
+        assert_eq!(
+            engine.verdict("ok.shop.example", TYPE_A, false),
+            Verdict::Allow
+        );
+        assert_eq!(engine.verdict("shop.example", TYPE_A, false), null_block());
+        assert_eq!(
+            allowed_on_the_page.verdict("cdn.example", TYPE_A, false),
+            Verdict::Allow
+        );
+        assert_eq!(
+            explain("ok.shop.example"),
+            explained(true, Side::Main, 0, "@@||ok.shop.example^")
+        );
+        assert_eq!(
+            explain("www.shop.example"),
+            explained(false, Side::Services, 1, "||shop.example^")
+        );
+        assert_eq!(
+            explain("chat.example"),
+            explained(false, Side::Main, 0, "||chat.example^")
+        );
+        assert_eq!(
+            explain("www.cdn.example"),
+            explained(false, Side::Services, 1, "||cdn.example^")
+        );
+        assert_eq!(
+            explain("plain.example"),
+            explained(false, Side::Services, 1, "0.0.0.0 plain.example")
+        );
     }
 
     #[test]

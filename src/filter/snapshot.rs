@@ -522,11 +522,11 @@ fn encode<W: Write>(snapshot: &Snapshot, mut out: W) -> io::Result<()> {
 
 // ---- Reading ----
 
-/// The least bytes one host group and one slow rule take in the file: a length field that
-/// promises more of them than the file holds is refused before anything is reserved.
 /// A multiple of 4 and of 6, the sizes of the entries that are moved in chunks.
 const IO_CHUNK_BYTES: usize = 8184;
 
+/// The least bytes one host group and one slow rule take in the file: a length field that
+/// promises more of them than the file holds is refused before anything is reserved.
 const MIN_HOST_GROUP_BYTES: u64 = 4 + 2;
 const MIN_SLOW_RULE_BYTES: u64 = 1 + 4 + 6 * 4;
 

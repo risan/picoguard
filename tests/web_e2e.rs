@@ -4815,6 +4815,40 @@ async fn blocked_services_are_switched_on_and_off_and_reset_from_the_page() {
 }
 
 #[tokio::test]
+async fn a_service_judges_the_name_asked_and_not_the_answer_and_an_allow_rule_beats_it() {
+    let (site, catalog, _upstream) = services_site(&[], day_long_timing(), |config| {
+        config.rules = vec!["@@||ok.chat.example^".to_string()].into();
+    })
+    .await;
+    // The upstream answers every name with 9.9.9.9.
+    catalog.serve(
+        CATALOG_PATH,
+        &CATALOG.replace("||chatcdn.example^", "||9.9.9.9^"),
+        None,
+    );
+    let reply = site
+        .send(post("/api/settings", "{\"services\": [\"chat\"]}"))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+
+    assert!(is_blocked(&site, "chat.example.").await);
+    assert!(!is_blocked(&site, "unrelated.example.").await);
+    assert!(!is_blocked(&site, "ok.chat.example.").await);
+    let explained = site
+        .send(get("/api/explain?name=ok.chat.example"))
+        .await
+        .json();
+    assert_eq!(explained["decision"], "allowed");
+    assert_eq!(explained["list"], "config rules");
+
+    let reply = site
+        .send(post("/api/rules", &rule_body("chat.example", "allow")))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(!is_blocked(&site, "chat.example.").await);
+}
+
+#[tokio::test]
 async fn services_from_the_config_file_are_loaded_once_at_start_and_pause_turns_them_off() {
     let (site, catalog, _upstream) = {
         let catalog_delay = Duration::from_millis(300);
@@ -4974,6 +5008,46 @@ async fn a_service_grown_over_the_rule_cap_keeps_its_list() {
     assert!(grown.contains("video2000.example"));
 
     assert_video_stays_blocked_after(&grown).await;
+}
+
+#[tokio::test]
+async fn a_service_whose_rules_compile_to_nothing_keeps_its_list() {
+    let unusable = CATALOG.replace("||video.example^", "||video.example^$client=tv");
+
+    assert_video_stays_blocked_after(&unusable).await;
+}
+
+#[tokio::test]
+async fn a_service_with_only_dnsrewrite_rules_blocks_and_one_without_usable_rules_is_refused() {
+    let (site, catalog, _upstream) = services_site(&[], day_long_timing(), |_| {}).await;
+    catalog.serve(
+        CATALOG_PATH,
+        &CATALOG
+            .replace("||video.example^", "||video.example^$dnsrewrite=NXDOMAIN;;")
+            .replace("||games.example^", "||games.example^$client=tv"),
+        None,
+    );
+
+    let reply = site
+        .send(post("/api/settings", "{\"services\": [\"video\"]}"))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(is_blocked(&site, "video.example.").await);
+
+    let before = saved_settings(&site);
+    let reply = site
+        .send(post(
+            "/api/settings",
+            "{\"services\": [\"video\", \"games\"]}",
+        ))
+        .await;
+    assert_eq!(reply.status, 502, "{}", reply.body);
+    assert_eq!(
+        reply.json()["error"],
+        "the catalog has no usable rules for games"
+    );
+    assert_eq!(saved_settings(&site), before);
+    assert_eq!(switched_on(&loaded_services(&site).await), ["video"]);
 }
 
 #[tokio::test]

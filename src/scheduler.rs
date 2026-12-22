@@ -229,8 +229,7 @@ pub struct Explained {
     pub rule: String,
 }
 
-/// Where a list of the engine comes from, so explain can name it. The lists of the blocked
-/// services follow these in the engine.
+/// Where a list of the engine comes from, so explain can name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ListId {
     ConfigRules,
@@ -248,7 +247,7 @@ struct Assembly {
     /// can build the next engine without it.
     main: Vec<InForce>,
     allowlists: Vec<InForce>,
-    /// The lists of the blocked services in force, after `main` in the engine.
+    /// The lists of the blocked services in force.
     services: Vec<ServiceList>,
     /// The page lists in force; `None` for a side without rules.
     block: Option<Arc<CompiledList>>,
@@ -317,19 +316,21 @@ impl Assembly {
         services: &[ServiceList],
         worker: &CompileWorker,
     ) -> Result<Engine, CompileError> {
-        let main: Vec<Arc<CompiledList>> = main
-            .iter()
-            .map(|(_, list)| Arc::clone(list))
-            .chain(services.iter().map(|service| Arc::clone(&service.list)))
-            .collect();
+        let main: Vec<Arc<CompiledList>> = main.iter().map(|(_, list)| Arc::clone(list)).collect();
         let allow = allowlists
             .iter()
             .map(|(_, list)| Arc::clone(list))
             .collect();
+        let services = services
+            .iter()
+            .map(|service| Arc::clone(&service.list))
+            .collect();
         let (page_block, page_allow) = self.page_lists();
 
         worker
-            .run(move || Engine::new(main, allow).with_pinned(page_block, page_allow))
+            .run(move || {
+                Engine::with_services(main, allow, services).with_pinned(page_block, page_allow)
+            })
             .await
     }
 }
@@ -518,8 +519,9 @@ impl ListControl {
     /// on downloads the catalog once and compiles the services that have no list yet, within
     /// the room the memory budget leaves while the lists in force are held, and the new set
     /// must fit with the others and a cache of `cache_max_bytes`, the cache of the same change
-    /// (plan D8); one switched off drops its list. Nothing is in force before
-    /// `put_services_in_force`. The caller holds the settings and admission locks.
+    /// (plan D8); one switched off drops its list. A service switched on that has no usable
+    /// rules refuses the change. Nothing is in force before `put_services_in_force`. The caller
+    /// holds the settings and admission locks.
     pub(crate) async fn prepare_services(
         &self,
         old: &[String],
@@ -566,7 +568,21 @@ impl ListControl {
             wanted
         };
 
-        self.compile_services(kept, wanted, cache_max_bytes).await
+        let (lists, _) = self.compile_services(kept, wanted, cache_max_bytes).await?;
+        let unusable = added
+            .iter()
+            .find(|id| !lists.iter().any(|list| *list.id == ***id));
+        if let Some(id) = unusable {
+            if let Some(worker) = self.services.worker() {
+                worker.discard(lists);
+            }
+
+            return Err(ChangeError::Unavailable(format!(
+                "the catalog has no usable rules for {id}"
+            )));
+        }
+
+        Ok(lists)
     }
 
     /// `kept` and the lists of `wanted`, each compiled within the room the budget leaves while
@@ -575,14 +591,15 @@ impl ListControl {
     /// `cache_max_bytes` in place of the cache in force it must fit the budget in place of the
     /// services in force, unless that leaves the estimate no higher than now; else the reason.
     /// A service that does not compile (it blocks a canary name) refuses the whole set, so a
-    /// refresh never drops a service that stays switched on. The caller holds the admission
-    /// lock.
+    /// refresh never drops a service that stays switched on. One whose rules compile to nothing
+    /// keeps the list it has in force, if any, and its id is in the second part of the result.
+    /// The caller holds the admission lock.
     async fn compile_services(
         &self,
         kept: Vec<ServiceList>,
         wanted: Vec<Wanted>,
         cache_max_bytes: usize,
-    ) -> Result<Vec<ServiceList>, ChangeError> {
+    ) -> Result<(Vec<ServiceList>, Vec<String>), ChangeError> {
         let Some(worker) = self.services.worker() else {
             return Err(ChangeError::Unavailable(
                 "the blocked services are not running".to_string(),
@@ -604,12 +621,19 @@ impl ListControl {
         let cache = self.cache_max_bytes.load(Ordering::Relaxed);
         let mut held = self.list_bytes();
         let mut lists = kept;
+        let mut unusable = Vec::new();
         for (id, name, rules) in wanted {
             let left = self
                 .budget_bytes
                 .saturating_sub(memory::steady_bytes(fixed, cache, &held));
             let count = rules.lines().count();
             match services::compile(worker, rules, left).await {
+                Ok(compiled) if compiled.list.rule_count() == 0 => {
+                    let in_force = &self.assembly.lock().await.services;
+                    lists.extend(in_force.iter().find(|list| list.id == id).cloned());
+                    unusable.push(id.into_string());
+                }
+
                 Ok(compiled) => {
                     let list = ServiceList {
                         id,
@@ -660,7 +684,7 @@ impl ListControl {
             )));
         }
 
-        Ok(lists)
+        Ok((lists, unusable))
     }
 
     /// Puts `lists` in force as the blocked services `selection`, and frees the lists they
@@ -745,7 +769,8 @@ impl ListControl {
         };
 
         match refreshed {
-            Ok(lists) => {
+            Ok((lists, unusable)) => {
+                unavailable.extend(unusable);
                 let in_force = self.assembly.lock().await;
                 let same = in_force.services.len() == lists.len()
                     && in_force.services.iter().all(|old| {
@@ -837,13 +862,11 @@ impl ListControl {
         let list = match explanation.side {
             Side::PinnedAllow | Side::PinnedBlock => "your rules".to_string(),
             Side::Allowlists => self.list_name(assembly.allowlists.get(at).map(|(id, _)| id)),
-            Side::Main => match assembly.main.get(at) {
-                Some((id, _)) => self.list_name(Some(id)),
-                None => assembly
-                    .services
-                    .get(at - assembly.main.len())
-                    .map_or_else(String::new, |service| service.label.clone()),
-            },
+            Side::Main => self.list_name(assembly.main.get(at).map(|(id, _)| id)),
+            Side::Services => assembly
+                .services
+                .get(at)
+                .map_or_else(String::new, |service| service.label.clone()),
         };
 
         Some(Explained {

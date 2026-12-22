@@ -632,7 +632,12 @@ impl Parser {
     }
 
     /// Classifies a line of the explicit formats that are plain text with `#` comments.
-    fn plain_line<'a>(&mut self, raw: &'a str) -> Option<&'a str> {
+    /// `comment_at` finds the comment after the content.
+    fn plain_line<'a>(
+        &mut self,
+        raw: &'a str,
+        comment_at: fn(&str) -> Option<usize>,
+    ) -> Option<&'a str> {
         let line = raw.trim();
         if line.is_empty() {
             self.counters.empty += 1;
@@ -643,7 +648,7 @@ impl Parser {
         let content = if line.starts_with(['#', '!']) {
             ""
         } else {
-            line.split('#').next().unwrap_or("").trim()
+            line[..comment_at(line).unwrap_or(line.len())].trim()
         };
         if content.is_empty() {
             self.counters.comments += 1;
@@ -655,7 +660,7 @@ impl Parser {
     }
 
     fn hosts_line<F: FnMut(Rule<'_>)>(&mut self, raw: &str, sink: &mut F) {
-        let Some(content) = self.plain_line(raw) else {
+        let Some(content) = self.plain_line(raw, first_hash) else {
             return;
         };
 
@@ -669,30 +674,32 @@ impl Parser {
         };
 
         for name in names {
-            self.emit_host(ip, &name.to_lowercase(), sink);
+            self.emit_host(ip, without_final_dot(&name.to_lowercase()), sink);
         }
     }
 
     fn domains_line<F: FnMut(Rule<'_>)>(&mut self, raw: &str, sink: &mut F) {
-        let Some(content) = self.plain_line(raw) else {
+        let Some(content) = self.plain_line(raw, first_hash) else {
             return;
         };
 
         let name = content.to_lowercase();
-        if is_plain_name(&name) {
-            self.emit_host(IpAddr::V4(Ipv4Addr::UNSPECIFIED), &name, sink);
+        let name = without_final_dot(&name);
+        if is_plain_name(name) {
+            self.emit_host(IpAddr::V4(Ipv4Addr::UNSPECIFIED), name, sink);
         } else {
             self.note_invalid(content);
         }
     }
 
     fn wildcard_line<F: FnMut(Rule<'_>)>(&mut self, raw: &str, sink: &mut F) {
-        let Some(content) = self.plain_line(raw) else {
+        let Some(content) = self.plain_line(raw, first_hash) else {
             return;
         };
 
         let name = content.to_lowercase();
         let name = name.strip_prefix("*.").unwrap_or(&name);
+        let name = without_final_dot(name.trim_start_matches('.'));
         if is_plain_name(name) {
             self.emit_fast(FastKind::SubBlock, name, sink);
         } else {
@@ -701,19 +708,18 @@ impl Parser {
     }
 
     fn dnsmasq_line<F: FnMut(Rule<'_>)>(&mut self, raw: &str, sink: &mut F) {
-        let Some(content) = self.plain_line(raw) else {
+        let Some(content) = self.plain_line(raw, hash_after_space) else {
             return;
         };
 
-        let domains = dnsmasq_domains(content);
-        let Some(domains) = domains else {
+        let Some((kind, domains)) = dnsmasq_rule(content) else {
             self.note_invalid(content);
 
             return;
         };
 
         for domain in domains {
-            self.emit_fast(FastKind::SubBlock, &domain, sink);
+            self.emit_fast(kind, &domain, sink);
         }
     }
 
@@ -747,27 +753,50 @@ impl Parser {
     }
 }
 
-/// The domains of a dnsmasq `address=/d1/d2/ip`, `local=/d/` or `server=/d/` line, or
-/// `None` for any other line (including `server=` lines that forward to an upstream).
-fn dnsmasq_domains(content: &str) -> Option<Vec<String>> {
+/// The domains of a dnsmasq `address=/d1/d2/ip`, `local=/d/` or `server=/d/` line, and what
+/// it does with them; `None` for any other line (including `server=` lines that forward to an
+/// upstream). `server=/d/#` (or `local`, the same option) sends the names to the normal
+/// servers, so it is an exception.
+fn dnsmasq_rule(content: &str) -> Option<(FastKind, Vec<String>)> {
     let (key, value) = content.split_once('=')?;
     let inner = value.strip_prefix('/')?;
     let mut parts: Vec<&str> = inner.split('/').collect();
     let tail = parts.pop()?;
-    if !matches!(key, "address" | "local" | "server") || (key == "server" && !tail.is_empty()) {
-        return None;
-    }
+    let kind = match (key, tail) {
+        ("server" | "local", "#") => FastKind::SubAllow,
+        ("address" | "local", _) | ("server", "") => FastKind::SubBlock,
+        _ => return None,
+    };
 
     let domains: Option<Vec<String>> = parts
         .iter()
         .map(|part| {
             let domain = part.trim_start_matches('.').to_lowercase();
+            let domain = without_final_dot(&domain);
 
-            is_plain_name(&domain).then_some(domain)
+            is_plain_name(domain).then(|| domain.to_string())
         })
         .collect();
 
-    domains.filter(|domains| !domains.is_empty())
+    domains
+        .filter(|domains| !domains.is_empty())
+        .map(|domains| (kind, domains))
+}
+
+fn first_hash(line: &str) -> Option<usize> {
+    line.find('#')
+}
+
+/// dnsmasq starts a comment only at a `#` after a space: `server=/d/#` is not one.
+fn hash_after_space(line: &str) -> Option<usize> {
+    line.match_indices('#')
+        .map(|(at, _)| at)
+        .find(|&at| line[..at].ends_with(char::is_whitespace))
+}
+
+/// The name without the dot that marks it as complete.
+fn without_final_dot(name: &str) -> &str {
+    name.strip_suffix('.').unwrap_or(name)
 }
 
 /// A host name as the explicit formats accept it: lowercase letters, digits, `.`, `-`, `_`.
@@ -2229,6 +2258,73 @@ mod tests {
             ]
         );
         assert_eq!(summary.counters.invalid, 3);
+    }
+
+    #[test]
+    fn dnsmasq_server_with_a_hash_is_an_exception() {
+        let text = "server=/a.example/b.example/#\nserver=/c.example/# # note\nlocal=/d.example/#\naddress=/e.example/#  # note\nlocal=/f.example/ # note\nserver=/g.example/1.1.1.1#53\nserver=/h.example/#53\n# server=/i.example/#\n";
+        let (rules, summary) = parse(ListFormat::Dnsmasq, text);
+
+        assert_eq!(
+            rules,
+            [
+                "SubAllow a.example",
+                "SubAllow b.example",
+                "SubAllow c.example",
+                "SubAllow d.example",
+                "SubBlock e.example",
+                "SubBlock f.example"
+            ]
+        );
+        assert_eq!(summary.counters.allow_sub, 4);
+        assert_eq!(summary.counters.invalid, 2);
+        assert_eq!(summary.counters.comments, 1);
+    }
+
+    #[test]
+    fn one_final_dot_is_left_out_in_the_explicit_formats() {
+        for (format, header, body, expected) in [
+            (
+                ListFormat::Hosts,
+                "# Format: hosts\n",
+                "0.0.0.0 A.example. b.example.. c.example\n",
+                vec![
+                    "host 0.0.0.0 a.example",
+                    "host 0.0.0.0 b.example.",
+                    "host 0.0.0.0 c.example",
+                ],
+            ),
+            (
+                ListFormat::Domains,
+                "# Syntax: Domains\n",
+                "a.example.\n.\n",
+                vec!["host 0.0.0.0 a.example"],
+            ),
+            (
+                ListFormat::Wildcard,
+                "# Syntax: Domains Wildcard\n",
+                "*.a.example.\n.b.example\n..c.example.\n*.\n.\n",
+                vec![
+                    "SubBlock a.example",
+                    "SubBlock b.example",
+                    "SubBlock c.example",
+                ],
+            ),
+            (
+                ListFormat::Dnsmasq,
+                "# Syntax: DNSMasq\n",
+                "address=/.a.example./0.0.0.0\nserver=/b.example./#\nlocal=/./\n",
+                vec!["SubBlock a.example", "SubAllow b.example"],
+            ),
+        ] {
+            let text = format!("{header}{body}");
+            let (rules, _) = parse(format, &text);
+            let (detected_rules, summary) = parse(ListFormat::Auto, &text);
+
+            assert_eq!(rules, expected, "{format:?}");
+            assert_eq!(summary.format, format);
+            assert_eq!(detected_rules, expected, "auto as {format:?}");
+        }
     }
 
     #[test]
