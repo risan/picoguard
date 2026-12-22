@@ -76,8 +76,9 @@
         </div>
         <div role="tabpanel" id="p-linux" aria-labelledby="t-linux" class="cmd"><code>curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div>
         <div role="tabpanel" id="p-proxmox" aria-labelledby="t-proxmox" class="cmd" hidden><code>curl -fsSL https://github.com/risan/picoguard/releases/latest/download/proxmox-lxc.sh | bash</code><button type="button" class="copy">Copy</button></div>
-        <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" class="cmd" hidden><code>git clone https://github.com/risan/picoguard &amp;&amp; cd picoguard &amp;&amp; cp dist/picoguard.docker.toml picoguard.toml &amp;&amp; docker compose up -d --build</code><button type="button" class="copy">Copy</button></div>
+        <div role="tabpanel" id="p-docker" aria-labelledby="t-docker" class="cmd" hidden><code>git clone https://github.com/risan/picoguard &amp;&amp; cd picoguard &amp;&amp; cp dist/picoguard.docker.toml picoguard.toml &amp;&amp; docker compose run --rm --build picoguard --hash-password</code><button type="button" class="copy">Copy</button></div>
       </div>
+      <p class="fine" id="docker-note" hidden>The command asks for a password for the status page. Then <a href="https://github.com/risan/picoguard#docker">put it in the config and start picoguard</a>.</p>
       <p class="fine">Free and open source. <a href="#install">See the three steps</a></p>
     </div>
     <div class="scene" aria-hidden="true">
@@ -106,7 +107,7 @@
     <p class="intro">Each square is 1 MB of memory. The red ones are the DNS blocker.</p>
     <div class="boards">
       <figure>
-        <figcaption><strong>picoguard</strong> <span>about 16 MB, with the default lists and a full cache</span></figcaption>
+        <figcaption><strong>picoguard</strong> <span>about 16 MB, with three of its four lists and a full cache</span></figcaption>
         <svg viewBox="0 0 640 40" role="img" aria-label="16 of 256 squares are filled"><rect width="640" height="40" fill="url(#free)"/><rect width="40" height="40" fill="url(#used)"/></svg>
       </figure>
       <figure>

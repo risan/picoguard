@@ -1308,7 +1308,7 @@ impl LogQuery {
             }
         }
 
-        wanted.limit = wanted.limit.clamp(1, MAX_QUERY_LOG_ANSWER);
+        wanted.limit = wanted.limit.min(MAX_QUERY_LOG_ANSWER);
 
         Ok(wanted)
     }

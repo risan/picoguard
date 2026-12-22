@@ -777,12 +777,12 @@ fn upstream_in_force<'a>(
 /// error stops the save. Links and special files are not kept.
 fn keep_unusable(dir: &Path) -> io::Result<()> {
     let path = dir.join(FILE_NAME);
-    let Ok(unusable) = fs::symlink_metadata(&path) else {
-        return Ok(());
+    let unusable = match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
     };
-    if !unusable.is_file() {
-        return Ok(());
-    }
 
     for number in 0..MAX_KEPT_FILES {
         let name = match number {
@@ -797,6 +797,8 @@ fn keep_unusable(dir: &Path) -> io::Result<()> {
             }
 
             Ok(_) => {}
+
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
 
             Err(_) => {
                 fs::hard_link(&path, &name).or_else(|_| fs::rename(&path, &name))?;

@@ -10,6 +10,7 @@ function openTab(tab) {
     other.tabIndex = on ? 0 : -1;
     document.getElementById(other.getAttribute("aria-controls")).hidden = !on;
   });
+  document.getElementById("docker-note").hidden = tab.id !== "t-docker";
 }
 
 tabs.forEach((tab, i) => {

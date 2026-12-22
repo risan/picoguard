@@ -737,7 +737,7 @@ remembered in the browser. The history holds hours, so no names are in it: the t
 stay "since the last clear" and are not per range.
 
 `GET /api/querylog?limit=50&search=phone&result=blocked` (signed-in only) returns the newest queries
-first. `limit` is 1 to 1000 (default 100). `search` keeps the queries whose domain, device name or IP
+first. `limit` is at most 1000 (default 100). `search` keeps the queries whose domain, device name or IP
 address contains the text; upper and lower case are the same. `result` is `blocked` or `allowed`
 (everything that was not blocked). Both filters look through the newest 1000 queries in
 memory.
