@@ -876,7 +876,11 @@ impl ResponseInfo {
                 }
             }
 
-            if matches!(record.rtype, rtype::A | rtype::AAAA) {
+            // A client refuses a reply with a record it cannot decode. The CNAME target is read
+            // without the allocation of `data`.
+            if record.rtype == rtype::CNAME {
+                record.cname_target(msg)?;
+            } else {
                 record.data(msg)?;
             }
 
@@ -2069,6 +2073,32 @@ mod tests {
             remove_opt(&mut bytes, OPT_BEFORE_ADDITIONALS_OPT_START),
             Err(WireError::BadName)
         );
+    }
+
+    #[test]
+    fn a_reply_with_a_record_that_misses_its_name_is_malformed() {
+        let records = [
+            https("example.com.", 60, &[], &[]),
+            cname("example.com.", 60, "a.example."),
+        ];
+
+        for record in records {
+            let query = QuerySpec::new("example.com.", record.record_type());
+            let spec = ResponseSpec {
+                answers: vec![record],
+                ..ResponseSpec::default()
+            };
+            let mut bytes = spec.bytes(&query);
+            let info = ResponseInfo::parse(&bytes).unwrap();
+
+            // The data length follows the TTL. One byte less cuts the name at the end.
+            let length_at = usize::from(info.ttl_offsets[0]) + 5;
+            bytes[length_at] -= 1;
+            bytes.pop();
+
+            assert!(ResponseInfo::rcode_of(&bytes).is_err());
+            assert!(ResponseInfo::parse(&bytes).is_err());
+        }
     }
 
     #[test]

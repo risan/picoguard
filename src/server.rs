@@ -533,16 +533,17 @@ mod tests {
         }
 
         // A port that was free a moment ago can be taken by a test running beside this one
-        // (UDP or TCP): draw again.
+        // (UDP or TCP): draw again. A taken IPv6 port is skipped, not an error.
         let mut attempts = Vec::new();
         let listeners = loop {
             let result = Listeners::bind(&server_config(&["0.0.0.0", "::"], free_port()));
             match result {
-                Ok(listeners) => break listeners,
-
-                Err(error) if attempts.len() < 20 => {
-                    attempts.push(error);
+                Ok(listeners) if listeners.udp.len() == 2 || attempts.len() == 20 => {
+                    break listeners;
                 }
+
+                Ok(_) => attempts.push("only one address".to_string()),
+                Err(error) if attempts.len() < 20 => attempts.push(error),
 
                 Err(error) => panic!("{error}; earlier: {attempts:?}"),
             }

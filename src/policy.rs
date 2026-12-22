@@ -226,7 +226,6 @@ mod tests {
 
     use super::*;
     use crate::dns::test_util::{self, QuerySpec, ResponseSpec};
-    use crate::dns::wire::ResponseInfo;
     use crate::filter::engine::CompiledList;
     use crate::filter::parse::ListFormat;
 
@@ -399,7 +398,6 @@ mod tests {
             .unwrap();
         bytes[length_at + 1] = 2;
         bytes.remove(length_at + 4);
-        assert!(ResponseInfo::parse(&bytes).is_ok());
 
         assert!(matches!(
             response_decision(&view, &bytes),

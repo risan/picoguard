@@ -116,7 +116,8 @@ A change that leaves the saved values as they are writes nothing.
 
 `versions` is optional: send back the versions of the values you change, as `GET` gave them, such
 as `"versions": {"services": "8f3a5c0e1b7d2946"}`. When one was changed meanwhile, by another
-browser tab for example, the answer is 409 and nothing changes. The page always sends them.
+browser tab for example, the answer is 409 and nothing changes, unless the values are already what
+you ask for. The page always sends them.
 
 ### Statistics retention from the page
 
