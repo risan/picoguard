@@ -36,7 +36,9 @@ SafeSearch, the blocked services and how long the statistics history is kept (be
 - A saved file that cannot be used (unreadable, a link or anything but a plain file, larger than
   256 KiB, not valid, or a value that makes the config invalid) never stops picoguard. It starts on
   this file alone, logs one warning, and the page says "Saved settings could not be used:
-  <reason>. Saving from this page replaces them."
+  <reason>. Saving from this page replaces them." The first save then keeps the old file beside the
+  new one as `settings.json.bad` (or `.bad.1` to `.bad.9`, when that name is taken), so you can
+  still repair it. A link or a special file is not kept.
 - `picoguard --check` checks the saved file too. When it would be ignored, it prints
   `warning: saved settings in <path> will be ignored: <reason>`, and still `OK` with exit code 0:
   picoguard would start.
@@ -61,6 +63,11 @@ comes from (`"from": "page"` or `"file"`), and nothing of `[web]`:
 `false` after a save failed, until one works. `memory` is the [memory estimate](#the-memory-budget)
 and the budget it is checked against.
 
+One change from the page is applied at a time. A change that needs a download (a new list, a
+blocked service) can take minutes; the page's reads and DNS go on meanwhile with the settings in
+force. Another change waits up to 2 seconds and then answers 409 "another change is still being
+applied (a list may be downloading); try again in a moment", and nothing of it is saved.
+
 ### Upstream servers and cache from the page
 
 The Settings tab has a card for each. Every change is saved and put in force at once, without a
@@ -82,7 +89,8 @@ back to this file's values after asking; otherwise it says "From the config file
 - **Cache**: `max_entries`, `max_bytes` (256 KiB to 16 MiB from the page; the card asks in
   KiB), `min_ttl`, `max_ttl` and `optimistic`. Saving a change empties the cache, like Clear
   cache, and the new limits and TTLs apply to the next answer. The other `[cache]` keys stay in
-  this file. A larger `max_bytes` that would take the [memory estimate](#the-memory-budget) past
+  this file, and only this file can set a cache over 16 MiB: such a cache keeps working, but the
+  page refuses to save one. A larger `max_bytes` that would take the [memory estimate](#the-memory-budget) past
   the budget is refused with 400 "a cache of 16.0 MB would pass the memory budget: the estimate
   would be 51.2 MB of 48.0 MB"; a smaller one always works. Sent in one change with `services`,
   the cache is checked together with the services of that change, and passing the budget answers
@@ -194,8 +202,8 @@ cannot change them (409).
   refresh hours. The page answers at once, shows the list as "checking" while it is downloaded
   and compiled, then "added", "refused: <name> needs X MB, Y MB left of Z MB" (it would pass the
   [memory budget](#the-memory-budget)) or "failed: <name>: <reason>" (the download or the list
-  failed). A refused or failed list is not saved. One list is checked at a time; a second Add
-  meanwhile answers 409. At most 32 block lists and 16 allowlists; one address once per role.
+  failed). A list without a single rule fails with "no rules found in it". A refused or failed list
+  is not saved. While one list is checked, another change of any kind answers 409. At most 32 block lists and 16 allowlists; one address once per role.
 - A list added from the page is a list like the others: refreshed every `refresh_hours`, the last
   good copy kept on a failure, and its copy kept on disk under `persist_lists`, so it comes back
   at start without a download. A refresh of it never writes `settings.json`.
@@ -206,7 +214,7 @@ The API, all `POST` with a JSON body, signed in. A list is named by its `role` (
 
 | Route | Body | Answer |
 |---|---|---|
-| `/api/lists/add` | `{"role": "block", "name": "HaGeZi Pro", "url": "https://...", "refresh_hours": 24}` | 202 `{"list": "checking"}`; 400 with the reason; 409 while another add is checked |
+| `/api/lists/add` | `{"role": "block", "name": "HaGeZi Pro", "url": "https://...", "refresh_hours": 24}` | 202 `{"list": "checking"}`; 400 with the reason; 409 while another change is applied |
 | `/api/lists/edit` | `{"role", "source"}` with any of `"name"`, `"refresh_hours"`, `"enabled"` | the lists as `GET /api/lists`; 404 for a list that is not there; 409 for a file list or a list turned on that would pass the budget; 502 when it cannot be downloaded |
 | `/api/lists/remove` | `{"role", "source"}` | the lists, as above |
 | `/api/lists/reset` | `{}` | the lists, back to this file's |
@@ -454,7 +462,8 @@ and once among the `[[allowlists]]`.
 
 Downloads use `If-None-Match` and `If-Modified-Since`, and send `Accept-Encoding: identity`:
 picoguard does not decompress, so a reply that is compressed anyway fails. A failed download keeps the last good list.
-A download that takes longer than 10 minutes in all fails. A redirect to a loopback, private, shared (`100.64.0.0/10`, Tailscale),
+A download that takes longer than 10 minutes in all fails. When a host has several addresses, one
+that does not connect (TLS included) within 8 seconds is left for the next. A redirect to a loopback, private, shared (`100.64.0.0/10`, Tailscale),
 link-local or unspecified address fails too, unless the list URL itself points into those ranges.
 A list in `[[lists]]` that blocks any of three made-up check names (for example because of a rule
 like `||*^` or `/./`) is refused the same way: the last good copy stays and the status page shows the
@@ -658,6 +667,10 @@ and the page says so. The top lists, the
 upstream servers and the cache size are left out of `/api/status`, and the page hides them.
 picoguard logs one warning at start when no password is set. Every device that may open the page
 could otherwise read the household's queries and switch blocking off.
+
+A port that another program holds stops only the page, never DNS. picoguard logs it, serves the page
+on the other addresses of `bind`, and tries again every 30 seconds, so the page opens by itself once
+the port is free.
 
 The Upstreams card, and the `upstreams` field of `/api/status`, cover every server in
 `[upstream] servers` and then the `[local]` resolver when one is set. The API lists them in that
@@ -885,12 +898,13 @@ also gets an **Update** button that installs it ([how it works](install.md#from-
 What the check does:
 
 - It asks `api.github.com` for the latest release of picoguard: once a few minutes after start,
-  then once a day. It goes through your configured `[upstream]` servers like a list download and
+  then once a day. After a failed check it tries again an hour later, up to 3 times, and then
+  returns to once a day. It goes through your configured `[upstream]` servers like a list download and
   keeps nothing on disk.
 - It sends a plain GET whose only identifying part is picoguard's User-Agent, which holds the
   version (`picoguard/<version>`), and, from the second check on, the ETag of the last answer. No
   cookie, no token, no account.
-- A failed check is logged once at `warn` (a missing release at `info`) and changes nothing on the
+- A failed check is logged at `warn` (a missing release at `info`) and changes nothing on the
   page. It never affects DNS answers.
 - With `check = false`, or with the status page turned off (`[web] enabled = false`), picoguard
   makes no request and no DNS lookup for GitHub.
@@ -940,7 +954,7 @@ The table is a plan from the formula above. It has not been measured on a board 
 | 256 MB, lighter | HaGeZi Pro and HaGeZi TIF mini only | at most about 260k | 10,000 entries | about 12 to 15 MB |
 | 256 MB, stricter | The default, with HaGeZi Pro++ in place of Pro (see the note below) | about 510k | 10,000 entries | about 0.1 MB more than the default |
 | 512 MB | The default or the stricter row, plus a larger cache and more lists (the installer's `large` choice is Pro++ with this cache) | up to about 1 million | `max_entries = 30000`, `max_bytes = 12582912` | about 25 to 35 MB |
-| 1 GB or more | Any mix, for example several regional lists | up to about 3 million (raise `max_rules` for a list over 1.5 million) | `max_entries = 100000`, `max_bytes = 41943040` | about 60 to 90 MB |
+| 1 GB or more | Any mix, for example several regional lists | up to about 3 million (raise `max_rules` for a list over 1.5 million) | `max_entries = 40000`, `max_bytes = 16777216`, and `memory_mb = 160` in `[limits]` (the installer's `xlarge` choice) | about 45 to 60 MB |
 
 Notes:
 

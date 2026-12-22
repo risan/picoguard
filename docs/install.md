@@ -111,8 +111,9 @@ The four questions (press Enter for the default; every question also has a flag,
    [Choose lists for your board](configuration.md#choose-lists-for-your-board).
 3. **Router.** Its address (default: this device's gateway) goes into the `[local]` section, so
    names and reverse lookups of your own devices keep working.
-4. **Status page.** The port (8080) and a password for the user `admin`. Press Enter and the
-   script makes a random 16-character password and shows it once at the end. Type your own, or
+4. **Status page.** The port (8080; one that another program uses is refused) and a password for
+   the user `admin`. Press Enter and the script makes a random 16-character password and shows it
+   once at the end, also when picoguard then fails to start. Type your own, or
    `none` for no password. The config keeps only a hash of the password (`password_hash`), so
    note it down; to set a new one, see [Set a new status page
    password](#set-a-new-status-page-password).
@@ -126,7 +127,8 @@ since. If anything else holds the port (AdGuard Home, dnsmasq, Pi-hole, unbound)
 the process and its unit, prints what to do, and stops. It never stops another DNS server itself.
 
 When it is done, the script runs a test lookup and prints the device address and the status page
-URL. Next, [point your network at picoguard](#3-point-your-network-at-picoguard).
+URL. When picoguard does not serve the page, for example because another program took its port, the
+script says that instead of the URL. Next, [point your network at picoguard](#3-point-your-network-at-picoguard).
 
 Good to know:
 
@@ -136,15 +138,18 @@ Good to know:
 - When you upgrade, the script keeps the previous binary, unit, config and memory drop-in. If the
   restart fails, or the new version does not answer a test lookup, it puts them back, restarts the
   old version and says so. The test lookup goes to an address from `[server] bind` that the device
-  can reach (`127.0.0.1` for `0.0.0.0`, `::1` when only IPv6 is bound).
-- The xlarge lists (HaGeZi Ultimate and the full TIF) get `max_rules = 3000000` in the config and,
+  can reach (`127.0.0.1` for `0.0.0.0`, a loopback address you set, such as `127.0.0.2`, or `::1`
+  when only IPv6 is bound).
+- The xlarge lists (HaGeZi Ultimate and the full TIF) get `max_rules = 3000000`, a 16 MiB cache and
+  `memory_mb = 160` in the config and,
   on systemd, a drop-in `/etc/systemd/system/picoguard.service.d/memory.conf` with `MemoryMax=192M`.
   The script only creates, replaces or removes that drop-in while its first line is
   `# Written by install.sh for the xlarge lists.`. A `memory.conf` of your own is left alone, and
   the script warns when the xlarge lists need a higher limit than it sets.
 - If an install fails after the systemd-resolved change, the change is undone.
 - An existing config is never overwritten. `--reconfigure` asks the questions again and saves the
-  old file as `picoguard.toml.bak.<time>` first.
+  old file as `picoguard.toml.bak.<time>` first. What you saved on the status page
+  (`/var/lib/picoguard/settings.json`) still wins over the new config; the script warns about it.
 - `--no-start` installs everything and starts nothing.
 - `--binary FILE` installs a binary you built yourself, without a checksum check. `--version vX.Y.Z` picks a release.
 - `sh install.sh --uninstall` removes the binary, the service, the update installer with its
@@ -736,7 +741,9 @@ that:
 - you use the right port (`:8080` by default, see `web.port`);
 - you open it by IP address, or you added your host name to `web.hostnames`. Other host names get
   an error on purpose, as protection against attacks from web pages;
-- `web.enabled` is not `false`.
+- `web.enabled` is not `false`;
+- no other program holds the port: `ss -ltnp 'sport = :8080'`. picoguard then logs "cannot listen",
+  answers DNS as usual, and opens the page within 30 seconds after the port is free.
 
 **Lists never download, and the log says the TLS certificate is not valid (clock not set).**
 Small boards have no battery clock. After a boot the time can be years wrong until the network sets
@@ -748,6 +755,19 @@ apt install chrony
 
 or enable `systemd-timesyncd` (`systemctl enable --now systemd-timesyncd`). Check with `date`.
 Restart picoguard once the time is right: `systemctl restart picoguard`.
+
+If the device resolves names through picoguard itself, give the time service a server by **IP
+address**. A server given by name needs DNS, DNS over HTTPS needs the right time, and so neither
+would ever start. Use your router if it serves time, or a public server with a fixed address:
+
+```sh
+# chrony: add to /etc/chrony/chrony.conf, then restart chrony
+server 162.159.200.1 iburst
+
+# systemd-timesyncd: in /etc/systemd/timesyncd.conf, then restart systemd-timesyncd
+[Time]
+NTP=162.159.200.1
+```
 
 **The page says "the installer did not answer within 10 minutes".**
 The Update button staged the files, but nothing installed them. Check, in this order:
