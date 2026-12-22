@@ -128,7 +128,8 @@ the process and its unit, prints what to do, and stops. It never stops another D
 
 When it is done, the script runs a test lookup and prints the device address and the status page
 URL. When picoguard does not serve the page, for example because another program took its port, the
-script says that instead of the URL. Next, [point your network at picoguard](#3-point-your-network-at-picoguard).
+script says that instead of the URL. When it cannot see who holds the port, it prints the URL and
+says so: sign in only when the page shows picoguard. Next, [point your network at picoguard](#3-point-your-network-at-picoguard).
 
 Good to know:
 

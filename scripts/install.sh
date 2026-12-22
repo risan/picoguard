@@ -1015,8 +1015,8 @@ secure_config_files() {
     done
 }
 
-# Prints "name pid" for each listener on port $1, one per line (pid is - when unknown). $2 is
-# tcp or udp, or left out for both.
+# Prints "name pid address" for each listener on port $1, one per line. The pid is - and the
+# address ? when unknown; * is every address. $2 is tcp or udp, or left out for both.
 port_owners() {
     if command -v ss >/dev/null 2>&1; then
         ss -lntup 2>/dev/null | awk -v port="$1" -v kind="${2:-.}" '
@@ -1029,7 +1029,11 @@ port_owners() {
                 if (match($0, /pid=[0-9]+/)) {
                     pid = substr($0, RSTART + 4, RLENGTH - 4)
                 }
-                print name, pid
+                address = $5
+                sub(/:[0-9]+$/, "", address)
+                sub(/%.*/, "", address)
+                gsub(/[][]/, "", address)
+                print name, pid, address
             }'
     elif command -v netstat >/dev/null 2>&1; then
         netstat -lntup 2>/dev/null | awk -v port="$1" -v kind="${2:-.}" '
@@ -1042,7 +1046,9 @@ port_owners() {
                     name = $NF
                     sub(/^[0-9]+\//, "", name)
                 }
-                print name, pid
+                address = $4
+                sub(/:[0-9]+$/, "", address)
+                print name, pid, address
             }'
     else
         proc_net_port_owners "$1" "${2:-.}"
@@ -1069,7 +1075,7 @@ proc_net_port_owners() {
             fi
         done
 
-        say "$name $pid"
+        say "$name $pid ?"
     done
 }
 
@@ -1113,10 +1119,15 @@ foreign_port_owners() {
     fi
 }
 
-# $1 is a "name pid" line.
+# $1 is a line of port_owners.
+owner_pid() {
+    pid=${1#* }
+    say "${pid%% *}"
+}
+
 owner_unit() {
-    if [ "$INIT" = systemd ] && [ "${1#* }" != - ]; then
-        systemd_unit_of_pid "${1#* }"
+    if [ "$INIT" = systemd ] && [ "$(owner_pid "$1")" != - ]; then
+        systemd_unit_of_pid "$(owner_pid "$1")"
     fi
 }
 
@@ -1124,12 +1135,12 @@ owner_text() {
     unit=$(owner_unit "$1")
     printf '%s' "${1%% *}"
 
-    if [ "${1#* }" != - ]; then
-        printf ' (pid %s%s)' "${1#* }" "${unit:+, systemd unit $unit}"
+    if [ "$(owner_pid "$1")" != - ]; then
+        printf ' (pid %s%s)' "$(owner_pid "$1")" "${unit:+, systemd unit $unit}"
     fi
 }
 
-# $1 is a "name pid" line. This script never stops another DNS server.
+# $1 is a line of port_owners. This script never stops another DNS server.
 fail_port_53_busy() {
     name=${1%% *}
     unit=$(owner_unit "$1")
@@ -2196,31 +2207,37 @@ device_addresses() {
             ip -4 -o addr show scope global 2>/dev/null | awk '{ split($4, a, "/"); print a[1] }'
         } | awk '!seen[$0]++'
     elif command -v hostname >/dev/null 2>&1; then
-        hostname -I 2>/dev/null | tr ' ' '\n' | sed '/^$/d' || true
+        hostname -I 2>/dev/null | tr ' ' '\n' | sed '/^$/d; /:/d' || true
     fi
 }
 
-# The addresses of [web] bind that a browser can open.
-web_addresses() {
-    binds=$(toml_strings web bind "$CONFIG_PATH")
-
-    if [ -z "$binds" ]; then
-        binds=0.0.0.0
+device_ipv6_addresses() {
+    if command -v ip >/dev/null 2>&1; then
+        ip -6 -o addr show scope global 2>/dev/null |
+            awk '!/temporary|deprecated|tentative/ { split($4, a, "/"); print a[1] }'
+    elif command -v hostname >/dev/null 2>&1; then
+        hostname -I 2>/dev/null | tr ' ' '\n' | grep : || true
     fi
-
-    for bind in $binds; do
-        case $bind in
-            0.0.0.0) device_addresses ;;
-            ::) ;;
-            *:*) say "[$bind]" ;;
-            *) say "$bind" ;;
-        esac
-    done
 }
 
-# Names the status page only when picoguard serves it: the login must never be typed into
-# another program that holds the port. An "unknown" owner is picoguard here, since it runs and
-# this root cannot see its processes.
+# Who listens on the address $1 of [web] bind, from the lines of port_owners on standard input:
+# "picoguard", "unknown" when that cannot be read, or nothing for nobody or another program.
+page_owner() {
+    awk -v bind="$1" '
+        $1 != "picoguard" && $1 != "unknown" { next }
+        $NF == bind || ($NF == "*" && bind ~ /^(0\.0\.0\.0|::)$/) { found[$1] = 1 }
+        $NF == "?" { found["unknown"] = 1 }
+        END {
+            if ("picoguard" in found) {
+                print "picoguard"
+            } else if ("unknown" in found) {
+                print "unknown"
+            }
+        }'
+}
+
+# Prints the addresses of the status page that picoguard serves, and only those: the login must
+# never be typed into another program that holds the port.
 print_web_page() {
     if [ "$(toml_value web enabled "$CONFIG_PATH")" = false ]; then
         return 0
@@ -2228,17 +2245,63 @@ print_web_page() {
 
     web_port=$(toml_value web port "$CONFIG_PATH")
     web_port=${web_port:-8080}
-    owners=$(port_owners "$web_port" tcp)
-    other=$(printf '%s\n' "$owners" | grep -v -e '^picoguard ' -e '^unknown ' -e '^$' | head -n 1 || true)
+    binds=$(toml_strings web bind "$CONFIG_PATH")
+    listeners=$(port_owners "$web_port" tcp)
+    closed=
+    unchecked=
+    has_ipv4=
 
-    if [ -n "$other" ]; then
-        warn "the status page is not available: port $web_port is used by $(owner_text "$other"). DNS works. picoguard tries the port again every 30 seconds; to use another one, change [web] port in $CONFIG_PATH."
-    elif [ -z "$owners" ]; then
-        warn "the status page does not listen on port $web_port yet. DNS works. Look at the log of picoguard for the reason."
-    else
-        for address in $(web_addresses); do
+    # In byte order the IPv4 addresses come before "::".
+    for bind in $(printf '%s\n' ${binds:-0.0.0.0 ::} | LC_ALL=C sort); do
+        owner=$(printf '%s\n' "$listeners" | page_owner "$bind")
+
+        if [ -z "$owner" ]; then
+            # Without IPv6 in the kernel there is nothing to open.
+            if [ "$bind" != :: ] || [ -e /proc/net/if_inet6 ]; then
+                closed="$closed $bind"
+            fi
+
+            continue
+        fi
+
+        case $bind in
+            0.0.0.0) addresses=$(device_addresses) ;;
+            ::)
+                if [ -n "$has_ipv4" ]; then
+                    continue
+                fi
+
+                addresses=$(device_ipv6_addresses)
+
+                if [ -z "$addresses" ]; then
+                    warn "the status page listens on IPv6 only, and this device has no IPv6 address that others can reach."
+                fi
+                ;;
+            *) addresses=$bind ;;
+        esac
+
+        for address in $addresses; do
+            case $address in
+                *:*) address="[$address]" ;;
+                127.*) ;;
+                *) has_ipv4=1 ;;
+            esac
+
             say "  Status page:     http://$address:$web_port/"
         done
+
+        if [ "$owner" = unknown ]; then
+            unchecked=1
+        fi
+    done
+
+    if [ -n "$unchecked" ]; then
+        warn "the installer could not check that picoguard serves the status page at the address above. Sign in only when the page shows picoguard."
+    fi
+
+    if [ -n "$closed" ]; then
+        other=$(printf '%s\n' "$listeners" | grep -v -e '^picoguard ' -e '^unknown ' -e '^$' | head -n 1 || true)
+        warn "picoguard does not serve the status page on$closed (port $web_port)${other:+; the port is used by $(owner_text "$other")}. DNS works. picoguard tries again every 30 seconds, and its log says why. To use another port, change [web] port in $CONFIG_PATH."
     fi
 }
 
