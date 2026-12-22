@@ -29,7 +29,9 @@ use crate::lists::{Downloader, Limits, Refresh, RefreshError, Updated, Validator
 use crate::memory::{self, ListBytes, Memory};
 use crate::pipeline::Pipeline;
 use crate::policy::Policy;
-use crate::services::{self, MAX_SELECTED_RULES, ServiceList, Services, ServicesView, Wanted};
+use crate::services::{
+    self, MAX_SELECTED_RULES, ServiceList, ServiceSet, Services, ServicesView, Wanted,
+};
 use crate::settings::{
     self, ChangeError, ListRole, PageChange, PageList, SaveError, Saved, Settings,
 };
@@ -255,7 +257,7 @@ pub(crate) struct Assembly {
 
 /// The lists of the blocked services and the engine with them, not in force yet.
 pub(crate) struct BuiltServices {
-    lists: Vec<ServiceList>,
+    set: ServiceSet,
     engine: Arc<Engine>,
 }
 
@@ -522,7 +524,7 @@ impl ListControl {
         old: &[String],
         new: &[String],
         cache_max_bytes: usize,
-    ) -> Result<Vec<ServiceList>, ChangeError> {
+    ) -> Result<ServiceSet, ChangeError> {
         let added: Vec<&String> = new.iter().filter(|id| !old.contains(id)).collect();
         let unknown = |state: &services::State| {
             let index = state.index.as_ref()?;
@@ -543,14 +545,17 @@ impl ListControl {
             .filter_map(|id| in_force.iter().find(|list| *list.id == **id).cloned())
             .collect();
         drop(in_force);
-        let wanted = if added.is_empty() {
+        let missing: Vec<String> = if added.is_empty() {
             Vec::new()
         } else {
-            let missing: Vec<String> = new
-                .iter()
+            new.iter()
                 .filter(|id| !kept.iter().any(|list| *list.id == ***id))
                 .cloned()
-                .collect();
+                .collect()
+        };
+        let wanted = if missing.is_empty() {
+            Vec::new()
+        } else {
             let wanted = self.services.fetch(&missing).await.map_err(|error| {
                 ChangeError::Unavailable(format!(
                     "could not download the catalog of the blocked services: {error}"
@@ -563,13 +568,11 @@ impl ListControl {
             wanted
         };
 
-        let (lists, _) = self.compile_services(kept, wanted, cache_max_bytes).await?;
-        let unusable = added
-            .iter()
-            .find(|id| !lists.iter().any(|list| *list.id == ***id));
-        if let Some(id) = unusable {
+        let mut set = self.compile_services(kept, wanted, cache_max_bytes).await?;
+        let has_list = |id: &str| set.lists.iter().any(|list| *list.id == *id);
+        if let Some(id) = added.iter().find(|id| !has_list(id)) {
             if let Some(worker) = self.services.worker() {
-                worker.discard(lists);
+                worker.discard(set.lists);
             }
 
             return Err(ChangeError::Unavailable(format!(
@@ -577,7 +580,22 @@ impl ListControl {
             )));
         }
 
-        Ok(lists)
+        // A service that was not looked up now stays as it was.
+        let before = self.services.state.lock().unwrap().unavailable.clone();
+        let unavailable = new
+            .iter()
+            .filter(|id| {
+                if missing.contains(id) {
+                    !has_list(id)
+                } else {
+                    before.contains(id)
+                }
+            })
+            .cloned()
+            .collect();
+        set.unavailable = unavailable;
+
+        Ok(set)
     }
 
     /// `kept` and the lists of `wanted`, each compiled within the room the budget leaves while
@@ -587,14 +605,14 @@ impl ListControl {
     /// services in force, unless that leaves the estimate no higher than now; else the reason.
     /// A service that does not compile (it blocks a canary name) refuses the whole set, so a
     /// refresh never drops a service that stays switched on. One whose rules compile to nothing
-    /// keeps the list it has in force, if any, and its id is in the second part of the result.
+    /// keeps the list it has in force, if any, and is named as unavailable.
     /// The caller holds the admission lock.
     async fn compile_services(
         &self,
         kept: Vec<ServiceList>,
         wanted: Vec<Wanted>,
         cache_max_bytes: usize,
-    ) -> Result<(Vec<ServiceList>, Vec<String>), ChangeError> {
+    ) -> Result<ServiceSet, ChangeError> {
         let Some(worker) = self.services.worker() else {
             return Err(ChangeError::Unavailable(
                 "the blocked services are not running".to_string(),
@@ -606,17 +624,20 @@ impl ListControl {
                 .iter()
                 .map(|(_, _, rules)| rules.lines().count())
                 .sum::<usize>();
-        if rules > MAX_SELECTED_RULES {
-            return Err(ChangeError::Invalid(format!(
+        let over_the_cap = |rules: usize| {
+            ChangeError::Invalid(format!(
                 "the services switched on would hold {rules} rules, more than {MAX_SELECTED_RULES}"
-            )));
+            ))
+        };
+        if rules > MAX_SELECTED_RULES {
+            return Err(over_the_cap(rules));
         }
 
         let fixed = self.fixed_bytes;
         let cache = self.cache_max_bytes.load(Ordering::Relaxed);
         let mut held = self.list_bytes();
         let mut lists = kept;
-        let mut unusable = Vec::new();
+        let mut unavailable = Vec::new();
         for (id, name, rules) in wanted {
             let left = self
                 .budget_bytes
@@ -626,7 +647,7 @@ impl ListControl {
                 Ok(compiled) if compiled.list.rule_count() == 0 => {
                     let in_force = &self.assembly.lock().await.services;
                     lists.extend(in_force.iter().find(|list| list.id == id).cloned());
-                    unusable.push(id.into_string());
+                    unavailable.push(id.into_string());
                 }
 
                 Ok(compiled) => {
@@ -661,6 +682,14 @@ impl ListControl {
             }
         }
 
+        // A list kept in place of an unusable one may hold more rules than the catalog had.
+        let rules = lists.iter().map(|list| list.rules).sum();
+        if rules > MAX_SELECTED_RULES {
+            worker.discard(lists);
+
+            return Err(over_the_cap(rules));
+        }
+
         let mut after = self.list_bytes();
         *after.last_mut().expect("the services are counted last") = group_bytes(&lists);
         let estimate = memory::estimate(fixed, cache_max_bytes, &after);
@@ -679,7 +708,7 @@ impl ListControl {
             )));
         }
 
-        Ok((lists, unusable))
+        Ok(ServiceSet { lists, unavailable })
     }
 
     /// The assembly lock (see `admission`). The caller holds the admission lock too when it
@@ -688,29 +717,29 @@ impl ListControl {
         self.assembly.lock().await
     }
 
-    /// Builds the engine with `lists` as the blocked services. It fits only while the caller
+    /// Builds the engine with the lists of `set` as the blocked services. It fits only while the caller
     /// holds the lock of `assembly`.
     pub(crate) async fn build_services(
         &self,
         assembly: &Assembly,
-        lists: Vec<ServiceList>,
+        set: ServiceSet,
     ) -> Result<BuiltServices, ChangeError> {
         let Some(worker) = self.services.worker() else {
             return Err(ChangeError::NotApplied);
         };
 
         match assembly
-            .engine(&assembly.main, &assembly.allowlists, &lists, worker)
+            .engine(&assembly.main, &assembly.allowlists, &set.lists, worker)
             .await
         {
             Ok(engine) => Ok(BuiltServices {
-                lists,
+                set,
                 engine: Arc::new(engine),
             }),
 
             Err(error) => {
                 log::warn!("cannot build the filter with the blocked services: {error:?}");
-                worker.discard(lists);
+                worker.discard(set.lists);
 
                 Err(ChangeError::NotApplied)
             }
@@ -726,16 +755,15 @@ impl ListControl {
         built: BuiltServices,
         selection: Vec<String>,
         downloaded: bool,
-    ) -> BuiltServices {
-        let bytes = group_bytes(&built.lists);
-        let replaced = BuiltServices {
-            engine: self.policy.swap_engine(built.engine),
-            lists: std::mem::replace(&mut assembly.services, built.lists),
-        };
-        self.services_in_force(bytes, selection, downloaded);
+    ) -> (Arc<Engine>, Vec<ServiceList>) {
+        let ServiceSet { lists, unavailable } = built.set;
+        let bytes = group_bytes(&lists);
+        let old_engine = self.policy.swap_engine(built.engine);
+        let old_lists = std::mem::replace(&mut assembly.services, lists);
+        self.services_in_force(bytes, selection, unavailable, downloaded);
         self.services.changed.notify_one();
 
-        replaced
+        (old_engine, old_lists)
     }
 
     /// Downloads the catalog again and puts the lists of the services switched on in force,
@@ -749,10 +777,10 @@ impl ListControl {
             return;
         }
 
-        let mut unavailable = Vec::new();
+        let mut missing = Vec::new();
         let refreshed = match self.services.fetch(&selection).await {
             Ok(wanted) => {
-                unavailable = selection
+                missing = selection
                     .iter()
                     .filter(|id| !wanted.iter().any(|(wanted_id, _, _)| **wanted_id == **id))
                     .cloned()
@@ -763,7 +791,7 @@ impl ListControl {
                     .await
                     .services
                     .iter()
-                    .filter(|list| unavailable.iter().any(|id| **id == *list.id))
+                    .filter(|list| missing.iter().any(|id| **id == *list.id))
                     .cloned()
                     .collect();
 
@@ -781,8 +809,14 @@ impl ListControl {
         };
 
         match refreshed {
-            Ok((lists, unusable)) => {
-                unavailable.extend(unusable);
+            Ok(mut set) => {
+                set.unavailable.extend(missing);
+                if !set.unavailable.is_empty() {
+                    let reason = services::no_usable_rules(&set.unavailable);
+                    log::warn!("blocked services: {reason}");
+                }
+
+                let lists = &set.lists;
                 let in_force = self.assembly.lock().await;
                 let same = in_force.services.len() == lists.len()
                     && in_force.services.iter().all(|old| {
@@ -793,28 +827,19 @@ impl ListControl {
                 drop(in_force);
 
                 if same {
-                    self.services_checked();
+                    self.services_checked(set.unavailable);
                     if let Some(worker) = self.services.worker() {
-                        worker.discard(lists);
+                        worker.discard(set.lists);
                         let _ = worker.run(|| ()).await;
                     }
                 } else {
                     log::info!("blocked services: {} lists", lists.len());
                     let mut assembly = self.assembly.lock().await;
-                    if let Ok(built) = self.build_services(&assembly, lists).await {
+                    if let Ok(built) = self.build_services(&assembly, set).await {
                         let replaced = self.install_services(&mut assembly, built, selection, true);
                         drop(assembly);
                         drop_off_runtime(replaced).await;
                     }
-                }
-
-                if !unavailable.is_empty() {
-                    let message = format!(
-                        "the catalog has no usable rules for {}; a list already in force stays",
-                        unavailable.join(", ")
-                    );
-                    log::warn!("blocked services: {message}");
-                    self.services.state.lock().unwrap().error = Some(message);
                 }
             }
 
@@ -836,7 +861,13 @@ impl ListControl {
     }
 
     /// The lists of the blocked services `selection`, which count `bytes`, are in force.
-    fn services_in_force(&self, bytes: ListBytes, selection: Vec<String>, downloaded: bool) {
+    fn services_in_force(
+        &self,
+        bytes: ListBytes,
+        selection: Vec<String>,
+        unavailable: Vec<String>,
+        downloaded: bool,
+    ) {
         let mut state = self.services.state.lock().unwrap();
         state.bytes = bytes;
         state.next_check = if selection.is_empty() {
@@ -849,12 +880,14 @@ impl ListControl {
             state.next_check.or_else(|| Some(Instant::now()))
         };
         state.selection = selection;
+        state.unavailable = unavailable;
     }
 
     /// The catalog was read and its lists are in force: the next check is a refresh interval
     /// away.
-    fn services_checked(&self) {
+    fn services_checked(&self, unavailable: Vec<String>) {
         let mut state = self.services.state.lock().unwrap();
+        state.unavailable = unavailable;
         state.failures = 0;
         state.next_check = Some(Instant::now() + jittered(self.services.interval));
     }

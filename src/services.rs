@@ -53,6 +53,13 @@ impl ServiceList {
     }
 }
 
+/// The lists of the services switched on, ready to be put in force together.
+pub(crate) struct ServiceSet {
+    pub lists: Vec<ServiceList>,
+    /// The ids switched on without usable rules in the catalog; see `State::unavailable`.
+    pub unavailable: Vec<String>,
+}
+
 /// The rules of a service to compile: its id, its name and its rules, one per line.
 pub(crate) type Wanted = (Box<str>, Box<str>, String);
 
@@ -70,6 +77,10 @@ pub(crate) struct State {
     pub asked_at: Option<Instant>,
     /// The ids switched on in force.
     pub selection: Vec<String>,
+    /// The ids switched on that had no usable rules when the catalog was last read for them,
+    /// whether or not an older list of theirs is in force. Kept until their rules compile or
+    /// they are switched off, whatever else is downloaded meanwhile.
+    pub unavailable: Vec<String>,
     /// The service lists in force, as one group of the memory estimate (plan D8).
     pub bytes: ListBytes,
     /// When the catalog is downloaded again; `None` with no service switched on.
@@ -210,6 +221,9 @@ impl Services {
             }
         }
 
+        let error = state.error.clone().or_else(|| {
+            (!state.unavailable.is_empty()).then(|| no_usable_rules(&state.unavailable))
+        });
         let waiting = state.error.is_none()
             && (state.index.is_none()
                 || (!state.selection.is_empty() && state.loaded_at.is_none()));
@@ -221,10 +235,19 @@ impl Services {
                     .ok()
                     .map(|since| since.as_secs())
             }),
-            error: state.error.clone(),
+            error,
+            unavailable: state.unavailable.clone(),
             loading: state.fetching || waiting,
         }
     }
+}
+
+/// Why the services `ids` are unavailable.
+pub(crate) fn no_usable_rules(ids: &[String]) -> String {
+    format!(
+        "the catalog has no usable rules for {}; a list already in force stays",
+        ids.join(", ")
+    )
 }
 
 /// `GET /api/services`.
@@ -234,6 +257,8 @@ pub struct ServicesView {
     /// Seconds since the epoch.
     pub loaded_at: Option<u64>,
     pub error: Option<String>,
+    /// The ids switched on without usable rules in the catalog.
+    pub unavailable: Vec<String>,
     pub loading: bool,
 }
 

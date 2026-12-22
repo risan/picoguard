@@ -175,11 +175,12 @@ call starts the download:
 
 ```json
 {"services": [{"id": "tiktok", "name": "TikTok", "group": "social_network", "on": true}],
- "loaded_at": 1793491200, "error": null, "loading": false}
+ "loaded_at": 1793491200, "error": null, "unavailable": [], "loading": false}
 ```
 
 `loaded_at` is when the catalog was last read (seconds since 1970), `error` why the last download
-or refresh failed (until one works), and `loading` is true until the catalog, or the lists of the
+or refresh failed (until one works) or which services have no usable rules, `unavailable` the ids
+of those services, until their rules can be used or they are switched off, and `loading` is true until the catalog, or the lists of the
 services switched on, are read.
 
 ### Lists from the page

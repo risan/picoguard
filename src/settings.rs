@@ -625,16 +625,16 @@ pub(crate) async fn apply(
         }
     };
     let saved_change = async {
-        let lists = if services_change {
-            let lists = control.prepare_services(old_services, new_services, new_max_bytes);
+        let set = if services_change {
+            let set = control.prepare_services(old_services, new_services, new_max_bytes);
 
-            Some(lists.await?)
+            Some(set.await?)
         } else {
             None
         };
         let assembly = control.assembly().await;
-        if let Some(lists) = lists {
-            prepared.services = Some(control.build_services(&assembly, lists).await?);
+        if let Some(set) = set {
+            prepared.services = Some(control.build_services(&assembly, set).await?);
         }
 
         saved.save(&next).await.map_err(ChangeError::NotSaved)?;
@@ -879,6 +879,21 @@ mod tests {
 
     fn reason(settings: &Settings) -> String {
         merged(&Config::default(), settings).expect_err("settings should be refused")
+    }
+
+    #[test]
+    fn a_cache_over_the_limit_of_the_page_still_works_from_the_config_file() {
+        let mut file = Config::default();
+        file.cache.max_bytes = 40 * 1024 * 1024;
+        file.limits.memory_mb = 160;
+        let other_change = Settings {
+            safe_search: Some(true),
+            ..Settings::default()
+        };
+
+        let config = merged(&file, &other_change).unwrap();
+
+        assert_eq!(config.cache.max_bytes, 40 * 1024 * 1024);
     }
 
     #[test]
