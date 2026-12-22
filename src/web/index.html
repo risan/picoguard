@@ -619,6 +619,8 @@ let logResult = "";
 let logTimer = 0;
 // Counts the reads of the log: only the newest one is shown.
 let logTurn = 0;
+// A new search or filter is not drawn yet. The read that shows it can be one of the refresh.
+let logWanted = false;
 // The button a request started from does nothing more until the answer is here.
 let pressed = null;
 
@@ -780,12 +782,16 @@ async function api(path, body) {
   const response = await fetch(path, options).catch(() => {
     throw new Error("no answer from picoguard");
   });
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json().catch(() => null);
 
   if (!response.ok) {
-    const error = new Error(data.error || "HTTP " + response.status);
+    const error = new Error((data && data.error) || "HTTP " + response.status);
     error.status = response.status;
     throw error;
+  }
+
+  if (!data) {
+    throw new Error("the answer of picoguard was cut short");
   }
 
   return data;
@@ -1082,17 +1088,28 @@ function logPath() {
 
 // A new search, filter or length is drawn at once, whatever the pointer does.
 async function loadLog(forced) {
-  if (!forced && logInUse()) {
+  logWanted = logWanted || forced;
+
+  if (!logWanted && logInUse()) {
     $("log-state").textContent = "Waiting while you use the list";
 
     return;
   }
 
   const turn = ++logTurn;
-  const data = await api(logPath());
 
-  if (turn === logTurn && (forced || !logInUse())) {
-    showQueries(data.entries);
+  try {
+    const data = await api(logPath());
+
+    if (turn === logTurn && (logWanted || !logInUse())) {
+      logWanted = false;
+      showQueries(data.entries);
+    }
+  } catch (error) {
+    // A newer read tells how things are.
+    if (turn === logTurn) {
+      throw error;
+    }
   }
 }
 
@@ -1182,8 +1199,9 @@ function showSettings(s) {
     + ". They win over the config file until you reset them.";
   showMemory(s.memory);
   Object.keys(CARDS).forEach((key) => showCard(key, s[key]));
-  // Until now the cards were empty, and a change would have replaced what they stand for.
-  $("panel-settings").inert = false;
+  // Until now the cards were empty, and a change would have replaced what they stand for. They
+  // stay locked while a sign-out is on its way.
+  $("panel-settings").inert = authBusy;
 }
 
 function megabytes(bytes) {

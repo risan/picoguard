@@ -153,7 +153,7 @@ them.
 ### Blocked services from the page
 
 The Settings tab has a **Blocked services** card: a switch for each service of the catalog,
-grouped as the catalog groups them, a find box, the number blocked, and **Reset to config file**. It follows [`[services]`](#services) below.
+grouped as the catalog groups them, a find box, the number selected, and **Reset to config file**. It follows [`[services]`](#services) below.
 
 - The catalog is downloaded the first time the Settings tab is opened, and the card says
   "Loading the list of services" until it is read. If it cannot be downloaded the card says why,
