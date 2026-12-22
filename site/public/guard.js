@@ -53,8 +53,12 @@
   let clock = 0;
   let nextName = 90;
   let waiting = [];
+  // Calm by default. A wave that the visitor asks for makes it wild until this moment.
+  let wildUntil = 0;
   const counts = { out: 0, in: 0 };
   const pico = { x: 0, vx: 0, y: 0, vy: 0, dir: 1, swing: 0, rest: 0, spin: false, stride: 0, salute: 0, hat: 0, hatV: 0, hatY: 0, hatYV: 0 };
+
+  const wild = () => clock < wildUntil;
 
   function box(element) {
     const own = scene.getBoundingClientRect();
@@ -84,7 +88,7 @@
       exit: gate.left + gate.width * .5,
       least: width * (small ? .3 : .24),
       most: gate.left - (small ? 26 : 50),
-      full: small ? 6 : 12,
+      full: small ? 4 : 6,
       limit: small ? 22 : 52,
     };
 
@@ -129,12 +133,12 @@
     const height = element.offsetHeight;
     const body = Bodies.rectangle(Math.max(width / 2 + 4, from.left + from.width * .6), from.top + from.height * .3, width, height, {
       chamfer: { radius: 7 }, restitution: .35, friction: .08, frictionAir: .008, density: .001,
-      collisionFilter: { category: LIVE, mask: WALL | BRIDGE | (bad ? BOOM | LIVE | OUT : 0) },
+      collisionFilter: { category: LIVE, mask: WALL | BRIDGE | (bad ? BOOM : 0) | (bad && wild() ? LIVE | OUT : 0) },
     });
-    Body.setVelocity(body, { x: between(2, 7) * place.size, y: between(-9, -4) * place.size });
+    Body.setVelocity(body, wild() ? { x: between(2, 7) * place.size, y: between(-9, -4) * place.size } : { x: 2 * place.size, y: -4 * place.size });
     Composite.add(world, body);
 
-    const tag = { element, body, width, height, bad, fake, live: true, pace: between(1.9, 3.7) * place.size, hop: clock + between(10, 40) };
+    const tag = { element, body, width, height, bad, fake, live: true, pace: (wild() ? between(1.9, 3.7) : between(2, 2.3)) * place.size, hop: clock + between(10, 40) };
     element.style.width = `${width}px`;
     tag.lift = height * .28;
     element.tag = tag;
@@ -219,11 +223,11 @@
 
     // Aim: up in an arc, and down somewhere on the trapdoor.
     const pull = engine.gravity.y * engine.gravity.scale * STEP * STEP;
-    const height = between(.5, .95) * place.floor;
+    const height = (wild() ? between(.5, .95) : between(.3, .45)) * place.floor;
     const rise = Math.sqrt(2 * pull * height);
     const goal = place.door.left + between(.12, .88) * place.door.width;
     Body.setVelocity(body, { x: clamp((goal - body.position.x) / (2 * rise / pull), -14, 14), y: -rise });
-    Body.setAngularVelocity(body, between(.12, .34) * pick([-1, 1]));
+    Body.setAngularVelocity(body, (wild() ? between(.12, .34) : between(.02, .07)) * pick([-1, 1]));
     count("out");
   }
 
@@ -244,7 +248,7 @@
     pico.hatV += between(-5, 5);
     shout(hit[0].body.position.x, hit[0].body.position.y, hit.length > 2 ? `${hit.length} AT ONCE` : pick(SHOUTS));
 
-    if (hit.length > 3) {
+    if (wild() && hit.length > 3) {
       scene.animate({ transform: ["none", "translate(5px, 3px)", "translate(-4px, -2px)", "translate(2px, 1px)", "none"] }, 190);
     }
   }
@@ -303,7 +307,7 @@
         const stuck = x - (tag.last ?? -99) < 24;
         tag.last = x;
         velocity.y = -between(2.500, stuck ? 9 : 5) * Math.sqrt(place.size);
-        tag.hop = clock + between(16, 46);
+        tag.hop = clock + (wild() || stuck ? between(16, 46) : between(70, 160));
       }
 
       Body.setVelocity(body, velocity);
@@ -334,9 +338,9 @@
       return !best || cost < best.cost ? { tag, cost } : best;
     }, null)?.tag;
 
-    pico.spin = bad.length > (pico.spin ? 1 : 6);
-    const top = (pico.spin ? 12 : 8.500) * Math.sqrt(place.size);
-    let goal = place.most - 60 * place.size;
+    pico.spin = wild() && bad.length > (pico.spin ? 1 : 6);
+    const top = (pico.spin ? 12 : wild() ? 8.500 : 4.500) * Math.sqrt(place.size);
+    let goal = wild() ? place.most - 60 * place.size : place.width / 2 + place.door.width * .5;
 
     if (target) {
       const { x, y } = target.body.position;
@@ -362,7 +366,8 @@
       pico.dir = Math.sign(goal - pico.x);
     }
 
-    goal = clamp(goal, place.least, place.most);
+    // A calm Pico stays at the trapdoor and lets them come.
+    goal = clamp(goal, wild() ? place.least : place.door.left + place.wide * .2, place.most);
     pico.vx += (clamp((goal - pico.x) * .14, -top, top) - pico.vx) * .22;
     pico.x += pico.vx;
     pico.vy += .62;
@@ -458,8 +463,8 @@
         update();
       }
     } else if (clock >= nextName) {
-      addRandom();
-      nextName = clock + (place.small ? between(60, 120) : between(24, 66));
+      addRandom(undefined, .58);
+      nextName = clock + (place.small ? between(170, 240) : between(120, 180));
     }
 
     if (trapUntil && clock > trapUntil) {
@@ -528,7 +533,7 @@
       crowd.replaceChildren();
       measure();
       say("I'm Pico. I'm on duty.");
-      addWave(encore ? [] : ["laptop", "tv", "phone", "tv", "laptop", "phone", "laptop", "tv", "laptop"], .75, 55);
+      addWave(encore ? [] : ["laptop", "tv", "phone"], .75, 55);
     }
 
     if (run && !frame) {
@@ -548,6 +553,7 @@
   document.querySelectorAll("[data-wave]").forEach((button) => button.addEventListener("click", () => {
     encore = paused;
     update();
+    wildUntil = clock + 480;
     addWave(Array(place.small ? 9 : 20).fill(button.dataset.wave), .84, 0);
     scene.scrollIntoView({ block: "nearest" });
   }));
