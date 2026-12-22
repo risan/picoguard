@@ -16,9 +16,7 @@ use picoguard::filter::compile::CompileWorker;
 use picoguard::filter::snapshot::SnapshotStore;
 use picoguard::lists::{Downloader, MAX_PIECE_BYTES, Names, PIECE_QUEUE};
 use picoguard::policy::Policy;
-use picoguard::scheduler::{
-    Action, ListControl, MAX_PENDING_CHANGES, RuleError, Scheduler, Timing,
-};
+use picoguard::scheduler::{Action, ListControl, RuleError, Scheduler, Timing};
 use picoguard::settings::{self, Saved, Settings};
 use picoguard::upstream::tls::Tls;
 use tokio::task::JoinHandle;
@@ -52,12 +50,8 @@ const REFRESH_VARIANCE_BYTES: usize = (PIECE_QUEUE + 2) * MAX_PIECE_BYTES;
 
 const FLIPS: usize = 20;
 
-/// A change task waiting for the lock, with its answer channel: measured at about 630 bytes.
-/// At most `MAX_PENDING_CHANGES` exist, one of them the change that runs.
-const PER_PENDING_CHANGE_BYTES: usize = 1024;
-
-/// A caller waiting for a permit, with the name it sends: measured at 150 to 350 bytes. In
-/// the server, callers are requests, bounded by its connection limit.
+/// A caller waiting for the change lock, with the name it sends: measured at 150 to 350 bytes.
+/// In the server, callers are requests, bounded by its connection limit.
 const PER_WAITING_CALLER_BYTES: usize = 512;
 
 /// Idle blocking-pool threads made before any baseline; tokio keeps an idle one for 10 s.
@@ -129,7 +123,8 @@ fn generation(policy: &Policy) -> u64 {
     policy.view(Instant::now()).generation
 }
 
-/// Tasks that each flip the action of one name. They start running at the next await.
+/// Tasks that each flip the action of one name. They start running at the next await. One that
+/// is refused because the disk is slow and the changes before it took too long tries again.
 fn spawn_flips(
     control: &Arc<ListControl>,
     numbers: Range<usize>,
@@ -139,9 +134,14 @@ fn spawn_flips(
             let control = Arc::clone(control);
 
             tokio::spawn(async move {
-                control
-                    .add_button_rule(&page_name(number), other(first_action(number)))
-                    .await
+                loop {
+                    let flipped = control
+                        .add_button_rule(&page_name(number), other(first_action(number)))
+                        .await;
+                    if flipped != Err(RuleError::Busy) {
+                        return flipped;
+                    }
+                }
             })
         })
         .collect()
@@ -271,10 +271,8 @@ async fn page_rules_cost_only_their_own_bytes_and_a_change_peaks_at_one_copy_of_
     finish_flips(flips, &policy, generation_before + FLIPS as u64).await;
     let burst_peak = peak_since(before);
     settle().await;
-    // One change's peak plus the bookkeeping of the others: no second copy of the rules.
-    let burst_limit = change_peak
-        + (MAX_PENDING_CHANGES - 1) * PER_PENDING_CHANGE_BYTES
-        + FLIPS * PER_WAITING_CALLER_BYTES;
+    // One change's peak plus the callers that wait: no second copy of the rules.
+    let burst_limit = change_peak + FLIPS * PER_WAITING_CALLER_BYTES;
     assert!(
         burst_peak <= burst_limit,
         "a burst peaked at {burst_peak} bytes, one change at {change_peak}, one copy is {one_copy}"

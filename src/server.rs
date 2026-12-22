@@ -3,7 +3,7 @@
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use socket2::{Domain, Protocol as SocketProtocol, Socket, Type};
@@ -15,6 +15,7 @@ use tokio::time::timeout;
 use crate::budget::{Budget, Charge};
 use crate::config::{Cidr, Config, ServerConfig, is_allowed};
 use crate::dns::build::Protocol;
+use crate::dns_socket::{DnsSocket, Peer};
 use crate::pipeline::{Pipeline, Prepared, Quick};
 
 const UDP_RECEIVE_BUFFER: usize = 4096;
@@ -22,7 +23,7 @@ const TCP_BACKLOG: i32 = 128;
 const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 
 pub struct Listeners {
-    udp: Vec<UdpSocket>,
+    udp: Vec<DnsSocket>,
     tcp: Vec<TcpListener>,
 }
 
@@ -77,13 +78,13 @@ impl Listeners {
     }
 }
 
-fn bind_both(address: SocketAddr) -> io::Result<(UdpSocket, TcpListener)> {
+fn bind_both(address: SocketAddr) -> io::Result<(DnsSocket, TcpListener)> {
     Ok((bind_udp(address)?, bind_tcp(address)?))
 }
 
 // IPV6_V6ONLY keeps `::` from also taking IPv4, so `0.0.0.0` and `::` can
 // share a port.
-fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
+fn bind_udp(address: SocketAddr) -> io::Result<DnsSocket> {
     let socket = Socket::new(
         Domain::for_address(address),
         Type::DGRAM,
@@ -96,7 +97,7 @@ fn bind_udp(address: SocketAddr) -> io::Result<UdpSocket> {
     socket.set_nonblocking(true)?;
     socket.bind(&address.into())?;
 
-    UdpSocket::from_std(socket.into())
+    DnsSocket::new(UdpSocket::from_std(socket.into())?)
 }
 
 pub(crate) fn bind_tcp(address: SocketAddr) -> io::Result<TcpListener> {
@@ -146,7 +147,7 @@ pub fn spawn(listeners: Listeners, pipeline: Arc<Pipeline>, config: &Config) {
         ));
     }
 
-    let connections = Arc::new(Semaphore::new(settings.max_connections));
+    let connections = Arc::new(Connections::new(settings.max_connections));
     for listener in listeners.tcp {
         tokio::spawn(serve_tcp(
             listener,
@@ -158,26 +159,29 @@ pub fn spawn(listeners: Listeners, pipeline: Arc<Pipeline>, config: &Config) {
     }
 }
 
-async fn serve_udp(socket: UdpSocket, pipeline: Arc<Pipeline>, allowed: Arc<[Cidr]>) {
+/// UDP replies are never queued (D21): a socket that cannot take the datagram
+/// right now loses it, as the network may. Waiting would hold the reply, and
+/// the task holding it, outside every limit.
+async fn serve_udp(socket: DnsSocket, pipeline: Arc<Pipeline>, allowed: Arc<[Cidr]>) {
     let socket = Arc::new(socket);
     let mut buffer = vec![0u8; UDP_RECEIVE_BUFFER];
     let mut out = Vec::with_capacity(512);
 
     loop {
-        let Ok((length, peer)) = socket.recv_from(&mut buffer).await else {
+        let Ok((length, peer)) = socket.receive(&mut buffer).await else {
             tokio::time::sleep(ACCEPT_ERROR_PAUSE).await;
 
             continue;
         };
 
-        if !is_allowed(&allowed, peer.ip()) {
+        if !is_allowed(&allowed, peer.address.ip()) {
             continue;
         }
 
         let request = &buffer[..length];
-        match pipeline.answer_quickly(request, Protocol::Udp, peer.ip(), &mut out) {
+        match pipeline.answer_quickly(request, Protocol::Udp, peer.address.ip(), &mut out) {
             Quick::Replied => {
-                send_now(&socket, &out, peer);
+                socket.try_send(&out, peer);
             }
 
             Quick::Dropped => {}
@@ -194,26 +198,64 @@ async fn serve_udp(socket: UdpSocket, pipeline: Arc<Pipeline>, allowed: Arc<[Cid
     }
 }
 
-/// UDP replies are never queued (D21): a socket that cannot take the datagram
-/// right now loses it, as the network may. Waiting would hold the reply, and
-/// the task holding it, outside every limit.
-fn send_now(socket: &UdpSocket, reply: &[u8], peer: SocketAddr) -> bool {
-    socket.try_send_to(reply, peer).is_ok()
-}
-
-async fn answer_udp(
-    pipeline: Arc<Pipeline>,
-    socket: Arc<UdpSocket>,
-    request: Vec<u8>,
-    peer: SocketAddr,
-) {
+async fn answer_udp(pipeline: Arc<Pipeline>, socket: Arc<DnsSocket>, request: Vec<u8>, peer: Peer) {
     let mut out = Vec::new();
 
     if pipeline
-        .answer(request, Protocol::Udp, peer.ip(), &mut out)
+        .answer(request, Protocol::Udp, peer.address.ip(), &mut out)
         .await
     {
-        send_now(&socket, &out, peer);
+        socket.try_send(&out, peer);
+    }
+}
+
+/// The open TCP connections. One client gets at most half of them, so that a device which
+/// keeps connections open leaves some to the others.
+struct Connections {
+    /// The client of each open connection.
+    open: Mutex<Vec<IpAddr>>,
+    max: usize,
+    max_per_client: usize,
+}
+
+/// A held connection; dropping it gives the slot back.
+struct ConnectionSlot {
+    connections: Arc<Connections>,
+    client: IpAddr,
+}
+
+impl Connections {
+    fn new(max: usize) -> Connections {
+        Connections {
+            open: Mutex::new(Vec::new()),
+            max,
+            max_per_client: (max / 2).max(1),
+        }
+    }
+
+    /// A slot for `client`, or `None` when all are taken or the client holds its share.
+    fn admit(self: &Arc<Connections>, client: IpAddr) -> Option<ConnectionSlot> {
+        let mut open = self.open.lock().unwrap();
+        let held = open.iter().filter(|holder| **holder == client).count();
+        if open.len() >= self.max || held >= self.max_per_client {
+            return None;
+        }
+
+        open.push(client);
+
+        Some(ConnectionSlot {
+            connections: Arc::clone(self),
+            client,
+        })
+    }
+}
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        let mut open = self.connections.open.lock().unwrap();
+        if let Some(position) = open.iter().position(|holder| *holder == self.client) {
+            open.swap_remove(position);
+        }
     }
 }
 
@@ -222,7 +264,7 @@ async fn serve_tcp(
     pipeline: Arc<Pipeline>,
     allowed: Arc<[Cidr]>,
     settings: Arc<TcpSettings>,
-    connections: Arc<Semaphore>,
+    connections: Arc<Connections>,
 ) {
     loop {
         let Ok((stream, peer)) = listener.accept().await else {
@@ -236,9 +278,13 @@ async fn serve_tcp(
             continue;
         }
 
-        let Ok(slot) = Arc::clone(&connections).try_acquire_owned() else {
+        let Some(slot) = connections.admit(peer.ip()) else {
             continue;
         };
+
+        // A reply is one small write, so there is nothing to gain from holding it back for
+        // more. Without the option the connection works all the same.
+        let _ = stream.set_nodelay(true);
 
         tokio::spawn(serve_connection(
             stream,
@@ -264,7 +310,7 @@ async fn serve_connection(
     client: IpAddr,
     pipeline: Arc<Pipeline>,
     settings: Arc<TcpSettings>,
-    connection_slot: OwnedSemaphorePermit,
+    connection_slot: ConnectionSlot,
 ) {
     let (read_half, write_half) = stream.into_split();
     let mut reader = BufReader::with_capacity(settings.read_buffer, read_half);
@@ -458,6 +504,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn one_client_gets_at_most_half_of_the_connections_and_at_least_one() {
+        let client = |number: u8| IpAddr::from([192, 168, 1, number]);
+        let connections = Arc::new(Connections::new(4));
+
+        let first = connections.admit(client(1)).unwrap();
+        let _second = connections.admit(client(1)).unwrap();
+        assert!(connections.admit(client(1)).is_none());
+
+        let _third = connections.admit(client(2)).unwrap();
+        let _fourth = connections.admit(client(3)).unwrap();
+        assert!(connections.admit(client(4)).is_none(), "all taken");
+
+        drop(first);
+        assert!(connections.admit(client(1)).is_some());
+
+        let single = Arc::new(Connections::new(1));
+        let held = single.admit(client(1));
+        assert!(held.is_some());
+        assert!(single.admit(client(2)).is_none());
+    }
+
     #[tokio::test]
     async fn wildcard_ipv4_and_ipv6_share_one_port() {
         if !ipv6_available() {
@@ -465,16 +533,17 @@ mod tests {
         }
 
         // A port that was free a moment ago can be taken by a test running beside this one
-        // (UDP or TCP): draw again.
+        // (UDP or TCP): draw again. A taken IPv6 port is skipped, not an error.
         let mut attempts = Vec::new();
         let listeners = loop {
             let result = Listeners::bind(&server_config(&["0.0.0.0", "::"], free_port()));
             match result {
-                Ok(listeners) => break listeners,
-
-                Err(error) if attempts.len() < 20 => {
-                    attempts.push(error);
+                Ok(listeners) if listeners.udp.len() == 2 || attempts.len() == 20 => {
+                    break listeners;
                 }
+
+                Ok(_) => attempts.push("only one address".to_string()),
+                Err(error) if attempts.len() < 20 => attempts.push(error),
 
                 Err(error) => panic!("{error}; earlier: {attempts:?}"),
             }
@@ -512,34 +581,6 @@ mod tests {
             .unwrap();
 
         assert!(error.contains("no address"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn a_reply_the_socket_is_not_ready_for_is_dropped_not_waited_for() {
-        let std_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        std_socket.set_nonblocking(true).unwrap();
-        let receiver_that_never_reads = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        let peer = receiver_that_never_reads.local_addr().unwrap();
-        // A full send buffer cannot be forced on every kernel (a GitHub runner's loopback
-        // never pushes back), but a socket the reactor has not yet seen as writable takes
-        // the same would-block path. Nothing awaits before the first send.
-        let socket = UdpSocket::from_std(std_socket).unwrap();
-
-        assert!(
-            !send_now(&socket, &[0u8; 1000], peer),
-            "a socket that is not ready drops"
-        );
-
-        socket.writable().await.unwrap();
-
-        assert!(
-            send_now(&socket, &[0u8; 1000], peer),
-            "a ready socket sends"
-        );
-        assert!(
-            !send_now(&socket, &vec![0u8; 70_000], peer),
-            "a datagram the socket refuses is dropped"
-        );
     }
 
     #[test]

@@ -423,8 +423,12 @@ async fn site_timed(
     tokio::spawn(scheduler.run(no_dns(), std::future::pending()));
 
     let dns = start_with_policy(&config, Arc::clone(&policy)).await;
-    let listeners = WebListeners::bind(&config.web).unwrap();
-    let address = listeners.addresses()[0];
+    let listeners = WebListeners::bind(&config.web).retry_after(Duration::from_millis(50));
+    let address = listeners
+        .addresses()
+        .first()
+        .copied()
+        .unwrap_or_else(|| SocketAddr::new(config.web.bind[0], config.web.port));
     let updates = Arc::new(Updates::new(kind.build));
     if kind.installer {
         std::fs::create_dir(root.join("installer")).unwrap();
@@ -487,8 +491,7 @@ async fn plain_site() -> (Site, common::harness::FakeUpstream) {
     (site, upstream)
 }
 
-const PAGE_CSP: &str =
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'";
+const PAGE_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'";
 
 #[tokio::test]
 async fn the_page_is_served_with_protective_headers() {
@@ -508,6 +511,33 @@ async fn the_page_is_served_with_protective_headers() {
     assert_eq!(reply.header("content-security-policy"), Some(PAGE_CSP));
     // No answer ever grants a cross-origin read.
     assert!(reply.header("access-control-allow-origin").is_none());
+}
+
+#[tokio::test]
+async fn a_busy_page_port_stops_neither_dns_nor_the_other_addresses_and_opens_once_it_is_free() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let upstream = answering_upstream([9, 9, 9, 9], Duration::ZERO).await;
+    let mut config = local_config(&upstream);
+    config.web.bind = vec!["127.0.0.1".parse().unwrap(), "127.0.0.2".parse().unwrap()];
+    config.web.port = port;
+
+    let mut site = site(config).await;
+
+    let answer = ask(&site.dns, "ok.example.", RecordType::A).await;
+    assert_eq!(addresses(&answer), ["9.9.9.9"]);
+    assert_eq!(site.web, format!("127.0.0.2:{port}").parse().unwrap());
+    assert_eq!(site.send(get("/api/status")).await.status, 200);
+
+    drop(taken);
+    site.web = format!("127.0.0.1:{port}").parse().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while TcpStream::connect(site.web).await.is_err() {
+        assert!(Instant::now() < deadline, "the page never came");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    assert_eq!(site.send(get("/api/status")).await.status, 200);
 }
 
 #[tokio::test]
@@ -726,6 +756,45 @@ async fn the_query_log_is_newest_first_and_never_longer_than_the_ring() {
     for bad in ["abc", "-1", "", "1.5"] {
         let reply = site.send(get(&format!("/api/querylog?limit={bad}"))).await;
         assert_eq!(reply.status, 400, "limit={bad}");
+    }
+}
+
+#[tokio::test]
+async fn the_query_log_is_searched_by_name_and_client_and_filtered_by_result() {
+    let upstream = answering_upstream([9, 9, 9, 9], Duration::ZERO).await;
+    let site = site(local_config(&upstream)).await;
+    record_client(&site, "192.168.1.7", "news.example.");
+    record_client(&site, "fd00::7", "shop.example.");
+    ask(&site.dns, "ads.example.", RecordType::A).await;
+    ask(&site.dns, "news.example.", RecordType::A).await;
+
+    for (query, wanted) in [
+        ("search=NEWS", vec!["news.example", "news.example"]),
+        ("search=news&limit=1", vec!["news.example"]),
+        ("search=192.168.1.7", vec!["news.example"]),
+        ("search=fd00%3A%3A7", vec!["shop.example"]),
+        ("result=blocked", vec!["ads.example"]),
+        (
+            "result=allowed",
+            vec!["news.example", "shop.example", "news.example"],
+        ),
+        ("result=blocked&search=news", vec![]),
+        ("search=&result=&limit=1", vec!["news.example"]),
+    ] {
+        let reply = site.send(get(&format!("/api/querylog?{query}"))).await;
+        let reply = reply.json();
+        let names: Vec<&str> = reply["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["qname"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, wanted, "{query}");
+    }
+
+    for bad in ["result=maybe", "search=%zz"] {
+        let reply = site.send(get(&format!("/api/querylog?{bad}"))).await;
+        assert_eq!(reply.status, 400, "{bad}");
     }
 }
 
@@ -1390,7 +1459,7 @@ async fn seeded_site(config: Config, full: bool) -> SeededSite {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    assert!(!no_page_rules(&site).await, "the rule is seeded");
+    assert!(!no_page_rules(&site), "the rule is seeded");
     if full {
         site.updates.show(Some(offered()));
     }
@@ -1407,21 +1476,16 @@ async fn seeded_site(config: Config, full: bool) -> SeededSite {
 struct Changeable {
     paused: bool,
     settings_in_force: String,
-    page_rules_in_force: String,
     settings_file: Option<Value>,
     lists: String,
     lists_on_page: bool,
     pending_list: String,
 }
 
-async fn changeable(site: &Site) -> Changeable {
+fn changeable(site: &Site) -> Changeable {
     Changeable {
         paused: site.is_paused(),
-        settings_in_force: format!("{:?}", *site.control.saved().lock().await),
-        page_rules_in_force: site
-            .control
-            .with_button_rules(|rules| format!("{rules:?}"))
-            .await,
+        settings_in_force: format!("{:?}", site.control.saved().settings()),
         settings_file: saved_settings(site),
         lists: format!("{:?}", site.control.statuses()),
         lists_on_page: site.control.lists_on_page(),
@@ -1626,13 +1690,13 @@ const NEW_RULE_BODY: &str = "{\"name\":\"new.example\",\"action\":\"block\"}";
 const REMOVE_BODY: &str = "{\"name\":\"x.example\"}";
 
 /// True when no rule was added from the page.
-async fn no_page_rules(site: &Site) -> bool {
-    site.control.with_button_rules(<[_]>::is_empty).await
+fn no_page_rules(site: &Site) -> bool {
+    site.control.saved().settings().page_rules.is_empty()
 }
 
 async fn assert_mutations_are_rejected(site: &SeededSite, sign_in: impl Fn(Request) -> Request) {
     let cached = cache_one_answer(site).await;
-    let before = changeable(site).await;
+    let before = changeable(site);
 
     for (what, request, status) in rejected_mutations(&site.list) {
         let reply = site.send_as_is(sign_in(request)).await;
@@ -1641,7 +1705,7 @@ async fn assert_mutations_are_rejected(site: &SeededSite, sign_in: impl Fn(Reque
         assert_eq!(reply.header("set-cookie"), None, "{what} set a cookie");
         assert_nothing_was_started(site, &what);
         assert_cache_kept(site, cached, &what);
-        assert_eq!(changeable(site).await, before, "{what} changed something");
+        assert_eq!(changeable(site), before, "{what} changed something");
     }
 }
 
@@ -1712,6 +1776,7 @@ async fn a_hanging_check_holds_up_neither_dns_nor_the_page() {
         first_min: Duration::ZERO,
         first_max: Duration::ZERO,
         every: Duration::from_secs(3600),
+        retry: Duration::from_secs(3600),
     };
     let check = update::start(
         &Config::default(),
@@ -1805,7 +1870,7 @@ async fn without_a_password_the_log_and_every_change_are_forbidden() {
     let site = seeded_site(config, false).await;
     ask(&site.dns, "ads.example.", RecordType::A).await;
     let cached = cache_one_answer(&site).await;
-    let before = changeable(&site).await;
+    let before = changeable(&site);
 
     let log = site.send(get("/api/querylog")).await;
     assert_eq!(log.status, 403);
@@ -1838,7 +1903,7 @@ async fn without_a_password_the_log_and_every_change_are_forbidden() {
     }
 
     assert_cache_kept(&site, cached, "a forbidden change");
-    assert_eq!(changeable(&site).await, before);
+    assert_eq!(changeable(&site), before);
 }
 
 #[tokio::test]
@@ -1858,7 +1923,7 @@ async fn unsafe_mutations_are_rejected_without_a_password() {
     without_credentials(&mut config);
     let site = seeded_site(config, true).await;
     let cached = cache_one_answer(&site).await;
-    let before = changeable(&site).await;
+    let before = changeable(&site);
 
     for (what, request, _) in rejected_mutations(&site.list) {
         let target = request.path.clone();
@@ -1873,7 +1938,7 @@ async fn unsafe_mutations_are_rejected_without_a_password() {
         assert_eq!(reply.status, expected, "{what}");
         assert_nothing_was_started(&site, &what);
         assert_cache_kept(&site, cached, &what);
-        assert_eq!(changeable(&site).await, before, "{what} changed something");
+        assert_eq!(changeable(&site), before, "{what} changed something");
     }
 }
 
@@ -1953,7 +2018,7 @@ async fn a_get_of_a_mutation_names_the_method_that_works() {
 async fn with_a_password_the_page_opens_without_a_prompt_and_the_api_needs_a_sign_in() {
     let upstream = answering_upstream([9, 9, 9, 9], Duration::ZERO).await;
     let site = seeded_site(local_config(&upstream), false).await;
-    let before = changeable(&site).await;
+    let before = changeable(&site);
     let reads = [
         "/api/status",
         "/api/querylog",
@@ -2023,7 +2088,7 @@ async fn with_a_password_the_page_opens_without_a_prompt_and_the_api_needs_a_sig
         }
     }
 
-    assert_eq!(changeable(&site).await, before);
+    assert_eq!(changeable(&site), before);
 
     for path in reads {
         let reply = site.send_as_is(get(path).signed_in(ADMIN)).await;
@@ -2706,7 +2771,7 @@ async fn a_peer_outside_allow_from_gets_nothing_from_reads_or_changes() {
             .await
     );
     assert!(!site.is_paused());
-    assert!(no_page_rules(&site).await);
+    assert!(no_page_rules(&site));
     assert_nothing_was_started(&site, "a peer outside allow_from");
 }
 
@@ -3263,7 +3328,7 @@ async fn bad_names_and_bodies_are_400_and_the_501st_name_is_409() {
         assert_eq!(reply.json()["error"], "send {\"name\": \"...\"}", "{body}");
     }
 
-    assert!(no_page_rules(&site).await);
+    assert!(no_page_rules(&site));
 
     for index in 0..500 {
         site.control
@@ -3408,7 +3473,7 @@ async fn a_rule_that_cannot_be_saved_answers_503_and_changes_nothing() {
         "{}",
         reply.body
     );
-    assert!(no_page_rules(&site).await);
+    assert!(no_page_rules(&site));
     let answer = ask(&site.dns, "kept.example.", RecordType::A).await;
     assert_eq!(addresses(&answer), ["9.9.9.9"]);
 }
@@ -3447,7 +3512,7 @@ async fn a_client_that_leaves_during_a_save_leaves_the_file_and_the_rules_in_agr
     release.send(()).unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(5);
-    while no_page_rules(&site).await {
+    while no_page_rules(&site) {
         assert!(Instant::now() < deadline, "the change was dropped");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -3487,8 +3552,11 @@ async fn the_settings_show_each_value_with_where_it_comes_from_and_no_web_value(
 
     assert_eq!(reply.status, 200);
     let file = site.state.join(settings::FILE_NAME);
+    let mut shown = reply.json();
+    let versions = shown.as_object_mut().unwrap().remove("versions").unwrap();
+    assert_eq!(versions.as_object().unwrap().len(), 6);
     assert_eq!(
-        reply.json(),
+        shown,
         serde_json::json!({
             "file": file.display().to_string(),
             "error": null,
@@ -3552,6 +3620,57 @@ async fn the_settings_say_why_the_saved_file_is_not_used_until_a_save_replaces_i
             "page_rules": [{"name": "ads.example", "action": "allow"}],
         })
     );
+}
+
+#[tokio::test]
+async fn a_settings_change_made_to_an_older_version_is_refused() {
+    let (site, _upstream) = plain_site().await;
+    let rewrites = |name: &str, versions: &Value| {
+        serde_json::json!({
+            "rewrites": [{"name": name, "answer": "192.0.2.1"}],
+            "versions": versions,
+        })
+        .to_string()
+    };
+    let first = site.send(get("/api/settings")).await.json()["versions"].clone();
+
+    let change = rewrites(
+        "a.example",
+        &serde_json::json!({"rewrites": first["rewrites"]}),
+    );
+    let changed = site.send(post("/api/settings", &change)).await;
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    let second = changed.json()["versions"].clone();
+    assert_ne!(second["rewrites"], first["rewrites"]);
+    assert_eq!(second["cache"], first["cache"]);
+
+    let outdated = rewrites(
+        "b.example",
+        &serde_json::json!({"rewrites": first["rewrites"]}),
+    );
+    let refused = site.send(post("/api/settings", &outdated)).await;
+    assert_eq!(refused.status, 409);
+    assert!(
+        refused.body.contains("changed meanwhile"),
+        "{}",
+        refused.body
+    );
+
+    // The same change again, after an answer that was lost, is no conflict.
+    let repeated = site.send(post("/api/settings", &change)).await;
+    assert_eq!(repeated.status, 200);
+    let entries = &repeated.json()["rewrites"]["entries"];
+    assert_eq!(entries[0]["name"], "a.example");
+
+    // Another value changed meanwhile, or no version sent: nothing to refuse.
+    let other_value =
+        serde_json::json!({"safe_search": true, "versions": {"safe_search": first["safe_search"]}});
+    for body in [
+        other_value.to_string(),
+        rewrites("c.example", &serde_json::json!({})),
+    ] {
+        assert_eq!(site.send(post("/api/settings", &body)).await.status, 200);
+    }
 }
 
 #[tokio::test]
@@ -3619,7 +3738,7 @@ async fn only_the_settings_route_takes_a_body_of_64_kib() {
 
     assert_eq!(rule.status, 413);
     assert_eq!(rule.json()["error"], "the body is limited to 1 KiB");
-    assert!(no_page_rules(&site).await);
+    assert!(no_page_rules(&site));
 }
 
 fn rewrite_body(entries: &[(&str, &str)]) -> String {
@@ -3817,11 +3936,14 @@ async fn new_upstream_servers_answer_at_once_and_a_reset_goes_back_to_the_config
         [(udp(&second), 0), (udp(&first), 1)],
         "a server kept keeps its counts"
     );
-    for index in 0..20 {
-        let reply = ask(&site.dns, &format!("n{index}.example."), RecordType::A).await;
-        assert_eq!(reply.response_code, ResponseCode::NoError);
-    }
-    assert!(second.count() > 0, "the new server is used");
+
+    // Alone, because which of two servers gets a query is up to chance.
+    let changed = site
+        .send(post("/api/settings", &upstream_body(&[udp(&second)])))
+        .await;
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    let reply = ask(&site.dns, "new.example.", RecordType::A).await;
+    assert_eq!(addresses(&reply), ["8.8.8.8"]);
 
     let reset = site
         .send(post("/api/settings", "{\"upstream\": null}"))
@@ -4187,6 +4309,54 @@ async fn a_list_added_from_the_page_is_checked_then_added_and_blocks() {
 }
 
 #[tokio::test]
+async fn while_a_list_downloads_the_reads_answer_at_once_and_another_change_is_refused_soon() {
+    let (site, server, _upstream) = list_site(|_| {}).await;
+    server.serve("/slow.txt", "||slow.example^\n", None);
+    server.set_delay(Duration::from_secs(4));
+    let accepted = site
+        .send(post(
+            "/api/lists/add",
+            &add_body("Slow", &server.url("/slow.txt")),
+        ))
+        .await;
+    assert_eq!(accepted.status, 202, "{}", accepted.body);
+    wait_for_requests(&server, 1).await;
+
+    let started = Instant::now();
+    let rules = site.send(get("/api/rules")).await;
+    let settings = site.send(get("/api/settings")).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the reads waited {:?} for the download",
+        started.elapsed()
+    );
+    assert_eq!((rules.status, settings.status), (200, 200));
+
+    let block = post("/api/rules", &rule_body("ads2.example", "block"));
+    let refused = site.send(block).await;
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    assert!(
+        refused
+            .body
+            .contains("another change is still being applied"),
+        "{}",
+        refused.body
+    );
+    assert!(no_page_rules(&site));
+    assert!(saved_settings(&site).is_none());
+
+    let lists = after_the_add(&site).await;
+    assert_eq!(lists["pending"]["state"], "added");
+    let block = post("/api/rules", &rule_body("ads2.example", "block"));
+    let accepted = site.send(block).await;
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
+    // Each change keeps what the other one set.
+    let saved = saved_settings(&site).unwrap();
+    assert_eq!(saved["lists"][0]["name"], "Slow");
+    assert_eq!(saved["page_rules"][0]["name"], "ads2.example");
+}
+
+#[tokio::test]
 async fn an_add_that_would_pass_the_budget_or_cannot_be_downloaded_says_why_and_saves_nothing() {
     let upstream = answering_upstream([9, 9, 9, 9], Duration::ZERO).await;
     let estimate = site(local_config(&upstream))
@@ -4201,6 +4371,7 @@ async fn an_add_that_would_pass_the_budget_or_cannot_be_downloaded_says_why_and_
         .collect();
     server.serve("/big.txt", &big, None);
     server.fail("/gone.txt", 404);
+    server.serve("/empty.txt", "! only a comment\n", None);
 
     site.send(post(
         "/api/lists/add",
@@ -4214,7 +4385,17 @@ async fn an_add_that_would_pass_the_budget_or_cannot_be_downloaded_says_why_and_
     ))
     .await;
     let failed = after_the_add(&site).await;
+    site.send(post(
+        "/api/lists/add",
+        &add_body("Empty", &server.url("/empty.txt")),
+    ))
+    .await;
+    let empty = after_the_add(&site).await;
 
+    assert_eq!(
+        empty["pending"]["state"],
+        "failed: Empty: no rules found in it"
+    );
     let refused = refused["pending"]["state"].as_str().unwrap().to_string();
     assert!(
         refused.starts_with("refused: Big needs more than ") && refused.contains(" MB left of "),
@@ -4777,6 +4958,40 @@ async fn blocked_services_are_switched_on_and_off_and_reset_from_the_page() {
 }
 
 #[tokio::test]
+async fn a_service_judges_the_name_asked_and_not_the_answer_and_an_allow_rule_beats_it() {
+    let (site, catalog, _upstream) = services_site(&[], day_long_timing(), |config| {
+        config.rules = vec!["@@||ok.chat.example^".to_string()].into();
+    })
+    .await;
+    // The upstream answers every name with 9.9.9.9.
+    catalog.serve(
+        CATALOG_PATH,
+        &CATALOG.replace("||chatcdn.example^", "||9.9.9.9^"),
+        None,
+    );
+    let reply = site
+        .send(post("/api/settings", "{\"services\": [\"chat\"]}"))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+
+    assert!(is_blocked(&site, "chat.example.").await);
+    assert!(!is_blocked(&site, "unrelated.example.").await);
+    assert!(!is_blocked(&site, "ok.chat.example.").await);
+    let explained = site
+        .send(get("/api/explain?name=ok.chat.example"))
+        .await
+        .json();
+    assert_eq!(explained["decision"], "allowed");
+    assert_eq!(explained["list"], "config rules");
+
+    let reply = site
+        .send(post("/api/rules", &rule_body("chat.example", "allow")))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(!is_blocked(&site, "chat.example.").await);
+}
+
+#[tokio::test]
 async fn services_from_the_config_file_are_loaded_once_at_start_and_pause_turns_them_off() {
     let (site, catalog, _upstream) = {
         let catalog_delay = Duration::from_millis(300);
@@ -4936,6 +5151,119 @@ async fn a_service_grown_over_the_rule_cap_keeps_its_list() {
     assert!(grown.contains("video2000.example"));
 
     assert_video_stays_blocked_after(&grown).await;
+}
+
+#[tokio::test]
+async fn a_service_whose_rules_compile_to_nothing_keeps_its_list() {
+    let unusable = CATALOG.replace("||video.example^", "||video.example^$client=tv");
+
+    assert_video_stays_blocked_after(&unusable).await;
+}
+
+#[tokio::test]
+async fn a_service_with_only_dnsrewrite_rules_blocks_and_one_without_usable_rules_is_refused() {
+    let (site, catalog, _upstream) = services_site(&[], day_long_timing(), |_| {}).await;
+    catalog.serve(
+        CATALOG_PATH,
+        &CATALOG
+            .replace("||video.example^", "||video.example^$dnsrewrite=NXDOMAIN;;")
+            .replace("||games.example^", "||games.example^$client=tv"),
+        None,
+    );
+
+    let reply = site
+        .send(post("/api/settings", "{\"services\": [\"video\"]}"))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(is_blocked(&site, "video.example.").await);
+
+    let before = saved_settings(&site);
+    let reply = site
+        .send(post(
+            "/api/settings",
+            "{\"services\": [\"video\", \"games\"]}",
+        ))
+        .await;
+    assert_eq!(reply.status, 502, "{}", reply.body);
+    assert_eq!(
+        reply.json()["error"],
+        "the catalog has no usable rules for games"
+    );
+    assert_eq!(saved_settings(&site), before);
+    assert_eq!(switched_on(&loaded_services(&site).await), ["video"]);
+}
+
+#[tokio::test]
+async fn a_kept_service_list_counts_in_the_rule_cap_and_past_it_every_list_stays() {
+    let (site, catalog, _upstream) = services_site(&[], fast_timing(), |config| {
+        config.services.refresh_hours = 1;
+    })
+    .await;
+    catalog.serve(CATALOG_PATH, &catalog_of(11, 1000), None);
+    let reply = site
+        .send(post("/api/settings", &services_body(0..11)))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+
+    // 19,501 rules in the catalog, and 20,500 with the list that s10 keeps.
+    let unusable = "{\"blocked_services\": [{\"id\": \"s10\", \"name\": \"S10\", \"group\": \"g\", \
+                    \"rules\": [\"||r0.s10.example^$client=tv\"]}, ";
+    let grown = catalog_of(10, 1950).replacen("{\"blocked_services\": [", unusable, 1);
+    catalog.serve(CATALOG_PATH, &grown, None);
+    let services = wait_for_services_error_naming(&site, "20500").await;
+
+    assert_eq!(
+        services["error"],
+        "the services switched on would hold 20500 rules, more than 20000"
+    );
+    assert_eq!(switched_on(&services).len(), 11);
+    assert!(is_blocked(&site, "r999.s0.example.").await);
+    assert!(is_blocked(&site, "r999.s10.example.").await);
+    assert!(!is_blocked(&site, "r1949.s0.example.").await);
+}
+
+#[tokio::test]
+async fn a_service_stays_unavailable_until_its_rules_compile_or_it_is_switched_off() {
+    let catalog = ListServer::start().await;
+    let unusable = CATALOG.replace("||games.example^", "||games.example^$client=tv");
+    catalog.serve(CATALOG_PATH, &unusable, None);
+    let (site, _unused, _upstream) =
+        services_site(&["games", "missing"], day_long_timing(), |config| {
+            config.services.catalog_url = catalog.url(CATALOG_PATH);
+        })
+        .await;
+    let switch = async |ids: &str| {
+        let reply = site
+            .send(post("/api/settings", &format!("{{\"services\": {ids}}}")))
+            .await;
+        assert_eq!(reply.status, 200, "{}", reply.body);
+
+        site.send(get("/api/services")).await.json()
+    };
+    let services = wait_for_services_error_naming(&site, "games").await;
+    assert_eq!(
+        services["unavailable"],
+        serde_json::json!(["games", "missing"])
+    );
+
+    // Another service switched on reads the catalog again.
+    let services = switch("[\"games\", \"missing\", \"video\"]").await;
+    assert_eq!(
+        services["unavailable"],
+        serde_json::json!(["games", "missing"])
+    );
+    assert!(services["error"].as_str().unwrap().contains("games"));
+
+    let services = switch("[\"games\", \"video\"]").await;
+    assert_eq!(services["unavailable"], serde_json::json!(["games"]));
+    assert!(services["error"].as_str().unwrap().contains("games"));
+    assert!(!is_blocked(&site, "games.example.").await);
+
+    catalog.serve(CATALOG_PATH, CATALOG, None);
+    let services = switch("[\"games\", \"video\", \"chat\"]").await;
+    assert_eq!(services["unavailable"], serde_json::json!([]));
+    assert_eq!(services["error"], Value::Null);
+    assert!(is_blocked(&site, "games.example.").await);
 }
 
 #[tokio::test]

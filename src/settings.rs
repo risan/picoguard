@@ -7,13 +7,18 @@
 //! keeps the reason for the page. Only a save from the page writes the file, whole, through a
 //! `.part` file and a rename.
 
+use std::fs;
 use std::io::{self, Write};
 use std::net::IpAddr;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::OwnedMutexGuard;
+use xxhash_rust::xxh3::xxh3_64;
 
 use crate::atomic;
 use crate::config::{CacheConfig, Config, ConfigError, ListConfig, Rewrite};
@@ -21,7 +26,7 @@ use crate::pipeline::Pipeline;
 use crate::release;
 use crate::rewrites::Rewrites;
 use crate::scheduler::{
-    ButtonRule, ListControl, MAX_BUTTON_RULES, drop_off_runtime, normalized_name,
+    BuiltServices, ButtonRule, ListControl, MAX_BUTTON_RULES, drop_off_runtime, normalized_name,
 };
 use crate::upstream::Upstreams;
 
@@ -36,6 +41,12 @@ const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PAGE_BLOCKLISTS: usize = 32;
 const MAX_PAGE_ALLOWLISTS: usize = 16;
 const MAX_REFRESH_HOURS: u32 = 168;
+/// `settings.json.bad` and `settings.json.bad.1` to `.9`.
+const MAX_KEPT_FILES: usize = 10;
+
+/// How long a change waits for the one before it. That one may be downloading a list, which
+/// takes up to ten minutes, and a client must not hold a connection for so long.
+pub const CHANGE_WAIT: Duration = Duration::from_secs(2);
 
 /// The whole file. Every key but `version` may be left out; a key that is out leaves the
 /// config file's value in force.
@@ -165,7 +176,8 @@ impl Settings {
             && !(MIN_CACHE_BYTES..=MAX_CACHE_BYTES).contains(&cache.max_bytes)
         {
             return Err(format!(
-                "cache.max_bytes must be from {MIN_CACHE_BYTES} to {MAX_CACHE_BYTES}"
+                "cache.max_bytes must be from {MIN_CACHE_BYTES} to {MAX_CACHE_BYTES} on the page \
+                 (256 KiB to 16 MiB); only the config file may set a larger cache"
             ));
         }
 
@@ -371,12 +383,15 @@ impl std::fmt::Display for SaveError {
 }
 
 /// The saved settings in force and the one lock every change that saves holds, from building
-/// the change to publishing it. Lock order: this, then the list assembly lock.
+/// the change to freeing what it replaced. Reading the settings takes no lock a change holds.
+/// Lock order: the change lock, then the admission lock, then the list assembly lock.
 pub struct Saved {
     path: PathBuf,
     /// The config file alone: what the settings go over, and what a reset goes back to.
     file_config: Config,
-    settings: tokio::sync::Mutex<Settings>,
+    /// Replaced as a whole, once a change is saved and in force.
+    in_force: Mutex<Arc<Settings>>,
+    changing: Arc<tokio::sync::Mutex<()>>,
     /// Why the file found at start was not used, until a save replaces it.
     error: Mutex<Option<String>>,
     /// False after a save failed, until one works.
@@ -391,7 +406,8 @@ impl Saved {
         Saved {
             path: file_config.state.dir.join(FILE_NAME),
             file_config,
-            settings: tokio::sync::Mutex::new(settings),
+            in_force: Mutex::new(Arc::new(settings)),
+            changing: Arc::new(tokio::sync::Mutex::new(())),
             error: Mutex::new(error),
             can_save: AtomicBool::new(true),
             before_rename: Mutex::new(None),
@@ -421,17 +437,42 @@ impl Saved {
         self.can_save.load(Ordering::Relaxed)
     }
 
-    pub async fn lock(&self) -> tokio::sync::MutexGuard<'_, Settings> {
-        self.settings.lock().await
+    /// The settings in force.
+    pub fn settings(&self) -> Arc<Settings> {
+        Arc::clone(&self.in_force.lock().unwrap())
     }
 
-    /// Writes `settings` as the whole file, off the runtime thread. The caller holds the lock
-    /// and publishes its change only when this worked.
+    /// The lock of one change, or `None` when the change before it still holds it after
+    /// `CHANGE_WAIT`.
+    pub(crate) async fn begin_change(&self) -> Option<OwnedMutexGuard<()>> {
+        tokio::time::timeout(CHANGE_WAIT, Arc::clone(&self.changing).lock_owned())
+            .await
+            .ok()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_changing(&self) -> bool {
+        self.changing.try_lock().is_err()
+    }
+
+    /// Shows `settings`, which are saved and in force, to every reader, and returns those they
+    /// replace. The caller holds the change lock.
+    pub(crate) fn publish(&self, settings: Arc<Settings>) -> Arc<Settings> {
+        std::mem::replace(&mut self.in_force.lock().unwrap(), settings)
+    }
+
+    /// Writes `settings` as the whole file, off the runtime thread. The caller holds the change
+    /// lock, and puts its change in force and publishes it only when this worked.
     pub async fn save(&self, settings: &Settings) -> Result<(), SaveError> {
         let bytes = encode(settings)?;
         let dir = self.file_config.state.dir.clone();
         let before_rename = self.before_rename.lock().unwrap().clone();
+        let replaces_unusable = self.error().is_some();
         let written = tokio::task::spawn_blocking(move || {
+            if replaces_unusable {
+                keep_unusable(&dir)?;
+            }
+
             atomic::write_file(&dir, FILE_NAME, &bytes, before_rename.as_deref())
         })
         .await
@@ -454,6 +495,56 @@ impl Saved {
     }
 }
 
+/// A short text for each value of the page that changes whenever the value in force, or where it
+/// comes from, does. A client sends back the ones it saw, so a change that replaces a whole
+/// list is refused when it was made to an older one.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Versions {
+    upstream: Option<String>,
+    cache: Option<String>,
+    rewrites: Option<String>,
+    safe_search: Option<String>,
+    services: Option<String>,
+    stats: Option<String>,
+}
+
+impl Versions {
+    pub fn of(page: &Settings, file: &Config) -> Versions {
+        fn version(page: impl Serialize, file: impl Serialize) -> Option<String> {
+            let text = serde_json::to_vec(&(page, file)).unwrap_or_default();
+
+            Some(format!("{:016x}", xxh3_64(&text)))
+        }
+
+        Versions {
+            upstream: version(
+                &page.upstream,
+                (&file.upstream.servers, &file.upstream.bootstrap),
+            ),
+            cache: version(&page.cache, CacheSettings::of(&file.cache)),
+            rewrites: version(&page.rewrites, &file.rewrites),
+            safe_search: version(page.safe_search, file.safe_search),
+            services: version(&page.services, &file.services.block),
+            stats: version(page.stats, file.stats.retention_days),
+        }
+    }
+
+    /// Whether every version a client sent is still the current one.
+    fn are_current(&self, current: &Versions) -> bool {
+        [
+            (&self.upstream, &current.upstream),
+            (&self.cache, &current.cache),
+            (&self.rewrites, &current.rewrites),
+            (&self.safe_search, &current.safe_search),
+            (&self.services, &current.services),
+            (&self.stats, &current.stats),
+        ]
+        .iter()
+        .all(|(seen, current)| seen.is_none() || seen == current)
+    }
+}
+
 /// A change of the page's upstream, cache, rewrite, SafeSearch, blocked services and
 /// statistics settings. For each key,
 /// `None` leaves it as it is, `Some(None)` goes back to the config file's value and
@@ -466,10 +557,48 @@ pub struct PageChange {
     pub safe_search: Option<Option<bool>>,
     pub services: Option<Option<Vec<String>>>,
     pub stats: Option<Option<StatsPageSettings>>,
+    /// The versions the change was made to; the ones left out are not checked.
+    pub versions: Versions,
+}
+
+impl PageChange {
+    /// `settings` with this change in them.
+    fn over(self, settings: &Settings) -> Settings {
+        let mut next = settings.clone();
+        if let Some(upstream) = self.upstream {
+            next.upstream = upstream;
+        }
+
+        if let Some(cache) = self.cache {
+            next.cache = cache;
+        }
+
+        if let Some(rewrites) = self.rewrites {
+            next.rewrites = rewrites;
+        }
+
+        if let Some(safe_search) = self.safe_search {
+            next.safe_search = safe_search;
+        }
+
+        if let Some(services) = self.services {
+            next.services = services;
+        }
+
+        if let Some(stats) = self.stats {
+            next.stats = stats;
+        }
+
+        next
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeError {
+    /// The change before this one is still being applied.
+    Busy,
+    /// The value was changed after the client read it.
+    Outdated,
     /// The settings were refused, with the reason.
     Invalid(String),
     /// Two replaced upstream pools are still in use by queries that started before them.
@@ -490,14 +619,15 @@ struct Prepared {
     cache: Option<CacheConfig>,
     rewrites: Option<Arc<Rewrites>>,
     safe_search: bool,
+    services: Option<BuiltServices>,
     retention_days: Option<u32>,
 }
 
-/// Builds the change, saves it, then puts it in force, all under the settings lock. Whatever
-/// can fail (a value out of range, a server that cannot be used, a full set of replaced pools,
-/// the write) fails before anything is in force. A change that leaves the settings as they are
-/// writes nothing; one that only moves a value between the page and the config file is saved
-/// and replaces nothing.
+/// Builds the change, saves it, then puts it in force. The caller holds the change lock.
+/// Whatever can fail (a value out of range, a server that cannot be used, a full set of
+/// replaced pools, the write) fails before anything is in force. A change that leaves the
+/// settings as they are writes nothing; one that only moves a value between the page and the
+/// config file is saved and replaces nothing.
 pub(crate) async fn apply(
     control: &ListControl,
     pipeline: &Pipeline,
@@ -505,21 +635,19 @@ pub(crate) async fn apply(
     answer: tokio::sync::oneshot::Sender<Result<(), ChangeError>>,
 ) {
     let saved = control.saved();
-    let mut settings = saved.lock().await;
-    let upstream = change.upstream.unwrap_or_else(|| settings.upstream.clone());
-    let cache = change.cache.unwrap_or_else(|| settings.cache.clone());
-    let rewrites = change.rewrites.unwrap_or_else(|| settings.rewrites.clone());
-    let safe_search = change.safe_search.unwrap_or(settings.safe_search);
-    let services = change.services.unwrap_or_else(|| settings.services.clone());
-    let stats = change.stats.unwrap_or(settings.stats);
-    if upstream == settings.upstream
-        && cache == settings.cache
-        && rewrites == settings.rewrites
-        && safe_search == settings.safe_search
-        && services == settings.services
-        && stats == settings.stats
-    {
+    let old = saved.settings();
+    let is_current = change
+        .versions
+        .are_current(&Versions::of(&old, saved.file_config()));
+    let next = Arc::new(change.over(&old));
+    if next == old {
         let _ = answer.send(Ok(()));
+
+        return;
+    }
+
+    if !is_current {
+        let _ = answer.send(Err(ChangeError::Outdated));
 
         return;
     }
@@ -527,15 +655,16 @@ pub(crate) async fn apply(
     // A larger cache and the lists of services switched on are admitted against the memory
     // budget like a list, under the same lock as list compiles, held until what they replace
     // is freed (plan D6, D8).
-    let max_bytes = |page: &Option<CacheSettings>| {
-        page.as_ref()
-            .map_or(saved.file_config().cache.max_bytes, |cache| cache.max_bytes)
+    let file = saved.file_config();
+    let max_bytes = |settings: &Settings| {
+        let page = settings.cache.as_ref();
+
+        page.map_or(file.cache.max_bytes, |cache| cache.max_bytes)
     };
-    let (old_max_bytes, new_max_bytes) = (max_bytes(&settings.cache), max_bytes(&cache));
-    let file_services = &saved.file_config().services.block;
-    let old_services = settings.services.as_ref().unwrap_or(file_services).clone();
-    let new_services = services.as_ref().unwrap_or(file_services).clone();
-    let services_change = !same_ids(&old_services, &new_services);
+    let (old_max_bytes, new_max_bytes) = (max_bytes(&old), max_bytes(&next));
+    let old_services = old.services.as_ref().unwrap_or(&file.services.block);
+    let new_services = next.services.as_ref().unwrap_or(&file.services.block);
+    let services_change = !same_ids(old_services, new_services);
     let admitted = if new_max_bytes == old_max_bytes && !services_change {
         None
     } else {
@@ -551,69 +680,50 @@ pub(crate) async fn apply(
         return;
     }
 
-    let old = Replaced {
-        upstream: std::mem::replace(&mut settings.upstream, upstream),
-        cache: std::mem::replace(&mut settings.cache, cache),
-        rewrites: std::mem::replace(&mut settings.rewrites, rewrites),
-        safe_search: std::mem::replace(&mut settings.safe_search, safe_search),
-        services: std::mem::replace(&mut settings.services, services),
-        stats: std::mem::replace(&mut settings.stats, stats),
-    };
-    let prepared = match prepare(saved.file_config(), &settings, &old, pipeline).await {
-        Ok(prepared) if services_change => {
-            match control
-                .prepare_services(&old_services, &new_services, new_max_bytes)
-                .await
-            {
-                Ok(lists) => Ok((prepared, Some(lists))),
-
-                Err(error) => {
-                    drop_off_runtime(prepared).await;
-
-                    Err(error)
-                }
-            }
-        }
-
-        Ok(prepared) => Ok((prepared, None)),
-        Err(error) => Err(error),
-    };
-    let saved_change = match prepared {
-        Ok(prepared) => match saved.save(&settings).await {
-            Ok(()) => Ok(prepared),
-
-            Err(error) => {
-                drop_off_runtime(prepared).await;
-
-                Err(ChangeError::NotSaved(error))
-            }
-        },
-
-        Err(error) => Err(error),
-    };
-    let prepared = match saved_change {
+    let mut prepared = match prepare(file, &old, &next, pipeline).await {
         Ok(prepared) => prepared,
 
         Err(error) => {
-            settings.upstream = old.upstream;
-            settings.cache = old.cache;
-            settings.rewrites = old.rewrites;
-            settings.safe_search = old.safe_search;
-            settings.services = old.services;
-            settings.stats = old.stats;
             let _ = answer.send(Err(error));
 
             return;
         }
     };
-    let (prepared, service_lists) = prepared;
-    if let Some(lists) = service_lists {
-        let downloaded = new_services.iter().any(|id| !old_services.contains(id));
-        control
-            .put_services_in_force(lists, new_services, downloaded)
-            .await;
-    }
+    let saved_change = async {
+        let set = if services_change {
+            let set = control.prepare_services(old_services, new_services, new_max_bytes);
 
+            Some(set.await?)
+        } else {
+            None
+        };
+        let assembly = control.assembly().await;
+        if let Some(set) = set {
+            prepared.services = Some(control.build_services(&assembly, set).await?);
+        }
+
+        saved.save(&next).await.map_err(ChangeError::NotSaved)?;
+
+        Ok(assembly)
+    }
+    .await;
+    let mut assembly = match saved_change {
+        Ok(assembly) => assembly,
+
+        Err(error) => {
+            drop_off_runtime(prepared).await;
+            let _ = answer.send(Err(error));
+
+            return;
+        }
+    };
+
+    // Nothing can fail from here, and nothing waits until the settings are published.
+    let replaced_services = prepared.services.map(|built| {
+        let downloaded = new_services.iter().any(|id| !old_services.contains(id));
+
+        control.install_services(&mut assembly, built, new_services.clone(), downloaded)
+    });
     let replaced_upstreams = prepared
         .upstreams
         .map(|upstreams| pipeline.upstreams().replace(upstreams));
@@ -627,22 +737,20 @@ pub(crate) async fn apply(
     }
 
     control.set_cache_max_bytes(new_max_bytes);
-    let _ = answer.send(Ok(()));
+    saved.publish(next);
+    drop(assembly);
 
     // The locks are held until the replaced cache is freed, so changes never stack copies.
-    drop_off_runtime((replaced_upstreams, replaced_cache, replaced_rewrites, old)).await;
+    drop_off_runtime((
+        replaced_services,
+        replaced_upstreams,
+        replaced_cache,
+        replaced_rewrites,
+        old,
+    ))
+    .await;
     drop(admitted);
-}
-
-/// The page's values a change replaced: put back when it fails, freed off the runtime once it
-/// is in force.
-struct Replaced {
-    upstream: Option<UpstreamSettings>,
-    cache: Option<CacheSettings>,
-    rewrites: Option<Vec<Rewrite>>,
-    safe_search: Option<bool>,
-    services: Option<Vec<String>>,
-    stats: Option<StatsPageSettings>,
+    let _ = answer.send(Ok(()));
 }
 
 /// Whether `a` and `b` switch on the same services, in any order.
@@ -650,13 +758,13 @@ fn same_ids(a: &[String], b: &[String]) -> bool {
     a.len() == b.len() && a.iter().all(|id| b.contains(id))
 }
 
-/// The objects `settings` needs that differ from those in force under the old values. The
-/// checks, the new pool and the rewrite table are built off the runtime thread: building TLS
+/// The objects `next` needs that differ from those in force under `old`, without the lists of
+/// the blocked services. The checks, the new pool and the rewrite table are built off the runtime thread: building TLS
 /// settings may read files (`/proc/cpuinfo` on 32-bit ARM).
 async fn prepare(
     file: &Config,
-    settings: &Settings,
-    old: &Replaced,
+    old: &Settings,
+    next: &Arc<Settings>,
     pipeline: &Pipeline,
 ) -> Result<Prepared, ChangeError> {
     let cache_in_force = |page: &Option<CacheSettings>| {
@@ -664,20 +772,20 @@ async fn prepare(
             .unwrap_or_else(|| CacheSettings::of(&file.cache))
     };
     let new_upstreams =
-        upstream_in_force(&old.upstream, file) != upstream_in_force(&settings.upstream, file);
-    let new_cache = cache_in_force(&old.cache) != cache_in_force(&settings.cache);
+        upstream_in_force(&old.upstream, file) != upstream_in_force(&next.upstream, file);
+    let new_cache = cache_in_force(&old.cache) != cache_in_force(&next.cache);
     let new_rewrites =
-        rewrites_in_force(&old.rewrites, file) != rewrites_in_force(&settings.rewrites, file);
+        rewrites_in_force(&old.rewrites, file) != rewrites_in_force(&next.rewrites, file);
     let retention_in_force = |page: &Option<StatsPageSettings>| {
         page.map_or(file.stats.retention_days, |stats| stats.retention_days)
     };
-    let new_retention = retention_in_force(&old.stats) != retention_in_force(&settings.stats);
+    let new_retention = retention_in_force(&old.stats) != retention_in_force(&next.stats);
     let shared = Arc::clone(pipeline.upstreams());
     let file = file.clone();
-    let settings = settings.clone();
+    let next = Arc::clone(next);
 
     tokio::task::spawn_blocking(move || {
-        let config = merged(&file, &settings).map_err(ChangeError::Invalid)?;
+        let config = merged(&file, &next).map_err(ChangeError::Invalid)?;
         let upstreams = if new_upstreams {
             if !shared.can_replace() {
                 return Err(ChangeError::UpstreamBusy);
@@ -704,6 +812,7 @@ async fn prepare(
             cache: new_cache.then_some(config.cache),
             rewrites,
             safe_search: config.safe_search,
+            services: None,
             retention_days: new_retention.then_some(config.stats.retention_days),
         })
     })
@@ -723,6 +832,53 @@ fn upstream_in_force<'a>(
         Some(page) => (&page.servers, &page.bootstrap),
         None => (&file.upstream.servers, &file.upstream.bootstrap),
     }
+}
+
+/// Keeps the settings file that could not be used, which the next save replaces, under the
+/// first of its free names. The user may still repair it: a typo in a hand edit, or a file of
+/// a newer picoguard, would lose every rule and list of the page otherwise. Where no hard link
+/// can be made (a file of another user, or a file system without links) it is renamed. An
+/// error stops the save. Links and special files are not kept.
+fn keep_unusable(dir: &Path) -> io::Result<()> {
+    let path = dir.join(FILE_NAME);
+    let unusable = match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+
+    for number in 0..MAX_KEPT_FILES {
+        let name = match number {
+            0 => dir.join(format!("{FILE_NAME}.bad")),
+            _ => dir.join(format!("{FILE_NAME}.bad.{number}")),
+        };
+
+        match fs::symlink_metadata(&name) {
+            // Kept by an earlier save, which then failed.
+            Ok(kept) if (kept.dev(), kept.ino()) == (unusable.dev(), unusable.ino()) => {
+                return Ok(());
+            }
+
+            Ok(_) => {}
+
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+
+            Err(_) => {
+                fs::hard_link(&path, &name).or_else(|_| fs::rename(&path, &name))?;
+                log::warn!(
+                    "the settings that could not be used are kept as {}",
+                    name.display()
+                );
+
+                return Ok(());
+            }
+        }
+    }
+
+    Err(io::Error::other(format!(
+        "delete the old {FILE_NAME}.bad files, there is no room for one more"
+    )))
 }
 
 /// Counts what is written to it, and keeps nothing.
@@ -760,7 +916,6 @@ fn encode(settings: &Settings) -> Result<Vec<u8>, SaveError> {
 #[cfg(test)]
 mod tests {
     use std::ffi::CString;
-    use std::fs;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
 
@@ -795,6 +950,21 @@ mod tests {
 
     fn reason(settings: &Settings) -> String {
         merged(&Config::default(), settings).expect_err("settings should be refused")
+    }
+
+    #[test]
+    fn a_cache_over_the_limit_of_the_page_still_works_from_the_config_file() {
+        let mut file = Config::default();
+        file.cache.max_bytes = 40 * 1024 * 1024;
+        file.limits.memory_mb = 160;
+        let other_change = Settings {
+            safe_search: Some(true),
+            ..Settings::default()
+        };
+
+        let config = merged(&file, &other_change).unwrap();
+
+        assert_eq!(config.cache.max_bytes, 40 * 1024 * 1024);
     }
 
     #[test]
@@ -1367,10 +1537,6 @@ mod tests {
         }
     }
 
-    async fn page_rules_of(saved: &Saved) -> Vec<ButtonRule> {
-        saved.lock().await.page_rules.clone()
-    }
-
     #[tokio::test]
     async fn a_save_writes_the_whole_file_for_the_owner_only_and_leaves_no_part() {
         let dir = TestDir::new("settings-save");
@@ -1401,13 +1567,77 @@ mod tests {
         assert_eq!(saved.error(), None);
         assert!(saved.can_save());
         assert!(
-            page_rules_of(&saved).await.is_empty(),
+            saved.settings().page_rules.is_empty(),
             "save publishes nothing"
         );
 
         let replaced = Settings::default();
         saved.save(&replaced).await.unwrap();
         assert_eq!(read(&path), Ok(Some(replaced)));
+    }
+
+    #[tokio::test]
+    async fn the_first_save_keeps_the_file_that_could_not_be_used_and_never_overwrites_a_kept_one()
+    {
+        let dir = TestDir::new("settings-bad");
+        let read_file = |name: &str| fs::read_to_string(dir.path().join(name)).ok();
+        let bad_start = |text: &str| {
+            fs::write(dir.path().join(FILE_NAME), text).unwrap();
+
+            with_saved(config_in(dir.path())).saved
+        };
+
+        let saved = bad_start("{first");
+        saved.save(&Settings::default()).await.unwrap();
+        saved.save(&Settings::default()).await.unwrap();
+
+        assert_eq!(read_file("settings.json.bad").as_deref(), Some("{first"));
+        assert_eq!(read_file("settings.json.bad.1"), None);
+        assert_eq!(
+            read(&dir.path().join(FILE_NAME)),
+            Ok(Some(Settings::default()))
+        );
+
+        let saved = bad_start("{second");
+        saved.save(&Settings::default()).await.unwrap();
+        assert_eq!(read_file("settings.json.bad").as_deref(), Some("{first"));
+        assert_eq!(read_file("settings.json.bad.1").as_deref(), Some("{second"));
+
+        for number in 2..10 {
+            fs::write(dir.path().join(format!("settings.json.bad.{number}")), "").unwrap();
+        }
+
+        // With no free name left the save is refused, and the file stays.
+        let saved = bad_start("{one too many");
+        let error = saved.save(&Settings::default()).await.unwrap_err();
+        assert!(error.to_string().contains("settings.json.bad"), "{error}");
+        assert_eq!(read_file(FILE_NAME).as_deref(), Some("{one too many"));
+
+        // Kept by a save that failed after it: the next one takes no second name.
+        let kept = dir.path().join("settings.json.bad.5");
+        fs::remove_file(&kept).unwrap();
+        fs::hard_link(dir.path().join(FILE_NAME), &kept).unwrap();
+        saved.save(&Settings::default()).await.unwrap();
+        assert_eq!(saved.error(), None);
+        assert_eq!(
+            read_file("settings.json.bad.5").as_deref(),
+            Some("{one too many")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_link_that_could_not_be_used_is_replaced_and_not_kept() {
+        let dir = TestDir::new("settings-bad-link");
+        let target = dir.path().join("elsewhere.json");
+        fs::write(&target, "{\"version\": 1}").unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join(FILE_NAME)).unwrap();
+
+        let saved = with_saved(config_in(dir.path())).saved;
+        assert!(saved.error().is_some());
+        saved.save(&Settings::default()).await.unwrap();
+
+        assert!(fs::symlink_metadata(dir.path().join("settings.json.bad")).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "{\"version\": 1}");
     }
 
     #[tokio::test]

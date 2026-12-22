@@ -15,7 +15,7 @@ use crate::config::{MAX_BLOCKED_SERVICES, MAX_SERVICE_ID_BYTES, ServicesConfig};
 use crate::filter::compile::{CompileError, CompileOptions, CompileWorker, Compiled};
 use crate::filter::engine::CompiledList;
 use crate::filter::parse::ListFormat;
-use crate::lists::{Downloader, Fetch, Limits, MAX_PIECE_BYTES, PIECE_QUEUE, Piece, Validators};
+use crate::lists::{Downloader, Fetch, Limits, MAX_PIECE_BYTES, Piece, Validators};
 use crate::memory::ListBytes;
 
 /// The largest catalog read; AdGuard's was 264 KB in 2026.
@@ -26,9 +26,9 @@ const MAX_RULES_PER_SERVICE: usize = 2000;
 const MAX_RULE_BYTES: usize = 256;
 /// The services switched on together; AdGuard's whole catalog held 2,406 in 2026.
 pub const MAX_SELECTED_RULES: usize = 20_000;
-/// How long the page waits before it asks for a catalog that failed to download again.
 /// The group the page lists a switched-on service under when the catalog no longer has it.
 const DROPPED_GROUP: &str = "unavailable";
+/// How long the page waits before it asks for a catalog that failed to download again.
 const INDEX_RETRY: Duration = Duration::from_secs(60);
 
 /// The compiled list of one service switched on, put in force like any list.
@@ -52,6 +52,13 @@ impl ServiceList {
     }
 }
 
+/// The lists of the services switched on, ready to be put in force together.
+pub(crate) struct ServiceSet {
+    pub lists: Vec<ServiceList>,
+    /// The ids switched on without usable rules in the catalog; see `State::unavailable`.
+    pub unavailable: Vec<String>,
+}
+
 /// The rules of a service to compile: its id, its name and its rules, one per line.
 pub(crate) type Wanted = (Box<str>, Box<str>, String);
 
@@ -69,6 +76,10 @@ pub(crate) struct State {
     pub asked_at: Option<Instant>,
     /// The ids switched on in force.
     pub selection: Vec<String>,
+    /// The ids switched on that had no usable rules when the catalog was last read for them,
+    /// whether or not an older list of theirs is in force. Kept until their rules compile or
+    /// they are switched off, whatever else is downloaded meanwhile.
+    pub unavailable: Vec<String>,
     /// The service lists in force, as one group of the memory estimate (plan D8).
     pub bytes: ListBytes,
     /// When the catalog is downloaded again; `None` with no service switched on.
@@ -209,6 +220,9 @@ impl Services {
             }
         }
 
+        let error = state.error.clone().or_else(|| {
+            (!state.unavailable.is_empty()).then(|| no_usable_rules(&state.unavailable))
+        });
         let waiting = state.error.is_none()
             && (state.index.is_none()
                 || (!state.selection.is_empty() && state.loaded_at.is_none()));
@@ -220,10 +234,19 @@ impl Services {
                     .ok()
                     .map(|since| since.as_secs())
             }),
-            error: state.error.clone(),
+            error,
+            unavailable: state.unavailable.clone(),
             loading: state.fetching || waiting,
         }
     }
+}
+
+/// Why the services `ids` are unavailable.
+pub(crate) fn no_usable_rules(ids: &[String]) -> String {
+    format!(
+        "the catalog has no usable rules for {}; a list already in force stays",
+        ids.join(", ")
+    )
 }
 
 /// `GET /api/services`.
@@ -233,6 +256,8 @@ pub struct ServicesView {
     /// Seconds since the epoch.
     pub loaded_at: Option<u64>,
     pub error: Option<String>,
+    /// The ids switched on without usable rules in the catalog.
+    pub unavailable: Vec<String>,
     pub loading: bool,
 }
 
@@ -253,6 +278,7 @@ pub(crate) async fn compile(
 ) -> Result<Compiled, CompileError> {
     let options = CompileOptions {
         allow_redirects: false,
+        service_rules: true,
         check_canaries: true,
         ..CompileOptions::new(ListFormat::Adblock, MAX_RULES_PER_SERVICE as u32)
     };
@@ -466,9 +492,7 @@ impl<'de> Visitor<'de> for EntrySeed {
     }
 }
 
-/// The rules of one service, one per line; `None` when they are over a cap. Exceptions and
-/// rules that would reach into other lists (`$badfilter`, `$important`) are left out: a
-/// service only blocks.
+/// The rules of one service, one per line; `None` when they are over a cap.
 struct RulesSeed;
 
 impl<'de> DeserializeSeed<'de> for RulesSeed {
@@ -536,11 +560,7 @@ impl Visitor<'_> for &mut Rules {
         }
 
         let rule = rule.trim();
-        let modifiers = rule.rsplit_once('$').map_or("", |(_, modifiers)| modifiers);
-        let reaches_other_lists = rule.starts_with("@@")
-            || modifiers.contains("badfilter")
-            || modifiers.contains("important");
-        if rule.is_empty() || reaches_other_lists {
+        if rule.is_empty() {
             return Ok(());
         }
 
@@ -568,34 +588,14 @@ pub async fn download(downloader: &Downloader, url: &str) -> Result<Vec<u8>, Str
         Fetch::Modified(download) => download,
         Fetch::NotModified => return Err("not modified".to_string()),
     };
-    let (sender, mut receiver) = tokio::sync::mpsc::channel(PIECE_QUEUE);
-    // The pumping future owns the only sender, so the collector below cannot wait for ever.
-    let pumping = async move {
-        let result = download.pump(&sender).await;
-        drop(sender);
 
-        result
-    };
-    let collecting = async {
-        let mut body = Vec::new();
-        while let Some(piece) = receiver.recv().await {
-            match piece {
-                Piece::Data(data) => body.extend_from_slice(&data),
-                Piece::End => return Some(body),
-            }
-        }
-
-        None
-    };
-    let (pumped, body) = tokio::join!(pumping, collecting);
-    pumped.map_err(|error| error.to_string())?;
-
-    body.ok_or_else(|| "the catalog ended early".to_string())
+    download.collect().await.map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::filter::engine::{Engine, TYPE_A, Verdict};
 
     fn wanted(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|id| id.to_string()).collect()
@@ -714,31 +714,59 @@ mod tests {
         assert_eq!(&*catalog.services[999].id, "s999");
     }
 
-    #[test]
-    fn exceptions_and_rules_that_reach_other_lists_are_left_out() {
-        let catalog = parse(
-            &body(vec![entry(
-                "s",
-                "S",
-                "g",
-                &[
-                    "||a.example^",
-                    "@@||b.example^",
-                    "||c.example^$badfilter",
-                    "||d.example^$important",
-                    "||e.example^$dnstype=~CNAME",
-                    "/^f[0-9]+\\.example$/",
-                    "  ",
-                ],
-            )]),
-            &wanted(&["s"]),
-        )
-        .unwrap();
+    /// Whether a service with the one `rule` blocks each of `names`.
+    async fn blocks<const N: usize>(rule: &str, names: [&str; N]) -> [bool; N] {
+        let catalog = parse(&body(vec![entry("s", "S", "g", &[rule])]), &wanted(&["s"])).unwrap();
+        let rules = catalog.rules.into_iter().next().unwrap().1;
+        let worker = CompileWorker::spawn().unwrap();
+        let compiled = compile(&worker, rules, usize::MAX).await.unwrap();
+        let engine = Engine::with_services(Vec::new(), Vec::new(), vec![compiled.list]);
 
-        assert_eq!(
-            catalog.rules[0].1,
-            "||a.example^\n||e.example^$dnstype=~CNAME\n/^f[0-9]+\\.example$/\n"
-        );
+        names.map(|name| engine.verdict(name, TYPE_A, false) != Verdict::NoMatch)
+    }
+
+    #[tokio::test]
+    async fn a_service_rule_blocks_by_its_pattern_and_ignores_the_answer_it_asks_for() {
+        for (rule, expected) in [
+            ("||a.example^", [true, true, false]),
+            ("||a.example^$dnsrewrite=NXDOMAIN;;", [true, true, false]),
+            ("||a.example^$dnsrewrite", [true, true, false]),
+            (
+                r"||a.example^$dnsrewrite=NOERROR;TXT;x\,y",
+                [true, true, false],
+            ),
+            (
+                r"||a.example^$dnsrewrite=NOERROR;TXT;x\$y",
+                [true, true, false],
+            ),
+            (
+                "||a.example^$dnsrewrite=important.example",
+                [true, true, false],
+            ),
+            ("a.example$dnsrewrite=NXDOMAIN;;", [true, true, true]),
+            (
+                "||a.example^$dnsrewrite=NXDOMAIN;;,dnstype=AAAA",
+                [false; 3],
+            ),
+            (
+                "||a.example^$dnsrewrite=NXDOMAIN;;,denyallow=www.a.example",
+                [true, false, false],
+            ),
+            (
+                "||a.example^$denyallow=important.example|badfilter.example",
+                [true, true, false],
+            ),
+            ("/^a\\.example$/", [true, false, false]),
+            ("@@||a.example^", [false; 3]),
+            ("@@||a.example^$dnsrewrite=NXDOMAIN;;", [false; 3]),
+            ("||a.example^$important", [false; 3]),
+            ("||a.example^$dnsrewrite=NXDOMAIN;;,important", [false; 3]),
+            ("||a.example^$badfilter", [false; 3]),
+        ] {
+            let names = ["a.example", "www.a.example", "a.example.net"];
+
+            assert_eq!(blocks(rule, names).await, expected, "{rule}");
+        }
     }
 
     #[test]

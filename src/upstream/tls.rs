@@ -108,7 +108,7 @@ impl Tls {
         let slot = alpn as usize * 2 + usize::from(chacha_only);
 
         Arc::clone(self.configs[slot].get_or_init(|| {
-            let mut provider = ring::default_provider();
+            let mut provider = ring_provider();
             if chacha_only {
                 provider.cipher_suites = chacha_suites();
             }
@@ -119,6 +119,13 @@ impl Tls {
             Arc::new(config)
         }))
     }
+}
+
+/// `ring` is deprecated in rustls only because it has no post-quantum key exchange. The other
+/// provider, aws-lc-rs, adds more code than the ARMv7 size limit of a release leaves room for.
+#[expect(deprecated)]
+pub(crate) fn ring_provider() -> CryptoProvider {
+    ring::default_provider()
 }
 
 fn chacha_suites() -> Vec<rustls::SupportedCipherSuite> {
@@ -287,7 +294,7 @@ mod tests {
     }
 
     fn aes_only_provider() -> CryptoProvider {
-        let mut provider = ring::default_provider();
+        let mut provider = ring_provider();
         provider.cipher_suites = vec![
             cipher_suite::TLS13_AES_128_GCM_SHA256,
             cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
@@ -299,7 +306,7 @@ mod tests {
     #[tokio::test]
     async fn without_aes_chacha_wins_even_if_the_server_prefers_aes() {
         let pki = TestPki::new();
-        let server = idle_server(&pki, &["h2"], ring::default_provider()).await;
+        let server = idle_server(&pki, &["h2"], ring_provider()).await;
 
         let suite = negotiated(&dialer(&pki, false, Alpn::H2, &server)).await;
 
@@ -309,7 +316,7 @@ mod tests {
     #[tokio::test]
     async fn with_aes_the_server_keeps_its_aes_preference() {
         let pki = TestPki::new();
-        let server = idle_server(&pki, &["h2"], ring::default_provider()).await;
+        let server = idle_server(&pki, &["h2"], ring_provider()).await;
 
         let suite = negotiated(&dialer(&pki, true, Alpn::H2, &server)).await;
 
@@ -319,7 +326,7 @@ mod tests {
     #[tokio::test]
     async fn without_aes_chacha_is_also_used_on_tls_1_2() {
         let pki = TestPki::new();
-        let config = pki.tls12_server_config(&["h2"], ring::default_provider());
+        let config = pki.tls12_server_config(&["h2"], ring_provider());
         let server = TlsServer::start(config, |mut stream| async move {
             let _ = stream.shutdown().await;
         })
@@ -368,7 +375,7 @@ mod tests {
     #[tokio::test]
     async fn a_failure_unrelated_to_ciphers_does_not_trigger_the_fallback() {
         let pki = TestPki::new();
-        let server = idle_server(&pki, &["h2"], ring::default_provider()).await;
+        let server = idle_server(&pki, &["h2"], ring_provider()).await;
         let tls = Arc::new(Tls::with_roots(pki.roots(), false));
         let wrong_name = ServerName::try_from("other.example").unwrap();
         let dialer = TlsDialer::new(
@@ -423,7 +430,7 @@ mod tests {
     #[tokio::test]
     async fn a_cached_address_that_accepts_tcp_but_fails_tls_is_forgotten() {
         let pki = TestPki::new();
-        let server = idle_server(&pki, &["h2"], ring::default_provider()).await;
+        let server = idle_server(&pki, &["h2"], ring_provider()).await;
         let old_address = SocketAddr::new("127.0.0.2".parse().unwrap(), server.address.port());
         hang_up_listener(old_address).await;
         let dns = fake_dns(vec![Ipv4Addr::new(127, 0, 0, 2)], Vec::new()).await;
@@ -448,13 +455,13 @@ mod tests {
     #[tokio::test]
     async fn a_cached_address_with_a_bad_certificate_is_forgotten() {
         let pki = TestPki::new();
-        let server = idle_server(&pki, &["h2"], ring::default_provider()).await;
+        let server = idle_server(&pki, &["h2"], ring_provider()).await;
         let other_pki = TestPki::new();
         let old_server = TlsServer::start_on(
             TcpListener::bind(("127.0.0.2", server.address.port()))
                 .await
                 .unwrap(),
-            other_pki.server_config(&["h2"], ring::default_provider()),
+            other_pki.server_config(&["h2"], ring_provider()),
             |_| async {},
         );
         let dns = fake_dns(vec![Ipv4Addr::new(127, 0, 0, 2)], Vec::new()).await;
@@ -472,7 +479,7 @@ mod tests {
     #[tokio::test]
     async fn a_second_address_is_tried_when_the_first_never_answers_the_handshake() {
         let pki = TestPki::new();
-        let server = idle_server(&pki, &["h2"], ring::default_provider()).await;
+        let server = idle_server(&pki, &["h2"], ring_provider()).await;
         let blackholed = SocketAddr::new("127.0.0.2".parse().unwrap(), server.address.port());
         let _silent = silent_listener(blackholed).await;
         let dns = fake_dns(
@@ -492,7 +499,7 @@ mod tests {
     #[tokio::test]
     async fn the_address_that_worked_is_tried_first_next_time() {
         let pki = TestPki::new();
-        let server = idle_server(&pki, &["h2"], ring::default_provider()).await;
+        let server = idle_server(&pki, &["h2"], ring_provider()).await;
         let blackholed = SocketAddr::new("127.0.0.2".parse().unwrap(), server.address.port());
         let _silent = silent_listener(blackholed).await;
         let dns = fake_dns(
@@ -519,7 +526,7 @@ mod tests {
     #[tokio::test]
     async fn a_dot_dialer_accepts_a_server_that_negotiates_no_protocol() {
         let pki = TestPki::new();
-        let server = idle_server(&pki, &[], ring::default_provider()).await;
+        let server = idle_server(&pki, &[], ring_provider()).await;
 
         let stream = dialer(&pki, true, Alpn::Dot, &server)
             .connect(deadline())
@@ -532,7 +539,7 @@ mod tests {
     #[tokio::test]
     async fn the_built_in_roots_reject_a_test_certificate() {
         let pki = TestPki::new();
-        let server = idle_server(&pki, &["h2"], ring::default_provider()).await;
+        let server = idle_server(&pki, &["h2"], ring_provider()).await;
         let tls = Arc::new(Tls::with_webpki_roots());
         let name = ServerName::try_from("localhost").unwrap();
         let dialer = TlsDialer::new(

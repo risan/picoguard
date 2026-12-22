@@ -195,7 +195,7 @@ async fn a_list_refresh_during_an_update_download_stays_within_the_memory_limit(
         })),
         Arc::new(Tls::with_webpki_roots()),
     );
-    let listeners = WebListeners::bind(&config.web).unwrap();
+    let listeners = WebListeners::bind(&config.web);
     web::spawn(
         listeners,
         Arc::new(

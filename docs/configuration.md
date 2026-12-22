@@ -36,7 +36,9 @@ SafeSearch, the blocked services and how long the statistics history is kept (be
 - A saved file that cannot be used (unreadable, a link or anything but a plain file, larger than
   256 KiB, not valid, or a value that makes the config invalid) never stops picoguard. It starts on
   this file alone, logs one warning, and the page says "Saved settings could not be used:
-  <reason>. Saving from this page replaces them."
+  <reason>. Saving from this page replaces them." The first save then keeps the old file beside the
+  new one as `settings.json.bad` (or `.bad.1` to `.bad.9`, when that name is taken), so you can
+  still repair it. A link or a special file is not kept.
 - `picoguard --check` checks the saved file too. When it would be ignored, it prints
   `warning: saved settings in <path> will be ignored: <reason>`, and still `OK` with exit code 0:
   picoguard would start.
@@ -54,12 +56,18 @@ comes from (`"from": "page"` or `"file"`), and nothing of `[web]`:
  "safe_search": {"on": false, "from": "file"},
  "services": {"block": [], "from": "file"},
  "stats": {"retention_days": 30, "from": "file"},
+ "versions": {"upstream": "8f3a5c0e1b7d2946", "cache": "...", "rewrites": "...", "safe_search": "...", "services": "...", "stats": "..."},
  "memory": {"estimate_bytes": 26535936, "budget_bytes": 50331648}}
 ```
 
 `error` is why the saved file was not used at start, until a save replaces it. `can_save` is
 `false` after a save failed, until one works. `memory` is the [memory estimate](#the-memory-budget)
 and the budget it is checked against.
+
+One change from the page is applied at a time. A change that needs a download (a new list, a
+blocked service) can take minutes; the page's reads and DNS go on meanwhile with the settings in
+force. Another change waits up to 2 seconds and then answers 409 "another change is still being
+applied (a list may be downloading); try again in a moment", and nothing of it is saved.
 
 ### Upstream servers and cache from the page
 
@@ -82,7 +90,8 @@ back to this file's values after asking; otherwise it says "From the config file
 - **Cache**: `max_entries`, `max_bytes` (256 KiB to 16 MiB from the page; the card asks in
   KiB), `min_ttl`, `max_ttl` and `optimistic`. Saving a change empties the cache, like Clear
   cache, and the new limits and TTLs apply to the next answer. The other `[cache]` keys stay in
-  this file. A larger `max_bytes` that would take the [memory estimate](#the-memory-budget) past
+  this file, and only this file can set a cache over 16 MiB: such a cache keeps working, but the
+  page refuses to save one. A larger `max_bytes` that would take the [memory estimate](#the-memory-budget) past
   the budget is refused with 400 "a cache of 16.0 MB would pass the memory budget: the estimate
   would be 51.2 MB of 48.0 MB"; a smaller one always works. Sent in one change with `services`,
   the cache is checked together with the services of that change, and passing the budget answers
@@ -104,6 +113,11 @@ downloaded or a service's rules cannot be used, or 503 when the file cannot be s
 ```
 
 A change that leaves the saved values as they are writes nothing.
+
+`versions` is optional: send back the versions of the values you change, as `GET` gave them, such
+as `"versions": {"services": "8f3a5c0e1b7d2946"}`. When one was changed meanwhile, by another
+browser tab for example, the answer is 409 and nothing changes, unless the values are already what
+you ask for. The page always sends them.
 
 ### Statistics retention from the page
 
@@ -145,7 +159,7 @@ them.
 ### Blocked services from the page
 
 The Settings tab has a **Blocked services** card: a switch for each service of the catalog,
-grouped as the catalog groups them, a find box, the number blocked, and **Reset to config file**. It follows [`[services]`](#services) below.
+grouped as the catalog groups them, a find box, the number selected, and **Reset to config file**. It follows [`[services]`](#services) below.
 
 - The catalog is downloaded the first time the Settings tab is opened, and the card says
   "Loading the list of services" until it is read. If it cannot be downloaded the card says why,
@@ -160,18 +174,19 @@ grouped as the catalog groups them, a find box, the number blocked, and **Reset 
   services that would pass the memory budget (409 "the blocked services would pass the memory
   budget: ..."), a catalog that cannot be downloaded (502 "could not download the catalog of
   the blocked services: ..."), or a service whose rules cannot be used (502 "blocked service
-  Games: compile failed: BlocksCanary").
+  Games: compile failed: BlocksCanary" or "the catalog has no usable rules for games").
 
 `GET /api/services` (signed-in only) shows the catalog's services and which are on; the first
 call starts the download:
 
 ```json
 {"services": [{"id": "tiktok", "name": "TikTok", "group": "social_network", "on": true}],
- "loaded_at": 1793491200, "error": null, "loading": false}
+ "loaded_at": 1793491200, "error": null, "unavailable": [], "loading": false}
 ```
 
 `loaded_at` is when the catalog was last read (seconds since 1970), `error` why the last download
-or refresh failed (until one works), and `loading` is true until the catalog, or the lists of the
+or refresh failed (until one works) or which services have no usable rules, `unavailable` the ids
+of those services, until their rules can be used or they are switched off, and `loading` is true until the catalog, or the lists of the
 services switched on, are read.
 
 ### Lists from the page
@@ -194,8 +209,8 @@ cannot change them (409).
   refresh hours. The page answers at once, shows the list as "checking" while it is downloaded
   and compiled, then "added", "refused: <name> needs X MB, Y MB left of Z MB" (it would pass the
   [memory budget](#the-memory-budget)) or "failed: <name>: <reason>" (the download or the list
-  failed). A refused or failed list is not saved. One list is checked at a time; a second Add
-  meanwhile answers 409. At most 32 block lists and 16 allowlists; one address once per role.
+  failed). A list without a single rule fails with "no rules found in it". A refused or failed list
+  is not saved. While one list is checked, another change of any kind answers 409. At most 32 block lists and 16 allowlists; one address once per role.
 - A list added from the page is a list like the others: refreshed every `refresh_hours`, the last
   good copy kept on a failure, and its copy kept on disk under `persist_lists`, so it comes back
   at start without a download. A refresh of it never writes `settings.json`.
@@ -206,7 +221,7 @@ The API, all `POST` with a JSON body, signed in. A list is named by its `role` (
 
 | Route | Body | Answer |
 |---|---|---|
-| `/api/lists/add` | `{"role": "block", "name": "HaGeZi Pro", "url": "https://...", "refresh_hours": 24}` | 202 `{"list": "checking"}`; 400 with the reason; 409 while another add is checked |
+| `/api/lists/add` | `{"role": "block", "name": "HaGeZi Pro", "url": "https://...", "refresh_hours": 24}` | 202 `{"list": "checking"}`; 400 with the reason; 409 while another change is applied |
 | `/api/lists/edit` | `{"role", "source"}` with any of `"name"`, `"refresh_hours"`, `"enabled"` | the lists as `GET /api/lists`; 404 for a list that is not there; 409 for a file list or a list turned on that would pass the budget; 502 when it cannot be downloaded |
 | `/api/lists/remove` | `{"role", "source"}` | the lists, as above |
 | `/api/lists/reset` | `{}` | the lists, back to this file's |
@@ -272,12 +287,12 @@ lists hold. With the defaults and the four default lists the estimate is about 2
 
 | Key | Default | Meaning |
 |---|---|---|
-| `blocked_ttl` | `10` | TTL in seconds of blocked answers. |
+| `blocked_ttl` | `10` | TTL in seconds of blocked answers, and of the other negative answers picoguard gives itself (bypass signals, rewrites without a record, local names without a resolver). |
 | `refuse_any` | `true` | Answer `ANY` queries with NOTIMP. |
 | `blocked_hosts` | `["version.bind", "id.server", "hostname.bind"]` | Names answered with REFUSED. |
 | `block_bypass_signals` | `true` | Answer the names that tell a device to use encrypted DNS of its own, so it keeps asking picoguard. See [Bypass signals](#bypass-signals). |
 | `rules` | `[]` | Your own rules, one per string: adblock syntax or hosts lines. They join the lists below as one more list. The status page shows them read-only. |
-| `safe_search` | `false` | Force SafeSearch on Google, Bing and DuckDuckGo, and restricted mode on YouTube. See [Rewrites and SafeSearch](#rewrites-and-safesearch). |
+| `safe_search` | `false` | Force SafeSearch on Google, Bing, DuckDuckGo, Ecosia and Pixabay, and restricted mode on YouTube. See [Rewrites and SafeSearch](#rewrites-and-safesearch). |
 | `[[rewrites]]` | none | Names picoguard answers itself. See [Rewrites and SafeSearch](#rewrites-and-safesearch). |
 
 `rules` example:
@@ -298,7 +313,7 @@ device keeps using picoguard:
 | Name | Answer | Who asks |
 |---|---|---|
 | `use-application-dns.net` | NXDOMAIN | Firefox, before it turns on its own DNS over HTTPS (default in the US, Canada, Russia and Ukraine). |
-| `mask.icloud.com`, `mask-h2.icloud.com` | NXDOMAIN | Safari and Apple apps, before they use iCloud Private Relay. |
+| `mask.icloud.com`, `mask-h2.icloud.com`, `mask-canary.icloud.com` | NXDOMAIN | Safari and Apple apps, before they use iCloud Private Relay. |
 | `resolver.arpa` and every name under it | no data (NOERROR, no records) | Devices that look for an encrypted resolver of the network (DDR, RFC 9462). |
 
 A list cannot do this. A blocked name gets the address `0.0.0.0`, and Firefox reads any address as
@@ -373,9 +388,11 @@ answer = "nas.lan"
 | Names | Answered with the addresses of |
 |---|---|
 | `google.<domain>` and `www.google.<domain>`, for each of Google's 187 search domains (`google.com`, `google.co.uk`, `google.de`, ...) | `forcesafesearch.google.com` |
-| `bing.com`, `www.bing.com` | `strict.bing.com` |
+| `bing.com`, `www.bing.com`, `edgeservices.bing.com` | `strict.bing.com` |
 | `duckduckgo.com`, `www.duckduckgo.com`, `start.duckduckgo.com` | `safe.duckduckgo.com` |
 | `www.youtube.com`, `m.youtube.com`, `youtubei.googleapis.com`, `youtube.googleapis.com`, `www.youtube-nocookie.com` | `restrictmoderate.youtube.com` |
+| `www.ecosia.org` | `strict-safe-search.ecosia.org` |
+| `pixabay.com` | `safesearch.pixabay.com` |
 
 SafeSearch is off while blocking is paused. A rewrite of yours for the same name wins.
 
@@ -387,7 +404,7 @@ Memory: 1000 rewrites of home names hold about 80 KB, and 1000 of the longest na
 
 | Key | Default | Meaning |
 |---|---|---|
-| `bind` | `["0.0.0.0", "::"]` | Addresses to listen on, UDP and TCP. `::` is IPv6 only, so both entries can share the port. |
+| `bind` | `["0.0.0.0", "::"]` | Addresses to listen on, UDP and TCP. `::` is IPv6 only, so both entries can share the port. On a machine with several addresses, a reply leaves from the one the query was sent to. |
 | `port` | `53` | DNS port. |
 | `allow_from` | private ranges (see below) | Only these networks may query. Others get no answer. |
 | `udp_size` | `1232` | EDNS UDP payload size advertised to clients and upstreams (512 to 4096). |
@@ -402,12 +419,18 @@ firewall: an open resolver is abused for attacks.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `servers` | Cloudflare `1.1.1.1`, `1.0.0.1` and Quad9 `9.9.9.10`, `149.112.112.10`, all over DoH | Forwarding servers. Several are load balanced by speed; a failing one is skipped. |
+| `servers` | Cloudflare `1.1.1.1`, `1.0.0.1` and Quad9 `9.9.9.10`, `149.112.112.10`, all over DoH | Forwarding servers. Several are load balanced by speed (twice as fast gets four times the queries); a failing one is skipped. |
 | `bootstrap` | `["9.9.9.9", "1.1.1.1"]` | Plain IPs used to resolve upstream host names. Not used when `servers` hold IP addresses. |
-| `timeout_ms` | `5000` | How long to wait for one upstream. |
+| `timeout_ms` | `5000` | How long a query may take in total. The first server gets half of it, the retry the rest. |
 
 Forms of a server: `https://IP/path` (DoH by IP), `https://host/path` (DoH by name, needs
 `bootstrap`), `tls://IP#name` (DoT), `udp://IP:port`, `tcp://IP:port`.
+
+- A query that fails is asked once more, on the next best server. So is a SERVFAIL or REFUSED when
+  another server is up; if that one fails, the client gets the first reply.
+- A failed server is skipped for 1 second, doubling up to 60 while it keeps failing. Then one query
+  tries it, and the others follow once it answers.
+- Over `udp://` a query without an answer is sent again after 0.5 and 1.5 seconds.
 
 ## `[local]`
 
@@ -433,7 +456,7 @@ seconds. Loopback and public addresses are never looked up.
 
 Blocklists are `[[lists]]` tables. Allowlists (names that are never blocked) are
 `[[allowlists]]` with the same keys. If the file has no `[[lists]]` at all, picoguard uses the
-AdGuard DNS filter, HaGeZi Pro and HaGeZi Threat Intelligence mini. As soon as you write one
+AdGuard DNS filter, HaGeZi Pro, HaGeZi Threat Intelligence mini and URLhaus. As soon as you write one
 `[[lists]]`, only your lists are used. One `url` or `path` may appear once among the `[[lists]]`,
 and once among the `[[allowlists]]`.
 
@@ -452,7 +475,9 @@ and once among the `[[allowlists]]`.
 
 Downloads use `If-None-Match` and `If-Modified-Since`, and send `Accept-Encoding: identity`:
 picoguard does not decompress, so a reply that is compressed anyway fails. A failed download keeps the last good list.
-A download that takes longer than 10 minutes in all fails. A redirect to a loopback, private, shared (`100.64.0.0/10`, Tailscale),
+A download that takes longer than 10 minutes in all fails. When a host has several addresses, one
+that does not connect (TLS included) within 8 seconds (less for a host with many
+addresses) or refuses the TLS handshake is left for the next, IPv4 and IPv6 in turn. A redirect to a loopback, private, shared (`100.64.0.0/10`, Tailscale),
 link-local or unspecified address fails too, unless the list URL itself points into those ranges.
 A list in `[[lists]]` that blocks any of three made-up check names (for example because of a rule
 like `||*^` or `/./`) is refused the same way: the last good copy stays and the status page shows the
@@ -494,12 +519,15 @@ The detected format shows on the status page. If auto picks wrong, set `format` 
 | `hosts` | Hosts files: `0.0.0.0 name`, `127.0.0.1 name`, `:: name`, several names per line, inline comments. |
 | `domains` | One domain per line. Each blocks that exact name only. |
 | `wildcard` | `domain` or `*.domain` per line. Each blocks the domain and all its subdomains. HaGeZi "wildcard" lists. |
-| `dnsmasq` | `address=/domain/...`, `local=/domain/`, `server=/domain/`. Each blocks the domain and its subdomains. |
+| `dnsmasq` | `address=/domain/...`, `local=/domain/`, `server=/domain/`. Each blocks the domain and its subdomains. `server=/domain/#` (and `local=/domain/#`) means "use the normal servers", so it allows the domain and its subdomains, like `@@\|\|domain^`. A `server` or `local` line that names an address or a port is ignored. |
 | `rpz` | RPZ zone files: `domain CNAME .` blocks the name; `*.domain CNAME .` blocks the subdomains; `CNAME rpz-passthru.` allows. A passthru entry wins over any block entry it covers, even a more specific one: with `*.example.com CNAME rpz-passthru.` and `ads.example.com CNAME .`, `ads.example.com` is allowed (most RPZ servers would block it). Other record types are skipped and counted. |
 
+In the `hosts`, `domains`, `wildcard` and `dnsmasq` formats a name may end with a dot
+(`ads.example.com.`), and in `wildcard` and `dnsmasq` it may also start with one (`.ads.example.com`).
+
 Rules that need features picoguard does not have (`$client`, `$ctag`, `$dnsrewrite`) are parsed and
-counted, not fatal. Unknown lines are counted and logged once per list. See the README for the
-exact differences from AdGuard Home.
+counted, not fatal. Unknown lines are counted and logged once per list. See
+[Move from AdGuard Home](adguard-home.md#known-differences) for the exact differences.
 
 ### Which rule wins
 
@@ -553,18 +581,23 @@ block = ["tiktok", "youtube"]
   whose rules cannot be used (they would block nearly every name) keeps all the lists in force,
   shows why in `GET /api/services` `error`, and tries again later, with the same waits as a list.
 - A service that stays switched on but is missing from a refreshed catalog, or has no usable rules
-  there (over a cap, or every rule left out), keeps the list it had; `error` names it, and the
-  page lists it as on under "Unavailable" until it is switched off. A service with no list yet
+  there (over a cap, or no rule picoguard can use), keeps the list it had, and `error` names it. The
+  page lists one that is missing from the catalog under "Unavailable" until it is switched off. A service with no list yet
   stays unblocked, and `error` names it too.
 - Each service switched on is a list of its own, named "Blocked service: <name>": **Check a
-  name** names it, a pause turns it off like every list, and an allowlist or an Allow rule wins
-  over it as over any list.
+  name** names it, a pause turns it off like every list, and an allowlist, an Allow from the page
+  or an `@@` rule wins over it as over any list. A `$badfilter` rule in another list does not
+  change it.
+- A service blocks only the names that are asked, as in AdGuard Home. An answer is not checked
+  against it: with "Amazon" on, a site whose CNAME points at `cloudfront.net` still works.
 - No copy of the catalog or of the services' lists is ever written to disk.
 - Caps: a catalog of at most 2 MiB, read once and freed at once; at most 1000 services; an id and
   a name of at most 64 bytes, a group of at most 32, at most 2000 rules of at most 256 bytes per
   service (a service over a cap is left out); the services switched on hold at most 20,000 rules
   together (AdGuard's whole catalog held 2,406 in 2026). Exception rules (`@@`) and rules with
   `$badfilter` or `$important` are left out: a service only blocks, and never changes other lists.
+  A rule with `$dnsrewrite`, such as those of "iCloud Private Relay", blocks like the others; the
+  answer it asks for is not used.
 - Memory: the index of the catalog (ids, names and groups) holds about 12 KB, and every service
   of a catalog of AdGuard's size switched on about 100 KB. The index is not part of the memory
   estimate; the lists are.
@@ -617,9 +650,9 @@ These keep memory fixed. The defaults fit a 256 MB board; you rarely change them
 | `h2_connection_window` | `131072` | HTTP/2 flow-control window per DoH connection. |
 | `h2_max_header_list` | `16384` | Largest HTTP/2 header block accepted from an upstream. |
 | `upstream_concurrency` | `32` | Most requests in flight to one upstream. |
-| `max_inflight_queries` | `128` | Most upstream queries in flight in total. Beyond this, UDP queries are dropped and TCP queries get SERVFAIL. |
+| `max_inflight_queries` | `128` | Most upstream queries in flight in total. Beyond this, UDP queries are dropped and TCP queries get SERVFAIL. Queries to the `[local]` resolver get at most a quarter of these (at least one). |
 | `max_waiting_clients` | `256` | Most clients waiting for an answer. Same overflow rule. |
-| `tcp_max_connections` | `16` | Most TCP clients at once. |
+| `tcp_max_connections` | `16` | Most TCP connections at once. One client gets at most half of them (at least one). |
 | `tcp_idle_secs` | `30` | Close a TCP client after this many idle seconds. |
 | `tcp_read_buffer` | `2048` | Starting read buffer per TCP client, in bytes. |
 | `tcp_queue_replies` | `4` | Most replies queued for one TCP client. |
@@ -648,6 +681,10 @@ and the page says so. The top lists, the
 upstream servers and the cache size are left out of `/api/status`, and the page hides them.
 picoguard logs one warning at start when no password is set. Every device that may open the page
 could otherwise read the household's queries and switch blocking off.
+
+A port that another program holds stops only the page, never DNS. picoguard logs it, serves the page
+on the other addresses of `bind`, and tries again every 30 seconds, so the page opens by itself once
+the port is free.
 
 The Upstreams card, and the `upstreams` field of `/api/status`, cover every server in
 `[upstream] servers` and then the `[local]` resolver when one is set. The API lists them in that
@@ -704,6 +741,12 @@ The dashboard's chart has the buttons 24 hours, 7 days, 30 days and 90 days, eac
 others ask `/api/history` when picked and then at most once a minute. The last choice is
 remembered in the browser. The history holds hours, so no names are in it: the top lists
 stay "since the last clear" and are not per range.
+
+`GET /api/querylog?limit=50&search=phone&result=blocked` (signed-in only) returns the newest queries
+first. `limit` is at most 1000 (default 100). `search` keeps the queries whose domain, device name or IP
+address contains the text; upper and lower case are the same. `result` is `blocked` or `allowed`
+(everything that was not blocked). Both filters look through the newest 1000 queries in
+memory.
 
 Two buttons clear, both signed-in only and both asking for confirmation:
 
@@ -869,12 +912,13 @@ also gets an **Update** button that installs it ([how it works](install.md#from-
 What the check does:
 
 - It asks `api.github.com` for the latest release of picoguard: once a few minutes after start,
-  then once a day. It goes through your configured `[upstream]` servers like a list download and
+  then once a day. After a failed check it tries again an hour later, up to 3 times, and then
+  returns to once a day. It goes through your configured `[upstream]` servers like a list download and
   keeps nothing on disk.
 - It sends a plain GET whose only identifying part is picoguard's User-Agent, which holds the
-  version (`picoguard/0.9.0`), and, from the second check on, the ETag of the last answer. No
+  version (`picoguard/<version>`), and, from the second check on, the ETag of the last answer. No
   cookie, no token, no account.
-- A failed check is logged once at `warn` (a missing release at `info`) and changes nothing on the
+- A failed check is logged at `warn` (a missing release at `info`) and changes nothing on the
   page. It never affects DNS answers.
 - With `check = false`, or with the status page turned off (`[web] enabled = false`), picoguard
   makes no request and no DNS lookup for GitHub.
@@ -924,7 +968,7 @@ The table is a plan from the formula above. It has not been measured on a board 
 | 256 MB, lighter | HaGeZi Pro and HaGeZi TIF mini only | at most about 260k | 10,000 entries | about 12 to 15 MB |
 | 256 MB, stricter | The default, with HaGeZi Pro++ in place of Pro (see the note below) | about 510k | 10,000 entries | about 0.1 MB more than the default |
 | 512 MB | The default or the stricter row, plus a larger cache and more lists (the installer's `large` choice is Pro++ with this cache) | up to about 1 million | `max_entries = 30000`, `max_bytes = 12582912` | about 25 to 35 MB |
-| 1 GB or more | Any mix, for example several regional lists | up to about 3 million (raise `max_rules` for a list over 1.5 million) | `max_entries = 100000`, `max_bytes = 41943040` | about 60 to 90 MB |
+| 1 GB or more | Any mix, for example several regional lists | up to about 3 million (raise `max_rules` for a list over 1.5 million) | `max_entries = 40000`, `max_bytes = 16777216`, and `memory_mb = 160` in `[limits]` (the installer's `xlarge` choice) | about 45 to 60 MB |
 
 Notes:
 

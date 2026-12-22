@@ -620,7 +620,7 @@ ensure_template() {
         fail "no alpine-3.* template found in 'pveam available --section system'"
     fi
 
-    if pveam list "$TEMPLATE_STORAGE" 2>/dev/null | grep -q "$TEMPLATE"; then
+    if grep -q "$TEMPLATE" <<<"$(pveam list "$TEMPLATE_STORAGE" 2>/dev/null)"; then
         say "Template $TEMPLATE is on $TEMPLATE_STORAGE"
     else
         say "Downloading template $TEMPLATE to $TEMPLATE_STORAGE"

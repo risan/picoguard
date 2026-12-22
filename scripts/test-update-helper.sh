@@ -17,7 +17,7 @@ fixtures=$work/fixtures
 cases_dir=$repo/scripts/test-update-helper
 asset=picoguard-x86_64-unknown-linux-musl
 CARGO_VOLUME=picoguard-test-cargo
-BUILD_IMAGE=rust:1.99.1-alpine
+BUILD_IMAGE=rust:1.100.1-alpine
 CONTAINERS="picoguard-test-build picoguard-test-systemd picoguard-test-openrc"
 
 die() {
@@ -129,7 +129,7 @@ prepare_fixtures() {
     mkdir -p "$fixtures/releases"
     cp "$work/target/release/picoguard" "$fixtures/picoguard"
     cp scripts/install.sh "$fixtures/install.sh"
-    cp -r dist "$fixtures/dist"
+    cp -R dist "$fixtures/dist"
     cp "$cases_dir/cases.sh" "$fixtures/cases.sh"
     # v0.2.0 is the last release whose installer has no update installer: the rollback case
     # upgrades from it.

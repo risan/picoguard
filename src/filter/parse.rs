@@ -397,6 +397,8 @@ pub struct Parser {
     /// False turns a host rule's answer IP into the null address unless it already is a null
     /// route, so a list can block names but not point them somewhere.
     allow_redirects: bool,
+    /// The lines are the rules of a blocked service; see `service_rules`.
+    service_rules: bool,
     counters: Counters,
     rpz: RpzReader,
 }
@@ -413,6 +415,7 @@ impl Parser {
             max_rules,
             emitted: 0,
             allow_redirects: true,
+            service_rules: false,
             counters: Counters::default(),
             rpz: RpzReader::new(),
         }
@@ -573,6 +576,16 @@ impl Parser {
         self
     }
 
+    /// Reads the lines as the rules of a blocked service, which only blocks: exceptions and
+    /// rules that would reach into other lists (`$badfilter`, `$important`) are left out, and
+    /// one with `$dnsrewrite` blocks like the others. AdGuard Home only asks whether a rule of
+    /// a service matches, not what it wants answered.
+    pub fn service_rules(mut self, service: bool) -> Parser {
+        self.service_rules = service;
+
+        self
+    }
+
     fn emit_host<F: FnMut(Rule<'_>)>(&mut self, ip: IpAddr, name: &str, sink: &mut F) {
         let ip = if self.allow_redirects || is_null_route(ip) {
             ip
@@ -604,6 +617,8 @@ impl Parser {
             self.counters.cosmetic += 1;
         } else if is_adblock_header(line) {
             self.counters.headers += 1;
+        } else if self.service_rules && line.starts_with("@@") {
+            self.counters.unsupported += 1;
         } else if let Some((kind, name)) = fast_rule(line) {
             self.emit_fast(kind, name, sink);
         } else if let Some((ip, names)) = host_rule(line) {
@@ -616,7 +631,10 @@ impl Parser {
     }
 
     fn network_rule<F: FnMut(Rule<'_>)>(&mut self, line: &str, sink: &mut F) {
-        match parse_network_rule(line) {
+        match parse_network_rule(line, self.service_rules) {
+            Ok(rule) if self.service_rules && (rule.important || rule.badfilter) => {
+                self.counters.unsupported += 1;
+            }
             Ok(rule) => {
                 let (regex, badfilter) = (rule.is_regex(), rule.badfilter);
                 if self.emit(Rule::Slow(rule), sink) {
@@ -632,7 +650,12 @@ impl Parser {
     }
 
     /// Classifies a line of the explicit formats that are plain text with `#` comments.
-    fn plain_line<'a>(&mut self, raw: &'a str) -> Option<&'a str> {
+    /// `comment_at` finds the comment after the content.
+    fn plain_line<'a>(
+        &mut self,
+        raw: &'a str,
+        comment_at: fn(&str) -> Option<usize>,
+    ) -> Option<&'a str> {
         let line = raw.trim();
         if line.is_empty() {
             self.counters.empty += 1;
@@ -643,7 +666,7 @@ impl Parser {
         let content = if line.starts_with(['#', '!']) {
             ""
         } else {
-            line.split('#').next().unwrap_or("").trim()
+            line[..comment_at(line).unwrap_or(line.len())].trim()
         };
         if content.is_empty() {
             self.counters.comments += 1;
@@ -655,7 +678,7 @@ impl Parser {
     }
 
     fn hosts_line<F: FnMut(Rule<'_>)>(&mut self, raw: &str, sink: &mut F) {
-        let Some(content) = self.plain_line(raw) else {
+        let Some(content) = self.plain_line(raw, first_hash) else {
             return;
         };
 
@@ -669,30 +692,32 @@ impl Parser {
         };
 
         for name in names {
-            self.emit_host(ip, &name.to_lowercase(), sink);
+            self.emit_host(ip, without_final_dot(&name.to_lowercase()), sink);
         }
     }
 
     fn domains_line<F: FnMut(Rule<'_>)>(&mut self, raw: &str, sink: &mut F) {
-        let Some(content) = self.plain_line(raw) else {
+        let Some(content) = self.plain_line(raw, first_hash) else {
             return;
         };
 
         let name = content.to_lowercase();
-        if is_plain_name(&name) {
-            self.emit_host(IpAddr::V4(Ipv4Addr::UNSPECIFIED), &name, sink);
+        let name = without_final_dot(&name);
+        if is_plain_name(name) {
+            self.emit_host(IpAddr::V4(Ipv4Addr::UNSPECIFIED), name, sink);
         } else {
             self.note_invalid(content);
         }
     }
 
     fn wildcard_line<F: FnMut(Rule<'_>)>(&mut self, raw: &str, sink: &mut F) {
-        let Some(content) = self.plain_line(raw) else {
+        let Some(content) = self.plain_line(raw, first_hash) else {
             return;
         };
 
         let name = content.to_lowercase();
         let name = name.strip_prefix("*.").unwrap_or(&name);
+        let name = without_final_dot(name.trim_start_matches('.'));
         if is_plain_name(name) {
             self.emit_fast(FastKind::SubBlock, name, sink);
         } else {
@@ -701,19 +726,18 @@ impl Parser {
     }
 
     fn dnsmasq_line<F: FnMut(Rule<'_>)>(&mut self, raw: &str, sink: &mut F) {
-        let Some(content) = self.plain_line(raw) else {
+        let Some(content) = self.plain_line(raw, hash_after_space) else {
             return;
         };
 
-        let domains = dnsmasq_domains(content);
-        let Some(domains) = domains else {
+        let Some((kind, domains)) = dnsmasq_rule(content) else {
             self.note_invalid(content);
 
             return;
         };
 
         for domain in domains {
-            self.emit_fast(FastKind::SubBlock, &domain, sink);
+            self.emit_fast(kind, &domain, sink);
         }
     }
 
@@ -747,27 +771,50 @@ impl Parser {
     }
 }
 
-/// The domains of a dnsmasq `address=/d1/d2/ip`, `local=/d/` or `server=/d/` line, or
-/// `None` for any other line (including `server=` lines that forward to an upstream).
-fn dnsmasq_domains(content: &str) -> Option<Vec<String>> {
+/// The domains of a dnsmasq `address=/d1/d2/ip` or `server=/d/` line, and what it does with
+/// them; `None` for any other line, `server=` lines that forward to an upstream included.
+/// `server=/d/#` sends the names to the normal servers, so it is an exception. `local` is
+/// another name for `server`.
+fn dnsmasq_rule(content: &str) -> Option<(FastKind, Vec<String>)> {
     let (key, value) = content.split_once('=')?;
     let inner = value.strip_prefix('/')?;
     let mut parts: Vec<&str> = inner.split('/').collect();
     let tail = parts.pop()?;
-    if !matches!(key, "address" | "local" | "server") || (key == "server" && !tail.is_empty()) {
-        return None;
-    }
+    let kind = match (key, tail) {
+        ("server" | "local", "#") => FastKind::SubAllow,
+        ("server" | "local", "") | ("address", _) => FastKind::SubBlock,
+        _ => return None,
+    };
 
     let domains: Option<Vec<String>> = parts
         .iter()
         .map(|part| {
             let domain = part.trim_start_matches('.').to_lowercase();
+            let domain = without_final_dot(&domain);
 
-            is_plain_name(&domain).then_some(domain)
+            is_plain_name(domain).then(|| domain.to_string())
         })
         .collect();
 
-    domains.filter(|domains| !domains.is_empty())
+    domains
+        .filter(|domains| !domains.is_empty())
+        .map(|domains| (kind, domains))
+}
+
+fn first_hash(line: &str) -> Option<usize> {
+    line.find('#')
+}
+
+/// dnsmasq starts a comment only at a `#` after a space: `server=/d/#` is not one.
+fn hash_after_space(line: &str) -> Option<usize> {
+    line.match_indices('#')
+        .map(|(at, _)| at)
+        .find(|&at| line[..at].ends_with(char::is_whitespace))
+}
+
+/// The name without the dot that marks it as complete.
+fn without_final_dot(name: &str) -> &str {
+    name.strip_suffix('.').unwrap_or(name)
 }
 
 /// A host name as the explicit formats accept it: lowercase letters, digits, `.`, `-`, `_`.
@@ -1437,7 +1484,9 @@ fn is_pattern_too_wide(pattern: &str) -> bool {
     matches!(pattern, "||" | "|" | "*" | "") || pattern.len() < 3
 }
 
-fn parse_network_rule(text: &str) -> Result<NetworkRule, Drop> {
+/// With `ignore_rewrite` a `$dnsrewrite` modifier changes nothing; without, picoguard cannot
+/// use the rule.
+fn parse_network_rule(text: &str, ignore_rewrite: bool) -> Result<NetworkRule, Drop> {
     if text.is_empty() || text == "@@" {
         return Err(Drop::Invalid);
     }
@@ -1485,7 +1534,8 @@ fn parse_network_rule(text: &str) -> Result<NetworkRule, Drop> {
         .ctag
         .as_ref()
         .is_some_and(|c| !c.permitted.is_empty());
-    if options.rewrite || options.respgeo || permitted_client || permitted_tag {
+    let rewrites = options.rewrite && !ignore_rewrite;
+    if rewrites || options.respgeo || permitted_client || permitted_tag {
         return Err(Drop::Unsupported);
     }
 
@@ -2229,6 +2279,96 @@ mod tests {
             ]
         );
         assert_eq!(summary.counters.invalid, 3);
+    }
+
+    #[test]
+    fn dnsmasq_server_with_a_hash_is_an_exception() {
+        let text = "server=/a.example/b.example/#\nserver=/c.example/# # note\nlocal=/d.example/#\naddress=/e.example/#  # note\nlocal=/f.example/ # note\nserver=/g.example/1.1.1.1#53\nserver=/h.example/#53\n# server=/i.example/#\n";
+        let (rules, summary) = parse(ListFormat::Dnsmasq, text);
+
+        assert_eq!(
+            rules,
+            [
+                "SubAllow a.example",
+                "SubAllow b.example",
+                "SubAllow c.example",
+                "SubAllow d.example",
+                "SubBlock e.example",
+                "SubBlock f.example"
+            ]
+        );
+        assert_eq!(summary.counters.allow_sub, 4);
+        assert_eq!(summary.counters.invalid, 2);
+        assert_eq!(summary.counters.comments, 1);
+    }
+
+    #[test]
+    fn dnsmasq_local_is_another_name_for_server() {
+        for (tail, expected) in [
+            ("", vec!["SubBlock a.example"]),
+            ("#", vec!["SubAllow a.example"]),
+            ("192.0.2.1", vec![]),
+            ("192.0.2.1#53", vec![]),
+            ("#53", vec![]),
+        ] {
+            for key in ["server", "local"] {
+                let line = format!("{key}=/a.example/{tail}\n");
+                let (rules, summary) = parse(ListFormat::Dnsmasq, &line);
+
+                assert_eq!(rules, expected, "{line}");
+                assert_eq!(
+                    summary.counters.invalid,
+                    u64::from(expected.is_empty()),
+                    "{line}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn one_final_dot_is_left_out_in_the_explicit_formats() {
+        for (format, header, body, expected) in [
+            (
+                ListFormat::Hosts,
+                "# Format: hosts\n",
+                "0.0.0.0 A.example. b.example.. c.example\n",
+                vec![
+                    "host 0.0.0.0 a.example",
+                    "host 0.0.0.0 b.example.",
+                    "host 0.0.0.0 c.example",
+                ],
+            ),
+            (
+                ListFormat::Domains,
+                "# Syntax: Domains\n",
+                "a.example.\n.\n",
+                vec!["host 0.0.0.0 a.example"],
+            ),
+            (
+                ListFormat::Wildcard,
+                "# Syntax: Domains Wildcard\n",
+                "*.a.example.\n.b.example\n..c.example.\n*.\n.\n",
+                vec![
+                    "SubBlock a.example",
+                    "SubBlock b.example",
+                    "SubBlock c.example",
+                ],
+            ),
+            (
+                ListFormat::Dnsmasq,
+                "# Syntax: DNSMasq\n",
+                "address=/.a.example./0.0.0.0\nserver=/b.example./#\nlocal=/./\n",
+                vec!["SubBlock a.example", "SubAllow b.example"],
+            ),
+        ] {
+            let text = format!("{header}{body}");
+            let (rules, _) = parse(format, &text);
+            let (detected_rules, summary) = parse(ListFormat::Auto, &text);
+
+            assert_eq!(rules, expected, "{format:?}");
+            assert_eq!(summary.format, format);
+            assert_eq!(detected_rules, expected, "auto as {format:?}");
+        }
     }
 
     #[test]

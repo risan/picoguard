@@ -23,11 +23,13 @@ use crate::config::LimitsConfig;
 pub(super) const DNS_MESSAGE: &str = "application/dns-message";
 
 /// A connection that was silent for this long while a request waits gets a PING, and one that
-/// does not answer it within `DEAD_CONNECTION_PING_TIMEOUT` is dropped. Together they must stay
-/// well below the per-try deadline (half of `timeout_ms`, 2.5 s by default), so the request is
-/// resent on a new connection within the same try. An idle connection sends no PINGs.
+/// does not answer it within `DEAD_CONNECTION_PING_TIMEOUT` is dropped. An idle connection sends
+/// no PINGs, so after a longer silence the PING goes out with the first request: a round trip
+/// over the PING timeout would then kill a healthy connection. Together they must stay well
+/// below the per-try deadline (half of `timeout_ms`, 2.5 s by default), so the request is resent
+/// on a new connection within the same try.
 const DEAD_CONNECTION_PING_AFTER: Duration = Duration::from_millis(500);
-const DEAD_CONNECTION_PING_TIMEOUT: Duration = Duration::from_millis(500);
+const DEAD_CONNECTION_PING_TIMEOUT: Duration = Duration::from_secs(1);
 
 type Sender = http2::SendRequest<Full<Bytes>>;
 
@@ -43,6 +45,8 @@ struct Connection {
 struct Current {
     sender: Option<Sender>,
     generation: u64,
+    /// When the connection of `generation` last delivered a complete reply.
+    heard_at: Option<Instant>,
 }
 
 pub struct DohUpstream {
@@ -70,6 +74,7 @@ impl DohUpstream {
             current: Mutex::new(Current {
                 sender: None,
                 generation: 0,
+                heard_at: None,
             }),
             connect_lock: tokio::sync::Mutex::new(()),
         }
@@ -108,7 +113,7 @@ impl DohUpstream {
             result = self.post(&connection, body, budget, deadline).await;
         }
 
-        if let Err(UpstreamError::Timeout | UpstreamError::Closed | UpstreamError::Io(_)) = result {
+        if let Err(UpstreamError::Closed | UpstreamError::Io(_)) = result {
             self.discard(connection.generation);
         }
 
@@ -139,14 +144,19 @@ impl DohUpstream {
             .body(Full::new(body))
             .expect("the URI and headers are valid");
         let mut sender = connection.sender.clone();
+        let sent_at = Instant::now();
 
         let exchange = async {
             let response = sender.send_request(request).await.map_err(from_hyper)?;
+            let reply = self.read_reply(response, budget).await?;
+            self.heard_from(connection.generation);
 
-            self.read_reply(response, budget).await
+            Ok(reply)
         };
 
         let Ok(result) = timeout_at(deadline, exchange).await else {
+            self.discard_if_silent_since(connection.generation, sent_at);
+
             return Err(UpstreamError::Timeout);
         };
 
@@ -222,6 +232,7 @@ impl DohUpstream {
         let mut current = self.current.lock().unwrap();
         current.generation += 1;
         current.sender = Some(sender.clone());
+        current.heard_at = None;
 
         Ok(Connection {
             sender,
@@ -250,6 +261,22 @@ impl DohUpstream {
         let mut current = self.current.lock().unwrap();
         if current.generation == generation {
             current.sender = None;
+        }
+    }
+
+    fn heard_from(&self, generation: u64) {
+        let mut current = self.current.lock().unwrap();
+        if current.generation == generation {
+            current.heard_at = Some(Instant::now());
+        }
+    }
+
+    /// `discard` after a request that timed out. One slow answer does not cost the others their
+    /// connection: it stays while it delivers replies. Headers with a body that stalls are none.
+    fn discard_if_silent_since(&self, generation: u64, sent_at: Instant) {
+        let heard_at = self.current.lock().unwrap().heard_at;
+        if heard_at.is_none_or(|heard_at| heard_at < sent_at) {
+            self.discard(generation);
         }
     }
 
@@ -311,7 +338,7 @@ mod tests {
         respond_with_answer, serve_doh,
     };
     use crate::upstream::test_tls::{TestPki, TlsServer};
-    use crate::upstream::tls::{Alpn, Tls};
+    use crate::upstream::tls::{Alpn, Tls, ring_provider};
 
     fn upstream_for(pki: &TestPki, address: SocketAddr, limits: &LimitsConfig) -> DohUpstream {
         let tls = Arc::new(Tls::with_roots(pki.roots(), true));
@@ -366,6 +393,69 @@ mod tests {
 
         // Keeps `to` open, so the other side sees silence instead of a close.
         std::future::pending::<()>().await;
+    }
+
+    /// Passes bytes both ways, each `one_way` after it was read, like a satellite link.
+    async fn slow_link(client: TcpStream, server: TcpStream, one_way: Duration) {
+        let (client_read, client_write) = client.into_split();
+        let (server_read, server_write) = server.into_split();
+
+        tokio::join!(
+            delay(client_read, server_write, one_way),
+            delay(server_read, client_write, one_way),
+        );
+    }
+
+    async fn delay(mut from: OwnedReadHalf, mut to: OwnedWriteHalf, one_way: Duration) {
+        let (under_way, mut arriving) = tokio::sync::mpsc::unbounded_channel();
+        let read = async move {
+            let mut buffer = [0u8; 16384];
+            while let Ok(read) = from.read(&mut buffer).await {
+                if read == 0 {
+                    break;
+                }
+
+                let _ = under_way.send((Instant::now() + one_way, buffer[..read].to_vec()));
+            }
+        };
+        let write = async move {
+            while let Some((arrives_at, bytes)) = arriving.recv().await {
+                tokio::time::sleep_until(arrives_at).await;
+                if to.write_all(&bytes).await.is_err() {
+                    break;
+                }
+            }
+        };
+
+        tokio::join!(read, write);
+    }
+
+    #[tokio::test]
+    async fn an_idle_connection_over_a_slow_link_is_used_again() {
+        let pki = TestPki::new();
+        let server = doh_server(&pki, |_, body| respond_with_answer(body)).await;
+        let front = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let front_address = front.local_addr().unwrap();
+        let backend = server.address;
+        tokio::spawn(async move {
+            while let Ok((client, _)) = front.accept().await {
+                let upstream = TcpStream::connect(backend).await.unwrap();
+                tokio::spawn(slow_link(client, upstream, Duration::from_millis(350)));
+            }
+        });
+        let upstream = upstream_for(&pki, front_address, &LimitsConfig::default());
+        upstream
+            .query(&query_for("example.com."), deadline())
+            .await
+            .unwrap();
+        tokio::time::sleep(DEAD_CONNECTION_PING_AFTER + Duration::from_millis(100)).await;
+
+        let started = Instant::now();
+        let result = upstream.query(&query_for("example.com."), deadline()).await;
+
+        assert!(result.is_ok(), "{result:?}");
+        assert!(started.elapsed() >= Duration::from_millis(700));
+        assert_eq!(server.handshakes.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -557,6 +647,44 @@ mod tests {
         assert!(next.is_ok());
         server.wait_for_handshakes(2).await;
         assert_eq!(server.handshakes.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn one_slow_answer_does_not_cost_the_other_queries_their_connection() {
+        let pki = TestPki::new();
+        let slow_query = query_for("slow.example.");
+        let mut slow_body = slow_query.clone();
+        slow_body[0..2].fill(0);
+        let server = doh_server(&pki, move |_, body| {
+            let mut reaction = respond_with_answer(body);
+            if body == slow_body {
+                reaction.delay = Duration::from_secs(10);
+            }
+
+            reaction
+        })
+        .await;
+        let upstream = upstream(&pki, &server);
+        upstream
+            .query(&query_for("first.example."), deadline())
+            .await
+            .unwrap();
+
+        let soon = Instant::now() + Duration::from_millis(400);
+        let (slow, meanwhile) = tokio::join!(upstream.query(&slow_query, soon), async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+
+            upstream
+                .query(&query_for("meanwhile.example."), deadline())
+                .await
+        });
+        let next = upstream
+            .query(&query_for("next.example."), deadline())
+            .await;
+
+        assert!(matches!(slow, Err(UpstreamError::Timeout)));
+        assert!(meanwhile.is_ok() && next.is_ok());
+        assert_eq!(server.handshakes.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -845,6 +973,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_connection_whose_bodies_stall_is_replaced_after_the_timeout() {
+        let pki = TestPki::new();
+        let connections = AtomicUsize::new(0);
+        let stalled = Arc::new(Mutex::new(Vec::new()));
+        // Every body stalls on the first connection, none on a later one.
+        let server = TlsServer::start(doh_config(&pki), move |stream| {
+            let stalls = connections.fetch_add(1, Ordering::SeqCst) == 0;
+            let stalled = Arc::clone(&stalled);
+            let serve = serve_doh(Arc::new(move |_: &Parts, body: &[u8]| {
+                let mut reaction = respond_with_answer(body);
+                if stalls {
+                    let (response, release) =
+                        gated_response(answer(body, ANSWER_MARKER, false), 10);
+                    stalled.lock().unwrap().push(release);
+                    reaction.response = response;
+                }
+
+                reaction
+            }));
+
+            serve(stream)
+        })
+        .await;
+        let upstream = upstream(&pki, &server);
+        let soon = || Instant::now() + Duration::from_millis(1000);
+
+        let first = upstream.query(&query_for("example.com."), soon()).await;
+        let next = upstream.query(&query_for("example.com."), soon()).await;
+
+        assert!(matches!(first, Err(UpstreamError::Timeout)), "{first:?}");
+        assert!(next.is_ok(), "{next:?}");
+        assert_eq!(server.handshakes.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
     async fn dropping_the_query_in_the_middle_of_a_body_frees_the_charge() {
         let pki = TestPki::new();
         let (server, stalled) = server_with_stalled_replies(&pki, 30_000, 10_000).await;
@@ -929,7 +1092,7 @@ mod tests {
         let pki = TestPki::new();
         let (received, bytes_seen) = tokio::sync::mpsc::unbounded_channel();
         let server = TlsServer::start(
-            pki.server_config(&[], rustls::crypto::ring::default_provider()),
+            pki.server_config(&[], ring_provider()),
             move |mut stream| {
                 let received = received.clone();
 

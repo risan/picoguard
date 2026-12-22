@@ -1134,6 +1134,65 @@ async fn age_snapshot(config: &Config, version: u32) {
     store.save(snapshot).await.unwrap();
 }
 
+/// An update must not switch blocking off while the list hosts are down, also for a format it
+/// reads differently (hosts, since compiler 11). The copy of the old compiler serves until the
+/// first download, which must bring the text and not a 304.
+#[tokio::test]
+async fn an_outdated_snapshot_filters_without_the_network_until_the_list_is_compiled_again() {
+    const HOSTS: &str = "0.0.0.0 ads.example\n";
+    let dir = StateDir::new();
+    let server = ListServer::start().await;
+    server.serve("/l.txt", HOSTS, Some("\"v1\""));
+    let list = ListConfig {
+        format: ListFormat::Hosts,
+        ..url_list("outdated", server.url("/l.txt"))
+    };
+    let config = config_of(&dir, vec![list]);
+    {
+        let (mut scheduler, _) = boot(&config).await;
+        scheduler.refresh(0, &downloader()).await;
+    }
+
+    age_snapshot(&config, 10).await;
+    let file = dir.snapshot_files().remove(0);
+    let outdated = fs::read(&file).unwrap();
+    let address = server.stop().await;
+    {
+        let (mut scheduler, _) = boot(&config).await;
+        assert!(blocked(&scheduler.policy(), "ads.example."));
+
+        scheduler.refresh(0, &downloader()).await;
+        assert!(blocked(&scheduler.policy(), "ads.example."));
+    }
+
+    // The loop would check a current copy within the hour of `slow_timing` only.
+    let server = ListServer::bind(address).await;
+    server.serve("/l.txt", HOSTS, Some("\"v1\""));
+    let scheduler = Scheduler::boot(
+        &config,
+        saved_of(&config),
+        CompileWorker::spawn().unwrap(),
+        Arc::new(SnapshotStore::open(&config.state.dir).unwrap()),
+        slow_timing(),
+    )
+    .await
+    .unwrap();
+    let running = tokio::spawn(scheduler.run(downloader(), std::future::pending()));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while fs::read(&file).unwrap() == outdated {
+        assert!(Instant::now() < deadline, "the list was not compiled again");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    running.abort();
+    assert_eq!(server.not_modified(), 0);
+
+    // The new copy is current: its validators are sent again.
+    let (mut scheduler, _) = boot(&config).await;
+    assert!(blocked(&scheduler.policy(), "ads.example."));
+    scheduler.refresh(0, &downloader()).await;
+    assert_eq!(server.not_modified(), 1);
+}
+
 /// Compiler version 2 is the one that kept `$ORIGIN .` in RPZ owners (fixed in 3). Whatever
 /// it wrote must be compiled again, whether or not the server would answer 304.
 #[tokio::test]
@@ -1561,8 +1620,8 @@ fn rule(name: &str, action: Action) -> ButtonRule {
     }
 }
 
-async fn page_rules(control: &picoguard::scheduler::ListControl) -> Vec<ButtonRule> {
-    control.with_button_rules(<[ButtonRule]>::to_vec).await
+fn page_rules(control: &picoguard::scheduler::ListControl) -> Vec<ButtonRule> {
+    control.saved().settings().page_rules.clone()
 }
 
 /// Every snapshot file with its bytes, sorted by name.
@@ -1643,7 +1702,7 @@ async fn a_page_rule_changes_the_engine_and_touches_no_list() {
     );
 
     assert_eq!(
-        page_rules(&control).await,
+        page_rules(&control),
         [
             rule("b.example", Action::Block),
             rule("ads.example", Action::Allow)
@@ -1808,7 +1867,7 @@ async fn adding_again_changes_nothing_and_a_replacement_keeps_its_place() {
         .unwrap();
 
     assert_eq!(
-        page_rules(&control).await,
+        page_rules(&control),
         [
             rule("a.example", Action::Block),
             rule("b.example", Action::Block),
@@ -1833,7 +1892,7 @@ async fn removing_restores_the_earlier_decision_and_a_missing_name_is_refused() 
 
     assert!(!blocked(&policy, "b.example."));
     assert_eq!(
-        page_rules(&control).await,
+        page_rules(&control),
         [
             rule("a.example", Action::Block),
             rule("c.example", Action::Block)
@@ -1885,7 +1944,7 @@ async fn the_cap_counts_names_and_a_replacement_is_allowed_at_it() {
         Ok(())
     );
     assert_eq!(generation(&policy), before + 1);
-    assert_eq!(page_rules(&control).await.len(), 500);
+    assert_eq!(page_rules(&control).len(), 500);
 }
 
 #[tokio::test]
@@ -1906,7 +1965,7 @@ async fn bad_names_are_refused_before_anything_changes() {
         Err(RuleError::NotADomainName)
     );
     assert_eq!(generation(&policy), before);
-    assert!(page_rules(&control).await.is_empty());
+    assert!(page_rules(&control).is_empty());
 }
 
 fn settings_file(dir: &StateDir) -> Option<Settings> {
@@ -1939,7 +1998,7 @@ async fn page_rules_come_back_after_a_restart_and_only_their_file_is_written() {
     let (restarted, _) = boot(&config).await;
 
     assert_eq!(
-        page_rules(&restarted.control()).await,
+        page_rules(&restarted.control()),
         [
             rule("a.example", Action::Block),
             rule("b.example", Action::Block),
@@ -1995,7 +2054,7 @@ async fn every_rule_change_is_saved_whole() {
 
     let saved = settings_file(&dir).unwrap();
     assert_eq!(saved.page_rules, [rule("a.example", Action::Allow)]);
-    assert_eq!(saved.page_rules, page_rules(&control).await);
+    assert_eq!(saved.page_rules, page_rules(&control));
 }
 
 #[tokio::test]
@@ -2048,7 +2107,7 @@ async fn a_rule_that_cannot_be_saved_is_not_applied() {
     );
     assert!(!blocked(&policy, "b.example."));
     assert_eq!(generation(&policy), before);
-    assert!(page_rules(&control).await.is_empty());
+    assert!(page_rules(&control).is_empty());
     assert!(!control.saved().can_save());
     assert!(!dir.file("missing").exists());
 }
@@ -2108,7 +2167,7 @@ async fn a_cancelled_change_is_still_applied_once_and_frees_the_lock() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(generation(&policy), before + 1, "and applied once");
 
-    let rules = page_rules(&control).await;
+    let rules = page_rules(&control);
     assert_eq!(
         rules,
         [
@@ -2150,7 +2209,7 @@ async fn concurrent_changes_are_applied_one_at_a_time() {
         assert!(blocked(&policy, &format!("concurrent{index}.example.")));
     }
 
-    assert_eq!(page_rules(&control).await.len(), 20);
+    assert_eq!(page_rules(&control).len(), 20);
     assert_eq!(generation(&policy), before + 20);
 }
 

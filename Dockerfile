@@ -8,7 +8,7 @@
 # capabilities. The rust image exists for x86_64 and ARM64, so this builds on
 # those; on an ARMv7 board use scripts/install.sh.
 
-FROM rust:1.99.1-alpine3.24 AS build
+FROM rust:1.100.1-alpine3.25 AS build
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./

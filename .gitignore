@@ -6,3 +6,5 @@
 /dist/release/
 /picoguard.toml
 .works/
+node_modules/
+.cloudflare/

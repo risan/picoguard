@@ -1,6 +1,7 @@
 //! A scripted UDP upstream and a picoguard server on 127.0.0.1 with a random port, for the
 //! end-to-end tests of filtering. Nothing leaves the machine.
 
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,7 +32,7 @@ pub struct FakeUpstream {
 }
 
 impl FakeUpstream {
-    /// How many queries reached the upstream.
+    /// How many queries reached the upstream, however often one was sent.
     pub fn count(&self) -> usize {
         self.received.lock().unwrap().len()
     }
@@ -97,11 +98,18 @@ async fn serve(
     );
 
     tokio::spawn(async move {
+        let mut exchanges = HashSet::new();
         let mut buffer = [0u8; 4096];
         while let Ok((length, peer)) = socket.recv_from(&mut buffer).await {
             let Ok(query) = Message::from_vec(&buffer[..length]) else {
                 continue;
             };
+
+            // The same source port and ID again is the resend of a query that was not answered
+            // in time, not another query.
+            if !exchanges.insert((peer, query.metadata.id)) {
+                continue;
+            }
 
             seen.lock().unwrap().push(query.clone());
             let replies = handler(&query);

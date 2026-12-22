@@ -565,6 +565,15 @@ pub enum RData<'a> {
 }
 
 impl Record {
+    fn cname_target(&self, msg: &[u8]) -> Result<Name, WireError> {
+        let (name, end) = read_name(msg, self.rdata.start)?;
+        if end != self.rdata.end {
+            return Err(WireError::Malformed);
+        }
+
+        Ok(name)
+    }
+
     /// Decodes the record data types a filter or cache cares about.
     pub fn data<'a>(&self, msg: &'a [u8]) -> Result<RData<'a>, WireError> {
         let rdata = &msg[self.rdata.clone()];
@@ -583,12 +592,7 @@ impl Record {
             }
 
             rtype::CNAME => {
-                let (name, end) = read_name(msg, self.rdata.start)?;
-                if end != self.rdata.end {
-                    return Err(WireError::Malformed);
-                }
-
-                return Ok(RData::Cname(Box::new(name)));
+                return Ok(RData::Cname(Box::new(self.cname_target(msg)?)));
             }
 
             rtype::SOA => {
@@ -785,10 +789,12 @@ struct AuthoritySoa {
 
 impl ResponseInfo {
     /// Parses `msg` after taking the upstream's OPT record out of it, which every delivery
-    /// replaces with our own. `extended_rcode` keeps what the OPT said. Fails like
-    /// `remove_opt`.
+    /// replaces with our own, and any bytes after the last record, which would end up in
+    /// front of our OPT. `extended_rcode` keeps what the OPT said. Fails like `remove_opt`.
     pub fn parse_dropping_opt(msg: &mut Vec<u8>) -> Result<ResponseInfo, WireError> {
-        let info = ResponseInfo::parse(msg)?;
+        let (info, end) = ResponseInfo::parse_with_end(msg)?;
+        msg.truncate(end);
+
         let Some(opt_start) = info.opt_start else {
             return Ok(info);
         };
@@ -803,6 +809,39 @@ impl ResponseInfo {
     }
 
     pub fn parse(msg: &[u8]) -> Result<ResponseInfo, WireError> {
+        Ok(ResponseInfo::parse_with_end(msg)?.0)
+    }
+
+    /// The 12-bit RCODE of a reply that `parse` accepts, without keeping the rest.
+    pub fn rcode_of(msg: &[u8]) -> Result<u16, WireError> {
+        let (info, _) = ResponseInfo::read(msg, |_| {}, |_| {})?;
+
+        Ok(u16::from(info.extended_rcode) << 4 | u16::from(info.header.rcode()))
+    }
+
+    /// `parse`, and the offset at which the last record ends.
+    fn parse_with_end(msg: &[u8]) -> Result<(ResponseInfo, usize), WireError> {
+        let mut ttl_offsets = Vec::new();
+        let mut soas = Vec::new();
+        let (info, end) = ResponseInfo::read(msg, |at| ttl_offsets.push(at), |soa| soas.push(soa))?;
+
+        Ok((
+            ResponseInfo {
+                ttl_offsets,
+                soas,
+                ..info
+            },
+            end,
+        ))
+    }
+
+    /// `parse_with_end` with the TTL offsets and the SOAs handed out instead of collected, so
+    /// that it allocates nothing.
+    fn read(
+        msg: &[u8],
+        mut on_ttl_offset: impl FnMut(u16),
+        mut on_soa: impl FnMut(AuthoritySoa),
+    ) -> Result<(ResponseInfo, usize), WireError> {
         if msg.len() > MAX_MESSAGE_LEN {
             return Err(WireError::Malformed);
         }
@@ -819,8 +858,31 @@ impl ResponseInfo {
             soas: Vec::new(),
         };
 
-        for record in Records::new(msg)? {
+        let mut opt = 0..0;
+        let mut records = Records::new(msg)?;
+        for record in records.by_ref() {
             let record = record?;
+
+            // Fails now what would fail in `remove_opt`, when it is too late to ask another
+            // server.
+            if !opt.is_empty() {
+                let mut points_into_opt = false;
+                compression_pointers(msg, &record, |at| {
+                    points_into_opt |= opt.contains(&pointer_target(msg, at));
+                })?;
+
+                if points_into_opt {
+                    return Err(WireError::BadName);
+                }
+            }
+
+            // A client refuses a reply with a record it cannot decode. The CNAME target is read
+            // without the allocation of `data`.
+            if record.rtype == rtype::CNAME {
+                record.cname_target(msg)?;
+            } else {
+                record.data(msg)?;
+            }
 
             if record.rtype == rtype::OPT {
                 let has_root_owner = record.ttl_offset == record.start + 1 + 4;
@@ -832,12 +894,13 @@ impl ResponseInfo {
                 }
 
                 info.opt_start = Some(offset(record.start)?);
+                opt = record.start..record.rdata.end;
                 info.extended_rcode = (record.ttl >> 24) as u8;
 
                 continue;
             }
 
-            info.ttl_offsets.push(offset(record.ttl_offset)?);
+            on_ttl_offset(offset(record.ttl_offset)?);
             info.min_ttl = Some(info.min_ttl.map_or(record.ttl, |min| min.min(record.ttl)));
 
             if record.section == Section::Authority
@@ -845,7 +908,7 @@ impl ResponseInfo {
             {
                 let ttl = record.ttl.min(minimum);
                 info.negative_ttl = Some(info.negative_ttl.map_or(ttl, |min| min.min(ttl)));
-                info.soas.push(AuthoritySoa {
+                on_soa(AuthoritySoa {
                     ttl_offset: offset(record.ttl_offset)?,
                     minimum,
                 });
@@ -854,7 +917,7 @@ impl ResponseInfo {
 
         info.is_negative = is_negative(msg, &header)?;
 
-        Ok(info)
+        Ok((info, records.position))
     }
 }
 
@@ -998,11 +1061,8 @@ fn answers(msg: &[u8]) -> Result<impl Iterator<Item = Result<Record, WireError>>
 fn cname_target_of(msg: &[u8], owner: &Name) -> Result<Option<Name>, WireError> {
     for record in answers(msg)? {
         let record = record?;
-        if record.rtype == rtype::CNAME
-            && read_name(msg, record.start)?.0 == *owner
-            && let RData::Cname(target) = record.data(msg)?
-        {
-            return Ok(Some(*target));
+        if record.rtype == rtype::CNAME && read_name(msg, record.start)?.0 == *owner {
+            return Ok(Some(record.cname_target(msg)?));
         }
     }
 
@@ -1043,11 +1103,11 @@ pub fn remove_opt(msg: &mut Vec<u8>, opt_start: usize) -> Result<(), WireError> 
 
     let mut pointers = Vec::new();
     for record in records.iter().filter(|record| record.start >= opt_end) {
-        compression_pointers(msg, record, &mut pointers)?;
+        compression_pointers(msg, record, |at| pointers.push(at))?;
     }
 
     for at in pointers {
-        let target = (usize::from(msg[at] & 0x3F) << 8) | usize::from(msg[at + 1]);
+        let target = pointer_target(msg, at);
         if (opt_start..opt_end).contains(&target) {
             return Err(WireError::BadName);
         }
@@ -1066,14 +1126,21 @@ pub fn remove_opt(msg: &mut Vec<u8>, opt_start: usize) -> Result<(), WireError> 
     Ok(())
 }
 
-/// The offsets of the compression pointers written in the owner name and in
-/// the rdata names of `record`.
+/// Where the compression pointer at `at` points to.
+fn pointer_target(msg: &[u8], at: usize) -> usize {
+    (usize::from(msg[at] & 0x3F) << 8) | usize::from(msg[at + 1])
+}
+
+/// Hands out the offsets of the compression pointers written in the owner name and in the rdata
+/// names of `record`.
 fn compression_pointers(
     msg: &[u8],
     record: &Record,
-    pointers: &mut Vec<usize>,
+    mut on_pointer: impl FnMut(usize),
 ) -> Result<(), WireError> {
-    pointers.extend(walk_name(msg, record.start, |_| Ok(()))?.pointer_at);
+    if let Some(at) = walk_name(msg, record.start, |_| Ok(()))?.pointer_at {
+        on_pointer(at);
+    }
 
     let (mut name_at, name_count) = if NAME_FIRST_TYPES.contains(&record.rtype) {
         (record.rdata.start, 1)
@@ -1091,7 +1158,10 @@ fn compression_pointers(
             return Err(WireError::Malformed);
         }
 
-        pointers.extend(name.pointer_at);
+        if let Some(at) = name.pointer_at {
+            on_pointer(at);
+        }
+
         name_at = name.end;
     }
 
@@ -1110,8 +1180,8 @@ mod tests {
 
     use super::*;
     use crate::dns::test_util::{
-        OPT_BEFORE_ADDITIONALS_FIRST_START, OPT_BEFORE_ADDITIONALS_OPT_START, QuerySpec,
-        ResponseSpec, a, aaaa, cname, https, parse as parse_with_oracle,
+        OPT_BEFORE_ADDITIONALS_OPT_START, QuerySpec, ResponseSpec, a, aaaa, cname, https,
+        parse as parse_with_oracle, response_pointing_into_its_opt,
         response_with_opt_before_other_additionals, soa,
     };
 
@@ -1975,17 +2045,84 @@ mod tests {
     }
 
     #[test]
-    fn a_pointer_into_the_removed_opt_record_is_an_error() {
-        let mut bytes = response_with_opt_before_other_additionals();
-        // The second record after the OPT names its owner by the OPT's offset.
-        let second_start = OPT_BEFORE_ADDITIONALS_FIRST_START + 19;
-        bytes[second_start] = 0xC0;
-        bytes[second_start + 1] = OPT_BEFORE_ADDITIONALS_OPT_START as u8;
+    fn bytes_after_the_last_record_are_cut_with_and_without_an_opt_or_any_record() {
+        let without_records =
+            ResponseSpec::default().bytes(&QuerySpec::new("example.com.", RecordType::A));
+        let with_opt = response_with_opt_before_other_additionals();
 
+        for clean in [without_records, with_opt] {
+            let mut expected = clean.clone();
+            let expected_info = ResponseInfo::parse_dropping_opt(&mut expected).unwrap();
+            let mut padded = clean;
+            padded.extend_from_slice(&[0xAB; 7]);
+
+            let info = ResponseInfo::parse_dropping_opt(&mut padded).unwrap();
+
+            assert_eq!(padded, expected);
+            assert_eq!(info, expected_info);
+        }
+    }
+
+    #[test]
+    fn a_pointer_into_the_removed_opt_record_is_an_error() {
+        let mut bytes = response_pointing_into_its_opt();
+
+        assert_eq!(ResponseInfo::parse(&bytes), Err(WireError::BadName));
+        assert_eq!(ResponseInfo::rcode_of(&bytes), Err(WireError::BadName));
         assert_eq!(
             remove_opt(&mut bytes, OPT_BEFORE_ADDITIONALS_OPT_START),
             Err(WireError::BadName)
         );
+    }
+
+    #[test]
+    fn a_reply_with_a_record_that_misses_its_name_is_malformed() {
+        let records = [
+            https("example.com.", 60, &[], &[]),
+            cname("example.com.", 60, "a.example."),
+        ];
+
+        for record in records {
+            let query = QuerySpec::new("example.com.", record.record_type());
+            let spec = ResponseSpec {
+                answers: vec![record],
+                ..ResponseSpec::default()
+            };
+            let mut bytes = spec.bytes(&query);
+            let info = ResponseInfo::parse(&bytes).unwrap();
+
+            // The data length follows the TTL. One byte less cuts the name at the end.
+            let length_at = usize::from(info.ttl_offsets[0]) + 5;
+            bytes[length_at] -= 1;
+            bytes.pop();
+
+            assert!(ResponseInfo::rcode_of(&bytes).is_err());
+            assert!(ResponseInfo::parse(&bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn a_reply_with_address_data_of_the_wrong_length_is_malformed() {
+        let v4 = a("example.com.", 60, Ipv4Addr::new(192, 0, 2, 1));
+        let v6 = aaaa("example.com.", 60, Ipv6Addr::LOCALHOST);
+
+        for (record, length) in [(v4, 4u8), (v6, 16)] {
+            let query = QuerySpec::new("example.com.", record.record_type());
+            let spec = ResponseSpec {
+                answers: vec![record],
+                ..ResponseSpec::default()
+            };
+            let mut bytes = spec.bytes(&query);
+            assert_eq!(ResponseInfo::rcode_of(&bytes), Ok(0));
+
+            let length_at = bytes.len() - usize::from(length) - 1;
+            assert_eq!(bytes[length_at], length);
+            bytes[length_at] -= 1;
+            bytes.pop();
+
+            assert_eq!(ResponseInfo::rcode_of(&bytes), Err(WireError::Malformed));
+            assert_eq!(ResponseInfo::parse(&bytes), Err(WireError::Malformed));
+        }
     }
 
     #[test]

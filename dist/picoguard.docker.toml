@@ -29,8 +29,8 @@ servers = [
 [web]
 bind = ["0.0.0.0", "::"]
 port = 8080
-# Set user and a password. Without a password the status page is read-only, and
-# anyone who can reach it sees the query log. Prefer password_hash, the line that
+# Set user and a password. Without a password the status page shows only the totals
+# and the lists, and changes nothing. Prefer password_hash, the line that
 # `docker compose run --rm picoguard --hash-password` prints, to a plaintext
 # password; set one of the two.
 # user = "admin"

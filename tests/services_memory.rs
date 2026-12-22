@@ -33,9 +33,10 @@ const PEAK_BUDGET: usize = 1024 * 1024;
 /// What the first round of on and off may leave: threads of tokio's blocking pool that start
 /// for the first save and parse. Measured: 23,652 bytes.
 const WARM_UP_ALLOWANCE: usize = 32 * 1024;
-/// What five more rounds may leave behind in all: more threads of that pool. Measured: 0 and
-/// 4,970 bytes.
-const ROUNDS_ALLOWANCE: usize = 16 * 1024;
+/// What five more rounds may leave behind in all: more threads of that pool, which on a busy
+/// machine start here and not in the first round. Measured: 0 to 23,340 bytes. One index kept
+/// per round would be 60 KB.
+const ROUNDS_ALLOWANCE: usize = 32 * 1024;
 
 #[path = "common/counting.rs"]
 mod counting;

@@ -1,13 +1,13 @@
 [package]
 name = "picoguard"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.95"
 description = "DNS ad and malware blocker for 256 MB boards"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/risan/picoguard"
-homepage = "https://github.com/risan/picoguard"
+homepage = "https://picoguard.risanb.com"
 keywords = ["dns", "adblock", "dns-over-https", "blocklist", "raspberry-pi"]
 categories = ["command-line-utilities", "network-programming"]
 include = [
@@ -24,20 +24,20 @@ include = [
 [dependencies]
 bytemuck = "1.25.2"
 bytes = "1.12.2"
-http = "1.5.0"
+http = "1.6.0"
 http-body-util = "0.1.5"
-hyper = { version = "1.13.0", default-features = false, features = ["client", "server", "http1", "http2"] }
-hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
-libc = "0.2.191"
+hyper = { version = "1.13.1", default-features = false, features = ["client", "server", "http1", "http2"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+libc = "0.2.192"
 log = "0.4.35"
 regex-automata = { version = "0.4.19", default-features = false, features = ["std", "syntax", "meta", "nfa-pikevm", "unicode-case", "unicode-gencat", "unicode-script", "perf-literal"] }
 regex-syntax = { version = "0.8.12", default-features = false, features = ["std", "unicode-case", "unicode-gencat", "unicode-script"] }
 ring = { version = "0.17.14", default-features = false }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
-socket2 = "0.6.5"
-tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "time", "macros", "sync", "io-util", "signal"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
+socket2 = "0.6.7"
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "net", "time", "macros", "sync", "io-util", "signal"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 webpki-roots = "1.0.12"
@@ -77,4 +77,4 @@ flate2 = "1.1.11"
 hickory-proto = "0.26.4"
 proptest = "1.12.0"
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-case", "unicode-gencat", "unicode-script", "perf-literal"] }
-rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring"] }

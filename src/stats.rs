@@ -600,7 +600,10 @@ impl Stats {
         inner.hours.fill(Hour::default());
 
         for &(number, total, blocked) in &saved.hours {
-            if is_kept(number, reference_hour, kept_hours) {
+            // One hour far in the future, from a clock that was wrong once, must not make every
+            // real hour look too old.
+            if is_kept(number, reference_hour, kept_hours) || is_kept(number, now_hour, kept_hours)
+            {
                 inner.hours[number as usize % MAX_HISTORY_HOURS] = Hour {
                     number,
                     total,
@@ -1402,6 +1405,20 @@ mod tests {
 
         assert_eq!(stats.snapshot().since, saved.since);
         assert_eq!(stats.saved().hours, [(now_hour + 1, 7, 0)]);
+    }
+
+    #[test]
+    fn one_hour_from_a_clock_that_was_far_ahead_does_not_drop_the_real_history() {
+        let (stats, time) = stats_at(retaining(7), MIDNIGHT + 10 * HOUR);
+        let now_hour = time.load(Ordering::Relaxed) / HOUR;
+        let far_ahead = now_hour + 365 * 24;
+        let mut saved = busy_stats().0.saved();
+        saved.since = far_ahead * HOUR;
+        saved.hours = vec![(now_hour - 1, 5, 2), (now_hour, 7, 0), (far_ahead, 1, 0)];
+
+        stats.restore(&saved);
+
+        assert_eq!(stats.saved().hours, saved.hours);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Memory held by stale cache entries and the refreshes they start, and what a clear frees.
 //! This file has its own test binary so that the counting allocator sees only this one test.
 
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -71,17 +72,23 @@ fn write_query(buffer: &mut [u8; 512], id: u16, index: usize) -> usize {
 }
 
 /// Answers each of the first `ANSWERED` queries with one A record (TTL 1, 192.0.2.1) and
-/// is silent after. Its buffers are fixed, so it allocates nothing per query.
+/// is silent after. A resend, which has the same source port and ID, counts once. Its buffers
+/// are fixed and its set has room for every query, so it allocates nothing per query.
 async fn upstream_that_answers_once_each() -> (SocketAddr, Arc<AtomicUsize>) {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let address = socket.local_addr().unwrap();
     let received = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&received);
+    let mut exchanges = HashSet::with_capacity(ANSWERED + MAX_REFRESHES);
 
     tokio::spawn(async move {
         let mut query = [0u8; 512];
         let mut reply = [0u8; 512];
         while let Ok((length, peer)) = socket.recv_from(&mut query).await {
+            if !exchanges.insert((peer, [query[0], query[1]])) {
+                continue;
+            }
+
             if counter.fetch_add(1, Ordering::SeqCst) >= ANSWERED || length < HEADER_LEN {
                 continue;
             }

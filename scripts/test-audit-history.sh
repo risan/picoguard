@@ -345,7 +345,7 @@ audit_finds_a_name_without_a_dot() {
 
     expect_status 1
     expect_line '^query-name unexplained singlelabel ' "$alone" a.txt
-    ! grep -E '^query-name ' "$report" | grep -q -F "$inside" || fail "a longer name counted as the single name"
+    ! grep -q -F "$inside" <<<"$(grep -E '^query-name ' "$report")" || fail "a longer name counted as the single name"
     ! grep -q -F singlelabel "$summary" || fail "the summary holds a name"
 
     printf 'singlelabel\n' >"$scratch/known.txt"
