@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/risan/picoguard/main/src/web/logo.svg" width="112" height="112" alt="picoguard logo: a tiny royal guard with a microchip for a body">
+  <img src="https://raw.githubusercontent.com/risan/picoguard/main/src/web/logo.svg" width="112" height="112" alt="picoguard logo: a small royal guard with rosy cheeks and a tall fuzzy hat">
 </p>
 
 <h1 align="center">picoguard</h1>

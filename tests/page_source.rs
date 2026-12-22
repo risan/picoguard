@@ -23,9 +23,10 @@ fn the_page_is_small_and_self_contained() {
         PAGE.len()
     );
 
-    let logo = "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg\">";
-    assert!(PAGE.contains(logo));
-    let page = PAGE.replace(logo, "");
+    let icon = "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg\">";
+    let logo = "<img src=\"/logo.svg\"";
+    assert!(PAGE.contains(icon) && PAGE.contains(logo));
+    let page = PAGE.replace(icon, "").replace(logo, "");
 
     for external in [
         "src=", "href=", "http://", "https://", "url(", "@import", "<link",

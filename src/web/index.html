@@ -12,7 +12,7 @@
   --text: #16181c; --muted: #5c636e; --faint: #6b727d; --edge: #868d98;
   --accent: #2563eb; --accent-text: #1d4ed8; --accent-soft: #2563eb17; --on-accent: #fff;
   --bad: #d92d33; --bad-soft: #d92d3314; --ok: #16803c; --ok-soft: #16803c14; --warn: #a75a00; --warn-soft: #f59e0b24;
-  --q: #86a8ec; --b: #e5484d; --hat: #16181c;
+  --q: #86a8ec; --b: #e5484d;
   --r: 6px;
 }
 @media (prefers-color-scheme: dark) {
@@ -21,7 +21,7 @@
     --text: #e8e9ec; --muted: #9a9fa8; --faint: #858b95; --edge: #6d737e;
     --accent: #2f6ee0; --accent-text: #80aaff; --accent-soft: #3b82f624; --on-accent: #fff;
     --bad: #f2666b; --bad-soft: #f2666b1f; --ok: #4cc26a; --ok-soft: #4cc26a1f; --warn: #f2b14c; --warn-soft: #f2b14c1f;
-    --q: #3f6cc4; --b: #f2666b; --hat: #5b606c;
+    --q: #3f6cc4; --b: #f2666b;
   }
 }
 * { box-sizing: border-box; }
@@ -34,7 +34,6 @@ body { margin: 0; background: var(--bg); color: var(--text); -webkit-text-size-a
 header { position: sticky; top: 0; z-index: 3; background: var(--panel); border-bottom: 1px solid var(--line); }
 .bar { display: flex; align-items: center; flex-wrap: wrap; column-gap: 20px; min-height: 52px; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 15px; }
-.brand svg { width: 28px; height: 28px; }
 .brand small { font-size: 12px; font-weight: 400; color: var(--muted); }
 nav { display: flex; align-self: stretch; overflow: auto hidden; scrollbar-width: none; }
 nav::-webkit-scrollbar { display: none; }
@@ -278,7 +277,7 @@ td.name, td.who { overflow-wrap: anywhere; }
 <body class="signed-out">
 <header>
   <div class="wrap bar">
-    <div class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#f0b429" d="M6 43h9v4H6zM6 50h9v4H6zM6 57h9v4H6zM49 43h9v4h-9zM49 50h9v4h-9zM49 57h9v4h-9z"/><rect x="13" y="40" width="38" height="24" rx="4" fill="#d3262e"/><path fill="#fff" d="M13 52h38v4H13z"/><path fill="#f0b429" d="M28.500 50.500h7v7h-7z"/><path fill="#f4c49a" d="M21 26h22v10a7 7 0 0 1-7 7h-8a7 7 0 0 1-7-7z"/><path fill="none" stroke="#f0b429" stroke-width="2" d="M22 31c0 6 4 9.500 10 9.500S42 37 42 31"/><path fill="var(--hat)" d="M14 30V17C14 6.500 21.500 0 32 0s18 6.500 18 17v13a3.500 3.500 0 0 1-7 0H21a3.500 3.500 0 0 1-7 0z"/><circle cx="27.500" cy="33.700" r="1.800"/><circle cx="36.500" cy="33.700" r="1.800"/></svg>picoguard <small id="version"></small></div>
+    <div class="brand"><img src="/logo.svg" width="28" height="28" alt="">picoguard <small id="version"></small></div>
     <nav role="tablist" aria-label="Sections">
       <button role="tab" id="tab-dashboard" data-tab="dashboard" aria-controls="panel-dashboard" aria-selected="true">Dashboard</button>
       <button role="tab" id="tab-log" data-tab="log" aria-controls="panel-log" aria-selected="false">Query log</button>
