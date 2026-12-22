@@ -2498,24 +2498,31 @@ mod tests {
         (listener, ip)
     }
 
-    #[test]
-    fn the_address_families_take_turns() {
-        let order = |addresses: &[&str]| {
-            interleaved(addresses.iter().map(|text| text.parse().unwrap()).collect())
+    #[tokio::test]
+    async fn the_address_families_take_turns() {
+        async fn order(addresses: &[&str]) -> Vec<String> {
+            let addresses = addresses.iter().map(|text| text.parse().unwrap()).collect();
+            let resolver = fake_resolver(addresses, Arc::default());
+            let downloader = downloader(Arc::clone(&resolver));
+
+            downloader
+                .addresses(&resolver, "lists.test", false)
+                .await
+                .unwrap()
                 .iter()
                 .map(IpAddr::to_string)
-                .collect::<Vec<_>>()
-        };
+                .collect()
+        }
 
         assert_eq!(
-            order(&["192.0.2.1", "192.0.2.2", "192.0.2.3", "2001:db8::1"]),
+            order(&["192.0.2.1", "192.0.2.2", "192.0.2.3", "2001:db8::1"]).await,
             ["192.0.2.1", "2001:db8::1", "192.0.2.2", "192.0.2.3"]
         );
         assert_eq!(
-            order(&["2001:db8::1", "2001:db8::2", "192.0.2.1"]),
+            order(&["2001:db8::1", "2001:db8::2", "192.0.2.1"]).await,
             ["2001:db8::1", "192.0.2.1", "2001:db8::2"]
         );
-        assert!(order(&[]).is_empty());
+        assert!(order(&[]).await.is_empty());
     }
 
     #[tokio::test]
