@@ -1134,26 +1134,63 @@ async fn age_snapshot(config: &Config, version: u32) {
     store.save(snapshot).await.unwrap();
 }
 
-/// An update must not switch blocking off while the list hosts are down: compiler 11 reads an
-/// adblock list as 10 did, so its snapshots serve until the next download.
+/// An update must not switch blocking off while the list hosts are down, also for a format it
+/// reads differently (hosts, since compiler 11). The copy of the old compiler serves until the
+/// first download, which must bring the text and not a 304.
 #[tokio::test]
-async fn an_update_boots_from_the_adblock_snapshots_of_compiler_10_without_the_network() {
+async fn an_outdated_snapshot_filters_without_the_network_until_the_list_is_compiled_again() {
+    const HOSTS: &str = "0.0.0.0 ads.example\n";
     let dir = StateDir::new();
     let server = ListServer::start().await;
-    server.serve("/l.txt", V1, None);
-    let config = config_of(&dir, vec![url_list("update", server.url("/l.txt"))]);
+    server.serve("/l.txt", HOSTS, Some("\"v1\""));
+    let list = ListConfig {
+        format: ListFormat::Hosts,
+        ..url_list("outdated", server.url("/l.txt"))
+    };
+    let config = config_of(&dir, vec![list]);
     {
         let (mut scheduler, _) = boot(&config).await;
         scheduler.refresh(0, &downloader()).await;
     }
 
     age_snapshot(&config, 10).await;
-    server.stop().await;
+    let file = dir.snapshot_files().remove(0);
+    let outdated = fs::read(&file).unwrap();
+    let address = server.stop().await;
+    {
+        let (mut scheduler, _) = boot(&config).await;
+        assert!(blocked(&scheduler.policy(), "ads.example."));
+
+        scheduler.refresh(0, &downloader()).await;
+        assert!(blocked(&scheduler.policy(), "ads.example."));
+    }
+
+    // The loop would check a current copy within the hour of `slow_timing` only.
+    let server = ListServer::bind(address).await;
+    server.serve("/l.txt", HOSTS, Some("\"v1\""));
+    let scheduler = Scheduler::boot(
+        &config,
+        saved_of(&config),
+        CompileWorker::spawn().unwrap(),
+        Arc::new(SnapshotStore::open(&config.state.dir).unwrap()),
+        slow_timing(),
+    )
+    .await
+    .unwrap();
+    let running = tokio::spawn(scheduler.run(downloader(), std::future::pending()));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while fs::read(&file).unwrap() == outdated {
+        assert!(Instant::now() < deadline, "the list was not compiled again");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    running.abort();
+    assert_eq!(server.not_modified(), 0);
+
+    // The new copy is current: its validators are sent again.
     let (mut scheduler, _) = boot(&config).await;
     assert!(blocked(&scheduler.policy(), "ads.example."));
-
     scheduler.refresh(0, &downloader()).await;
-    assert!(blocked(&scheduler.policy(), "ads.example."));
+    assert_eq!(server.not_modified(), 1);
 }
 
 /// Compiler version 2 is the one that kept `$ORIGIN .` in RPZ owners (fixed in 3). Whatever

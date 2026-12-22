@@ -19,19 +19,16 @@ use super::pattern::{PatternError, too_complex_build_bytes};
 use super::snapshot::{self, Snapshot, SnapshotError};
 use crate::lists::{PIECE_QUEUE, Piece, PieceSender};
 
-/// Bump on every change to compiled output (what any list text compiles to, in the parser,
-/// the compiler or the snapshot encoding), however small, and raise `oldest_usable_compiler`
-/// for the formats it changes: older snapshots of those are then ignored and the lists compile
-/// again (plan D14).
-pub const COMPILER_VERSION: u32 = 11;
-
-/// The oldest compiler whose snapshot of a list read as `format` still says what this one
-/// would. Such a list keeps blocking after an update even while it cannot be downloaded.
+/// The version of what a list read as `format` compiles to. A snapshot carries it, so an
+/// update knows which lists to compile again, and an older picoguard can still read the
+/// snapshots of the formats that did not change.
 ///
-/// With every new `COMPILER_VERSION`, raise each format whose output it changes to that
-/// version, and leave the others. A change to what the formats share (`ListBuilder`, the
-/// hashes, the snapshot body) raises all of them, and so does a doubt.
-pub(super) fn oldest_usable_compiler(format: ListFormat) -> u32 {
+/// Give a format its next number on every change to what any text of it compiles to, however
+/// small, and leave the others. Its older snapshots then keep filtering until the next
+/// download, which compiles the list again. A change that makes older snapshots wrong or
+/// unreadable (the hashes, the snapshot body) needs a new number for every format, the same
+/// one, and `OLDEST_USABLE_COMPILER` set to it.
+pub(super) fn compiler_version(format: ListFormat) -> u32 {
     match format {
         ListFormat::Adblock | ListFormat::Rpz => 10,
 
@@ -43,6 +40,9 @@ pub(super) fn oldest_usable_compiler(format: ListFormat) -> u32 {
         | ListFormat::Auto => 11,
     }
 }
+
+/// Snapshots of an older compiler than this are ignored.
+pub(super) const OLDEST_USABLE_COMPILER: u32 = 10;
 
 /// Default memory budget of the slow rules of one list. Plan section 5 leaves about 8 MB
 /// between the steady total (20 MB) and the refresh peak (28 MB). The real lists are far
@@ -546,7 +546,7 @@ fn compile(
             summary.format,
             options.max_rules,
             options.allow_redirects,
-            COMPILER_VERSION,
+            compiler_version(summary.format),
         ),
         content_hash,
         summary,
