@@ -376,7 +376,7 @@ td.name, td.who { overflow-wrap: anywhere; }
 
     <div class="split wide">
       <section id="upstreams" class="bars">
-        <div class="head"><h2>Upstream servers</h2><span class="meta">Where queries not blocked or cached are sent</span></div>
+        <div class="head"><h2>Upstream servers</h2><span class="meta">Asked for what is not in the cache, and to renew cached answers</span></div>
         <div class="scroll" id="upstream-table"></div>
       </section>
 
@@ -842,7 +842,8 @@ function showCards(counters, percent) {
     ["Blocked", blocked, percent + " % of queries"
       + (counters.blocked_response ? ", " + count(counters.blocked_response) + " of them by the answer" : "")],
     ["Answered from cache", counters.cached, share(counters.cached, counters.total)],
-    ["Sent upstream", counters.upstream, count(counters.errors) + " failed, " + count(counters.dropped) + " dropped while busy"],
+    ["Not in cache", counters.upstream, share(counters.upstream, counters.total)
+      + ", " + count(counters.errors) + " failed, " + count(counters.dropped) + " dropped while busy"],
   ];
 
   $("cards").replaceChildren(...items.map(([label, value, sub]) => {
