@@ -217,7 +217,8 @@ h1 { max-width: 12em; }
 
 /* The line-up */
 .hint { font-weight: 700; color: var(--red); }
-.lineup { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0 16px; margin: 32px calc(var(--gutter) * -1) 0; padding: 0 var(--gutter); text-align: center;
+/* The hammer may go over the edge, but the page must not become wider. */
+.lineup { position: relative; overflow-x: clip; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0 16px; margin: 32px calc(var(--gutter) * -1) 0; padding: 0 var(--gutter); text-align: center;
   background: repeating-linear-gradient(var(--pink) 0 2px, #0000 2px 48px) 0 0 / 100% 192px no-repeat, linear-gradient(var(--ink), var(--ink)) 0 192px / 100% 5px no-repeat; }
 .lineup li { display: grid; grid-template-rows: auto auto 1fr auto; justify-items: center; position: relative; }
 .lineup .cast { height: 214px; width: auto; aspect-ratio: 180 / 190; margin-bottom: -2px; }
