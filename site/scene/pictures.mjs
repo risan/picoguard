@@ -5,7 +5,7 @@ import { chromium } from "playwright-core";
 import { build } from "esbuild";
 
 const site = new URL("../public/", import.meta.url).pathname;
-const { outputFiles: [script] } = await build({ entryPoints: ["src/pictures.js"], bundle: true, write: false, loader: { ".bin": "binary" } });
+const { outputFiles: [script] } = await build({ entryPoints: ["src/pictures.js"], bundle: true, write: false, loader: { ".bin": "binary" }, define: { FILM: "true" } });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--use-gl=angle", "--use-angle=gl-egl", "--ignore-gpu-blocklist"] });
 const page = await browser.newPage();
 await page.route("**/*", (route) => {

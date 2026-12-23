@@ -1,5 +1,11 @@
 import * as T from "three";
 
+// The picture before the last step has 8 bits for each color, like the screen, in place of 16. Half of the light is
+// stored, so that bright parts still have room. Every material of three.js has the step for fog.
+T.ShaderChunk.fog_fragment += "\ngl_FragColor.rgb *= 0.5;";
+// A lamp costs nothing where its light does not reach.
+T.ShaderChunk.lights_fragment_begin = T.ShaderChunk.lights_fragment_begin.replace("RE_Direct( directLight", "if ( directLight.visible ) RE_Direct( directLight");
+
 const cover = "varying vec2 at; void main() { at = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
 
 const place = `
@@ -53,6 +59,7 @@ ${place}
 
 void main() {
   vec4 base = texture2D(color, at);
+  base.rgb *= 2.0;
   vec3 lit = base.a > 0.0 ? base.rgb / base.a : base.rgb;
 
   if (shaded > 0.5 && base.a > 0.0) {
@@ -84,12 +91,13 @@ void main() {
 }`;
 
 export function makeView(canvas) {
-  const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: false });
+  const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: false, depth: false });
+  renderer.debug.checkShaderErrors = FILM;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.setClearColor(0, 0);
-  const first = new T.WebGLRenderTarget(1, 1, { samples: 4, type: T.HalfFloatType, depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType) });
+  const first = new T.WebGLRenderTarget(1, 1, { samples: 4, colorSpace: T.SRGBColorSpace, depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType) });
   const soft = new T.WebGLRenderTarget(1, 1, { depthBuffer: false });
   const camera = new T.PerspectiveCamera(20, 1, 6, 48);
   const flat = new T.Camera();

@@ -1,5 +1,4 @@
 import * as T from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
 const noise = `
@@ -54,28 +53,94 @@ export function group(parent, x = 0, y = 0, z = 0) {
   return made;
 }
 
+// A curve is made of straight lines. This many lines make a full circle in which the error is at most a quarter of
+// a dot, on a sharp screen where one unit of the 3D world is 200 dots. More lines would cost time and show nothing.
+function sides(radius, least, most) {
+  const step = 2 * Math.acos(1 - Math.min(1, .250 / (Math.abs(radius) * 200)));
+  return Math.min(most, Math.max(least, Math.ceil(Math.PI / step) * 2));
+}
+
+// Gives a shape an index, so that triangles share their corners.
+function weld(shape) {
+  if (shape.index) {
+    return shape;
+  }
+
+  const { position, normal } = shape.attributes;
+  const seen = new Map();
+  const [spots, sideways, index] = [[], [], []];
+
+  for (let i = 0; i < position.count; i++) {
+    const own = [position.getX(i), position.getY(i), position.getZ(i)];
+    const way = [normal.getX(i), normal.getY(i), normal.getZ(i)];
+    const key = [...own, ...way].map((v) => Math.round(v * 1e5)).join();
+
+    if (!seen.has(key)) {
+      seen.set(key, seen.size);
+      spots.push(...own);
+      sideways.push(...way);
+    }
+
+    index.push(seen.get(key));
+  }
+
+  const made = new T.BufferGeometry();
+  made.setAttribute("position", new T.Float32BufferAttribute(spots, 3));
+  made.setAttribute("normal", new T.Float32BufferAttribute(sideways, 3));
+  made.setIndex(index);
+  return made;
+}
+
+// The same ball, stone or tile is used many times, so each basic shape is made only once.
+const basics = new Map();
+
+function basic(name, make) {
+  if (!basics.has(name)) {
+    basics.set(name, weld(make()));
+  }
+
+  return basics.get(name);
+}
+
 // Collects colored shapes and joins them into one mesh, which is cheap to draw.
 export function sculpt() {
-  const shapes = [];
-  const place = new T.Matrix4();
+  const parts = [];
   let feel = [.250, 0];
 
   function add(geometry, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-    const shape = geometry.index ? geometry.toNonIndexed() : geometry;
-    shape.deleteAttribute("uv");
-    place.compose(new T.Vector3(x, y, z), new T.Quaternion().setFromEuler(new T.Euler(rx, ry, rz)), new T.Vector3(sx, sy, sz));
-    shape.applyMatrix4(place);
-    const { r, g, b } = new T.Color(color);
-    const colors = new Float32Array(shape.attributes.position.count * 3);
+    const place = new T.Matrix4().compose(new T.Vector3(x, y, z), new T.Quaternion().setFromEuler(new T.Euler(rx, ry, rz)), new T.Vector3(sx, sy, sz));
+    parts.push({ shape: weld(geometry), color: new T.Color(color), feel, place });
+    return tool;
+  }
 
-    for (let i = 0; i < colors.length; i += 3) {
-      colors.set([r, g, b], i);
+  function join() {
+    const amount = parts.reduce((sum, { shape }) => sum + shape.attributes.position.count, 0);
+    // Smaller numbers would save a little memory, but some drivers convert them again for every frame.
+    const [spots, ways, colors, feels] = [3, 3, 3, 2].map((size) => new Float32Array(amount * size));
+    const index = new (amount > 65535 ? Uint32Array : Uint16Array)(parts.reduce((sum, { shape }) => sum + shape.index.count, 0));
+    const spot = new T.Vector3();
+    const turn = new T.Matrix3();
+    let at = 0;
+    let next = 0;
+
+    for (const { shape, color, feel: own, place } of parts) {
+      const { position, normal } = shape.attributes;
+      turn.getNormalMatrix(place);
+      shape.index.array.forEach((corner) => {
+        index[next++] = at + corner;
+      });
+
+      for (let i = 0; i < position.count; i++, at++) {
+        spot.fromBufferAttribute(position, i).applyMatrix4(place).toArray(spots, at * 3);
+        spot.fromBufferAttribute(normal, i).applyNormalMatrix(turn).toArray(ways, at * 3);
+        color.toArray(colors, at * 3);
+        feels.set(own, at * 2);
+      }
     }
 
-    shape.setAttribute("color", new T.BufferAttribute(colors, 3));
-    shape.setAttribute("feel", new T.BufferAttribute(new Float32Array(shape.attributes.position.count * 2).map((_, i) => feel[i % 2]), 2));
-    shapes.push(shape);
-    return tool;
+    const all = new T.BufferGeometry().setIndex(new T.BufferAttribute(index, 1));
+    Object.entries({ position: [spots, 3], normal: [ways, 3], color: [colors, 3], feel: [feels, 2] }).forEach(([name, [list, size]]) => all.setAttribute(name, new T.BufferAttribute(list, size)));
+    return all;
   }
 
   const tool = {
@@ -85,15 +150,24 @@ export function sculpt() {
       feel = [gloss, grain];
       return tool;
     },
-    box: (w, h, d, radius, color, ...at) => add(radius ? new RoundedBoxGeometry(w, h, d, 3, radius) : new T.BoxGeometry(w, h, d), color, ...at),
-    ball: (rx, ry, rz, color, x, y, z, ax = 0, ay = 0, az = 0) => add(new T.SphereGeometry(1, 28, 18), color, x, y, z, ax, ay, az, rx, ry, rz),
-    rod: (top, bottom, h, color, ...at) => add(new T.CylinderGeometry(top, bottom, h, 26), color, ...at),
-    cone: (radius, h, sides, color, ...at) => add(new T.ConeGeometry(radius, h, sides), color, ...at),
-    ring: (radius, thick, arc, color, ...at) => add(new T.TorusGeometry(radius, thick, 10, 44, arc), color, ...at),
-    spin: (points, color, ...at) => add(new T.LatheGeometry(points.map(([x, y]) => new T.Vector2(x, y)), 40), color, ...at),
+    box(w, h, d, radius, color, ...at) {
+      const steps = radius <= .022 ? 1 : radius <= .080 ? 2 : 3;
+      return add(basic(`box ${[w, h, d, radius]}`, () => radius ? new RoundedBoxGeometry(w, h, d, steps, radius) : new T.BoxGeometry(w, h, d)), color, ...at);
+    },
+    ball(rx, ry, rz, color, x, y, z, ax = 0, ay = 0, az = 0) {
+      const around = sides(Math.max(rx, ry, rz), 10, 28);
+      return add(basic(`ball ${around}`, () => new T.SphereGeometry(1, around, Math.round(around * 18 / 28))), color, x, y, z, ax, ay, az, rx, ry, rz);
+    },
+    rod: (top, bottom, h, color, ...at) => add(basic(`rod ${[top, bottom, h]}`, () => new T.CylinderGeometry(top, bottom, h, sides(Math.max(top, bottom), 8, 26))), color, ...at),
+    cone: (radius, h, corners, color, ...at) => add(basic(`cone ${[radius, h, corners]}`, () => new T.ConeGeometry(radius, h, corners)), color, ...at),
+    ring(radius, thick, arc, color, ...at) {
+      const around = Math.min(44, Math.ceil(sides(radius + thick, 12, 88) * arc / Math.PI / 2));
+      return add(basic(`ring ${[radius, thick, arc]}`, () => new T.TorusGeometry(radius, thick, sides(thick, 6, 10), around, arc)), color, ...at);
+    },
+    spin: (points, color, ...at) => add(new T.LatheGeometry(points.map(([x, y]) => new T.Vector2(x, y)), sides(Math.max(...points.map(([x]) => x)), 12, 40)), color, ...at),
     cut: (shape, depth, color, ...at) => add(new T.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 20 }), color, ...at),
     done(parent, name = "") {
-      const mesh = new T.Mesh(mergeGeometries(shapes), paint);
+      const mesh = new T.Mesh(join(), paint);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.name = name;
       parent?.add(mesh);

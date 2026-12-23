@@ -314,7 +314,7 @@ start("weigh", async (part) => {
 
 // The numbers count up once. The second one really takes the time that it shows.
 start("facts", async (part) => {
-  const numbers = [...part.querySelectorAll("dt")];
+  const numbers = [...part.querySelectorAll("b")];
   await turn(part);
   numbers.forEach(async (number, i) => {
     const text = number.textContent;

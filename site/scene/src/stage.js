@@ -64,6 +64,7 @@ function tiles(p, { from, to, eave, ridge, wide = .200, rows = 8, seed = 0 }) {
   const half = wide * .520;
   const tile = new T.Shape().moveTo(half, 0).absarc(0, 0, half, 0, PI, false).lineTo(-half + .026, 0).absarc(0, 0, half - .026, PI, 0, true).lineTo(half, 0);
   const amount = Math.round((to - from) / wide);
+  const shape = new T.ExtrudeGeometry(tile, { depth: long * 1.180, bevelEnabled: false, curveSegments: 7 });
 
   for (let row = 0; row < rows; row++) {
     const t = (row + .960) / rows;
@@ -72,7 +73,7 @@ function tiles(p, { from, to, eave, ridge, wide = .200, rows = 8, seed = 0 }) {
       const k = i * 31 + row * 7 + seed;
       const x = from + (i + .500) * (to - from) / amount;
       const tint = luck(k) < .045 ? "#8f8a4e" : CLAY[Math.floor(luck(k, 2) * CLAY.length)];
-      p.add(new T.ExtrudeGeometry(tile, { depth: long * 1.180, bevelEnabled: false, curveSegments: 7 }), tint, x, eave.y + (ridge.y - eave.y) * t + .034 + luck(k, 3) * .010, eave.z + (ridge.z - eave.z) * t, slope - .070, (luck(k, 4) - .500) * .050, 0);
+      p.add(shape, tint, x, eave.y + (ridge.y - eave.y) * t + .034 + luck(k, 3) * .010, eave.z + (ridge.z - eave.z) * t, slope - .070, (luck(k, 4) - .500) * .050, 0);
     }
   }
 }
@@ -81,10 +82,11 @@ function tiles(p, { from, to, eave, ridge, wide = .200, rows = 8, seed = 0 }) {
 function ridgeTiles(p, from, to, y, z) {
   const amount = Math.round((to - from) / .340);
   const tile = new T.Shape().moveTo(.150, 0).absarc(0, 0, .150, 0, PI, false).lineTo(-.118, 0).absarc(0, 0, .118, PI, 0, true).lineTo(.150, 0);
+  const shape = new T.ExtrudeGeometry(tile, { depth: .400, bevelEnabled: false, curveSegments: 8 });
 
   for (let i = 0; i < amount; i++) {
     const x = from + i * (to - from) / amount;
-    p.add(new T.ExtrudeGeometry(tile, { depth: .400, bevelEnabled: false, curveSegments: 8 }), CLAY[Math.floor(luck(i, 9) * CLAY.length)], x, y + (i % 2) * .012, z, 0, PI / 2, 0);
+    p.add(shape, CLAY[Math.floor(luck(i, 9) * CLAY.length)], x, y + (i % 2) * .012, z, 0, PI / 2, 0);
   }
 }
 
@@ -395,10 +397,10 @@ export function makeComputer(root, x = 0, y = 0, z = 0) {
   return { computer, pages };
 }
 
-export function makePhone(root, x = 0, y = 0, z = 0) {
+export function makePhone(root, x = 0, y = 0, z = 0, rest = 2) {
   const phone = group(root, x, y, z);
   sculpt().box(.300, .560, .034, .016, "#2b2140", 0, 0, 0).done(phone);
-  const app = phoneScreen();
+  const app = phoneScreen(rest);
   panel(phone, .270, .528, app.texture, { bright: true, z: .019 });
   return { phone, app };
 }
@@ -465,13 +467,14 @@ function devices(root, B) {
   });
 
   // The phone lies flat on the desk.
-  const { phone, app } = makePhone(root, 3.760, .890, B + .760);
+  const { phone, app } = makePhone(root, 3.760, .890, B + .760, 9);
   phone.rotation.set(-PI / 2, 0, .420);
 
   return {
     show(clock) {
       channel.show(clock);
-      pages.show(clock);
+      // One step later, so that not all screens change in the same frame.
+      pages.show(clock - 1);
       app.show(clock);
       fans.forEach(({ blades, light, shine }, i) => {
         blades.rotation.z = -clock * .090 - i;
@@ -725,7 +728,8 @@ void main() {
     seen = mix(seen, light, layer.a * smoothstep(0.0, 0.05, near) * (1.0 - smoothstep(0.80, 1.0, near)));
   }
 
-  gl_FragColor = vec4(seen, 1.0);
+  // See view.js: half of the light is stored.
+  gl_FragColor = vec4(seen * 0.5, 1.0);
   // Everything that flies out there is in front of the sky.
   gl_FragDepth = 1.0;
 }`;
@@ -877,7 +881,7 @@ function outside() {
   }
 
   p.box(42, .070, .030, 0, "#efe2cf", 0, .160, -4.330).box(42, .070, .030, 0, "#efe2cf", 0, .430, -4.330);
-const trees = [[-1.300, -5.200, 3.700, 1.500], [2.300, -5.800, 4.300, 3], [6.500, -6.200, 4.500, .800], [11, -5, 3.700, 2.400], [-12, -5.400, 4.200, 2.600], [15.500, -6, 4.300, 1.200], [-17, -5, 3.700, 3], [-6.500, -6.500, 4.200, 1.800]];
+  const trees = [[-1.300, -5.200, 3.700, 1.500], [2.300, -5.800, 4.300, 3], [6.500, -6.200, 4.500, .800], [11, -5, 3.700, 2.400], [-12, -5.400, 4.200, 2.600], [15.500, -6, 4.300, 1.200], [-17, -5, 3.700, 3], [-6.500, -6.500, 4.200, 1.800]];
 
   // Hills with small trees, and a village far away.
   p.feel(0, .500);

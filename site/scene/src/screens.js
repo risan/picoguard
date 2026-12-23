@@ -384,7 +384,7 @@ export function computer() {
   }).image }));
   let last = -9;
   return { texture, show(clock) {
-    if (clock - last < 2) {
+    if (clock - last < 3) {
       return;
     }
 
@@ -510,7 +510,8 @@ function short(pen, w, h, kind, t) {
   }
 }
 
-export function phone() {
+// `rest` is the number of steps between two pictures. A phone that is far away needs only a few.
+export function phone(rest = 2) {
   const [w, h] = [180, 380];
   const texture = picture(w * 1.500, h * 1.500, () => {});
   const pen = texture.image.getContext("2d");
@@ -521,7 +522,7 @@ export function phone() {
   const soft = (part) => part * part * (3 - 2 * part);
   let last = -9;
   return { texture, show(clock) {
-    if (clock - last < 2 && clock >= last) {
+    if (clock - last < rest && clock >= last) {
       return;
     }
 

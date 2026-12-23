@@ -418,7 +418,7 @@ varying float low;
 
 void main() {
   float rim = 1.0 - abs(normalize(side).z);
-  gl_FragColor = vec4(mix(vec3(1.0), color, 0.10 + 0.55 * smoothstep(0.45, 1.0, rim)), opacity * (0.74 + 0.24 * rim) * (1.0 - 0.50 * low * low));
+  gl_FragColor = vec4(mix(vec3(1.0), color, 0.10 + 0.55 * smoothstep(0.45, 1.0, rim)) * 0.5, opacity * (0.74 + 0.24 * rim) * (1.0 - 0.50 * low * low));
 }`;
 
 export function makeGhost(kind) {

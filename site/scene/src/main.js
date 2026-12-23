@@ -53,6 +53,7 @@ import { makeView } from "./view.js";
   let kinds = [];
   let grabbed = null;
   let says = 0;
+  let saysWide = 0;
   const counts = { out: 0, in: 0 };
   const pico = { x: 0, y: 0, vy: 0, dir: -1, mode: "guard", at: 0, stride: 0, greet: 0 };
   const wild = () => clock < wildUntil;
@@ -371,8 +372,7 @@ import { makeView } from "./view.js";
   const sun = new T.DirectionalLight("#fff0d4", 2.300);
   sun.position.set(7, 13, 12);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 9, bottom: -9, near: 4, far: 40 });
+  Object.assign(sun.shadow.camera, { top: 9, bottom: -9, near: 4, far: 40 });
   sun.shadow.normalBias = .040;
   sun.shadow.radius = 3;
   world.add(sun);
@@ -387,12 +387,27 @@ import { makeView } from "./view.js";
   const across = (x) => (x - place.w / 2) / UNIT;
   const look = { x: 0, y: 0, toX: 0, toY: 0 };
 
+  // The shadows cover only what is in the window, always with the same number of dots for one unit.
+  function fitShadow(half) {
+    const { shadow } = sun;
+    const wide = Math.min(15, Math.ceil(half + 4));
+
+    if (shadow.camera.right !== wide) {
+      Object.assign(shadow.camera, { left: -wide, right: wide });
+      shadow.camera.updateProjectionMatrix();
+      shadow.mapSize.set(Math.round(2048 * wide / 15), 2048);
+      shadow.dispose();
+      shadow.map = null;
+    }
+  }
+
   function arrange() {
     const { width, tall, scale, room, small, door } = place;
     const { camera } = view;
     camera.fov = T.MathUtils.radToDeg(2 * Math.atan(tall / (2 * scale * UNIT * DISTANCE)));
     camera.aspect = width / tall;
     const dots = view.resize(width, tall, scale * UNIT) * scale * UNIT;
+    fitShadow(width / scale / UNIT / 2);
     stage.house.root.position.x = across(room);
     lamp.position.set(across(room) + 3.500, 2.050, -.400);
     shimmer.position.set(across(room) + 1.780, 1.500, -1.700);
@@ -535,9 +550,19 @@ import { makeView } from "./view.js";
     const at = onPage(across(one.x), -one.y / UNIT + high, ghost ? .350 : one.z);
     const left = clamp(at.x - one.half, 4, place.width - one.half * 2 - 4);
     const shown = ghost ? clamp(age / 10, 0, 1) * clamp((GHOST - age) / 60, 0, 1) : one.mode === "fly" ? clamp(1 - (age - 26) / 20, 0, 1) : passing || one.size < .400 ? 0 : 1;
-    one.bubble.style.transform = `translate(${Math.round(left)}px, ${Math.round(at.y - 32)}px)`;
-    one.bubble.style.setProperty("--tip", `${Math.round(at.x - left)}px`);
-    one.bubble.style.opacity = shown;
+    const look = `translate(${Math.round(left)}px, ${Math.round(at.y - 32)}px)`;
+    const tip = `${Math.round(at.x - left)}px`;
+
+    // Only what changed, because every change costs the browser some work.
+    if (one.look !== look || one.shown !== shown) {
+      Object.assign(one.bubble.style, { transform: look, opacity: shown });
+      Object.assign(one, { look, shown });
+    }
+
+    if (one.tip !== tip) {
+      one.bubble.style.setProperty("--tip", tip);
+      one.tip = tip;
+    }
   }
 
   // The camera goes around the middle of the scene, to the side and up and down.
@@ -599,7 +624,7 @@ import { makeView } from "./view.js";
 
     if (clock < says) {
       const at = onPage(across(pico.x), 3.200 - pico.y / UNIT, 0);
-      box.style.transform = `translate(${clamp(at.x - box.offsetWidth / 2, 6, place.width - box.offsetWidth - 6)}px, ${at.y - 44}px)`;
+      box.style.transform = `translate(${clamp(at.x - saysWide / 2, 6, place.width - saysWide - 6)}px, ${at.y - 44}px)`;
     }
   }
 
@@ -616,15 +641,22 @@ import { makeView } from "./view.js";
   const STEP = 1000 / 60;
 
   function loop(now) {
-    owed = Math.min(owed + now - last, STEP * 3);
+    const passed = now - last;
+    // A screen with 60 pictures in a second is never exact. Without this, some steps would come twice or not at all.
+    owed = Math.min(owed + (Math.abs(passed - STEP) < 2 ? STEP : passed), STEP * 3);
     last = now;
+    const before = clock;
 
     while (frame && owed >= STEP) {
       owed -= STEP;
       tick();
     }
 
-    draw();
+    // On a faster screen nothing has moved in some of the frames.
+    if (clock !== before) {
+      draw();
+    }
+
     watchSpeed(now);
 
     if (frame) {
@@ -677,6 +709,7 @@ import { makeView } from "./view.js";
 
   function say(text) {
     $("says").textContent = text;
+    saysWide = $("says").offsetWidth;
     says = clock + 150;
   }
 

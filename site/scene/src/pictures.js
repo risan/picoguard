@@ -127,7 +127,7 @@ function underGlass(inside) {
         float small = smoothstep(0.03, 0.0, abs(side.x + 0.86) - 0.015) * smoothstep(0.50, 0.30, side.y);
         float right = smoothstep(0.04, 0.0, abs(side.x - 0.80) - 0.03) * smoothstep(0.30, 0.10, side.y) * 0.6;
         float shine = clamp(left + small + right, 0.0, 1.0);
-        gl_FragColor = vec4(mix(vec3(0.42, 0.66, 0.88), vec3(1.0), max(shine, smoothstep(0.7, 0.4, rim))), 0.10 + pow(rim, 2.2) * 0.80 + shine * 0.55);
+        gl_FragColor = vec4(mix(vec3(0.42, 0.66, 0.88), vec3(1.0), max(shine, smoothstep(0.7, 0.4, rim))) * 0.5, 0.10 + pow(rim, 2.2) * 0.80 + shine * 0.55);
       }` }));
   root.add(glass);
   return root;

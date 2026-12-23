@@ -14,7 +14,8 @@
 <meta property="og:url" content="https://picoguard.risanb.com/">
 <meta property="og:title" content="picoguard: tiny DNS ad blocker for your whole network">
 <meta property="og:description" content="Keep ads, trackers and malware out of your whole home. Free, open source, about 16 MB of memory.">
-<meta property="og:image" content="https://picoguard.risanb.com/og.png">
+<meta property="og:image" content="https://picoguard.risanb.com/og.jpg">
+<meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Pico, a tiny knight with a toy hammer, guards the gate between a home and the internet.">
@@ -42,7 +43,7 @@
    "name": "picoguard",
    "description": "A DNS ad, tracker and malware blocker for the whole home network that needs about 16 MB of memory.",
    "url": "https://picoguard.risanb.com/",
-   "image": "https://picoguard.risanb.com/og.png",
+   "image": "https://picoguard.risanb.com/og.jpg",
    "screenshot": [
     "https://picoguard.risanb.com/page-day.webp",
     "https://picoguard.risanb.com/page-allow.webp"
@@ -183,7 +184,7 @@
     </div>
     <div class="pitch">
       <h1>Keep ads out of your whole home</h1>
-      <p class="lead">picoguard is a free ad blocker for your home network. Install it once, on a Raspberry Pi or another small Linux computer. Your phones, TVs and laptops then load fewer ads, with no app on any of them.</p>
+      <p class="lead">picoguard is a free DNS ad blocker for your home network. Install it once, on a Raspberry Pi or another small Linux computer. Your phones, TVs and laptops then load fewer ads, with no app on any of them.</p>
       <div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div>
       <p class="fine">For Raspberry Pi and Linux. Also for <a href="#p-proxmox">Proxmox</a> and <a href="#p-docker">Docker</a>.</p>
     </div>
@@ -213,25 +214,27 @@
     <h2>How it stops an ad</h2>
     <p class="intro">Before a device can load anything, it asks for an address. picoguard gives that answer.</p>
     <div class="lanes" id="calls">
-      <div class="heads"><p><b>1</b> A device asks</p><p><b>2</b> picoguard checks its lists</p><p><b>3</b> The device gets an answer</p></div>
-      <div class="lane no" data-device="tv">
-        <p class="who"><img src="/device-tv.webp" width="264" height="176" loading="lazy" decoding="async" alt="TV"><span>samsungads.com</span></p><i class="wire"></i>
-        <p class="found">Ad server</p><i class="wire"></i>
-        <p class="reply"><svg aria-hidden="true"><use href="#i-ban"/></svg><b>Blocked</b><span>0.0.0.0</span></p>
-      </div>
-      <div class="lane yes" data-device="pc">
-        <p class="who"><img src="/device-pc.webp" width="264" height="176" loading="lazy" decoding="async" alt="Computer"><span>wikipedia.org</span></p><i class="wire"></i>
-        <p class="found">Not on a list</p><i class="wire"></i>
-        <p class="reply"><svg aria-hidden="true"><use href="#i-check"/></svg><b>Opens</b><span>103.102.166.224</span></p>
-      </div>
-      <div class="lane no" data-device="phone">
-        <p class="who"><img src="/device-phone.webp" width="264" height="176" loading="lazy" decoding="async" alt="Phone"><span>app-measurement.com</span></p><i class="wire"></i>
-        <p class="found">Tracker</p><i class="wire"></i>
-        <p class="reply"><svg aria-hidden="true"><use href="#i-ban"/></svg><b>Blocked</b><span>0.0.0.0</span></p>
-      </div>
+      <ol class="heads"><li>A device asks</li><li>picoguard checks its lists</li><li>The device gets an answer</li></ol>
+      <ul>
+        <li class="lane no" data-device="tv">
+          <p class="who"><img src="/device-tv.webp" width="264" height="176" loading="lazy" decoding="async" alt="TV"><span>samsungads.com</span></p><i class="wire"></i>
+          <p class="found">Ad server</p><i class="wire"></i>
+          <p class="reply"><svg aria-hidden="true"><use href="#i-ban"/></svg><b>Blocked</b><span>0.0.0.0</span></p>
+        </li>
+        <li class="lane yes" data-device="pc">
+          <p class="who"><img src="/device-pc.webp" width="264" height="176" loading="lazy" decoding="async" alt="Computer"><span>wikipedia.org</span></p><i class="wire"></i>
+          <p class="found">Not on a list</p><i class="wire"></i>
+          <p class="reply"><svg aria-hidden="true"><use href="#i-check"/></svg><b>Opens</b><span>103.102.166.224</span></p>
+        </li>
+        <li class="lane no" data-device="phone">
+          <p class="who"><img src="/device-phone.webp" width="264" height="176" loading="lazy" decoding="async" alt="Phone"><span>app-measurement.com</span></p><i class="wire"></i>
+          <p class="found">Tracker</p><i class="wire"></i>
+          <p class="reply"><svg aria-hidden="true"><use href="#i-ban"/></svg><b>Blocked</b><span>0.0.0.0</span></p>
+        </li>
+      </ul>
     </div>
     <p class="nowhere"><b>0.0.0.0 is an address that leads nowhere.</b> The ad or tracker has nothing to load from, so it stays away. Everything else opens as usual.</p>
-    <p class="fine note">The blocked names are real, and on the default lists. Names that end in .example are made up. Large sites have several addresses.</p>
+    <p class="fine">The blocked names are real, and on the default lists. Names that end in .example are made up. Large sites have several addresses.</p>
   </section>
 
   <section class="small" id="memory">
@@ -250,17 +253,17 @@
         <g class="pan" transform="translate(893.5 160.9)"><image href="/scale-pan.webp" x="-230" y="-20.700" width="460" height="483"/><g class="other"><use href="#cube-other" x="-182.9" y="363.3"/><use href="#cube-other" x="-156.9" y="363.3"/><use href="#cube-other" x="-130.9" y="363.3"/><use href="#cube-other" x="-104.9" y="363.3"/><use href="#cube-other" x="-78.9" y="363.3"/><use href="#cube-other" x="-52.9" y="363.3"/><use href="#cube-other" x="-26.9" y="363.3"/><use href="#cube-other" x="-0.9" y="363.3"/><use href="#cube-other" x="25.1" y="363.3"/><use href="#cube-other" x="51.1" y="363.3"/><use href="#cube-other" x="77.1" y="363.3"/><use href="#cube-other" x="103.1" y="363.3"/><use href="#cube-other" x="129.1" y="363.3"/><use href="#cube-other" x="155.1" y="363.3"/><use href="#cube-other" x="-169.9" y="338.1"/><use href="#cube-other" x="-143.9" y="338.1"/><use href="#cube-other" x="-117.9" y="338.1"/><use href="#cube-other" x="-91.9" y="338.1"/><use href="#cube-other" x="-65.9" y="338.1"/><use href="#cube-other" x="-39.9" y="338.1"/><use href="#cube-other" x="-13.9" y="338.1"/><use href="#cube-other" x="12.1" y="338.1"/><use href="#cube-other" x="38.1" y="338.1"/><use href="#cube-other" x="64.1" y="338.1"/><use href="#cube-other" x="90.1" y="338.1"/><use href="#cube-other" x="116.1" y="338.1"/><use href="#cube-other" x="142.1" y="338.1"/><use href="#cube-other" x="-156.9" y="312.9"/><use href="#cube-other" x="-130.9" y="312.9"/><use href="#cube-other" x="-104.9" y="312.9"/><use href="#cube-other" x="-78.9" y="312.9"/><use href="#cube-other" x="-52.9" y="312.9"/><use href="#cube-other" x="-26.9" y="312.9"/><use href="#cube-other" x="-0.9" y="312.9"/><use href="#cube-other" x="25.1" y="312.9"/><use href="#cube-other" x="51.1" y="312.9"/><use href="#cube-other" x="77.1" y="312.9"/><use href="#cube-other" x="103.1" y="312.9"/><use href="#cube-other" x="129.1" y="312.9"/><use href="#cube-other" x="-143.9" y="287.7"/><use href="#cube-other" x="-117.9" y="287.7"/><use href="#cube-other" x="-91.9" y="287.7"/><use href="#cube-other" x="-65.9" y="287.7"/><use href="#cube-other" x="-39.9" y="287.7"/><use href="#cube-other" x="-13.9" y="287.7"/><use href="#cube-other" x="12.1" y="287.7"/><use href="#cube-other" x="38.1" y="287.7"/><use href="#cube-other" x="64.1" y="287.7"/><use href="#cube-other" x="90.1" y="287.7"/><use href="#cube-other" x="116.1" y="287.7"/><use href="#cube-other" x="-130.9" y="262.5"/><use href="#cube-other" x="-104.9" y="262.5"/><use href="#cube-other" x="-78.9" y="262.5"/><use href="#cube-other" x="-52.9" y="262.5"/><use href="#cube-other" x="-26.9" y="262.5"/><use href="#cube-other" x="-0.9" y="262.5"/><use href="#cube-other" x="25.1" y="262.5"/><use href="#cube-other" x="51.1" y="262.5"/><use href="#cube-other" x="77.1" y="262.5"/><use href="#cube-other" x="103.1" y="262.5"/><use href="#cube-other" x="-117.9" y="237.3"/><use href="#cube-other" x="-91.9" y="237.3"/><use href="#cube-other" x="-65.9" y="237.3"/><use href="#cube-other" x="-39.9" y="237.3"/><use href="#cube-other" x="-13.9" y="237.3"/><use href="#cube-other" x="12.1" y="237.3"/><use href="#cube-other" x="38.1" y="237.3"/><use href="#cube-other" x="64.1" y="237.3"/><use href="#cube-other" x="90.1" y="237.3"/><use href="#cube-other" x="-104.9" y="212.1"/><use href="#cube-other" x="-78.9" y="212.1"/><use href="#cube-other" x="-52.9" y="212.1"/><use href="#cube-other" x="-26.9" y="212.1"/><use href="#cube-other" x="-0.9" y="212.1"/><use href="#cube-other" x="25.1" y="212.1"/><use href="#cube-other" x="51.1" y="212.1"/><use href="#cube-other" x="77.1" y="212.1"/><use href="#cube-other" x="-78.9" y="186.9"/><use href="#cube-other" x="-52.9" y="186.9"/><use href="#cube-other" x="-26.9" y="186.9"/><use href="#cube-other" x="-0.9" y="186.9" class="maybe"/><use href="#cube-other" x="25.1" y="186.9" class="maybe"/><use href="#cube-other" x="51.1" y="186.9" class="maybe"/><use href="#cube-other" x="-65.9" y="161.7" class="maybe"/><use href="#cube-other" x="-39.9" y="161.7" class="maybe"/><use href="#cube-other" x="-13.9" y="161.7" class="maybe"/><use href="#cube-other" x="12.1" y="161.7" class="maybe"/><use href="#cube-other" x="38.1" y="161.7" class="maybe"/><use href="#cube-other" x="-52.9" y="136.5" class="maybe"/><use href="#cube-other" x="-26.9" y="136.5" class="maybe"/><use href="#cube-other" x="-0.9" y="136.5" class="maybe"/><use href="#cube-other" x="25.1" y="136.5" class="maybe"/><use href="#cube-other" x="-13.9" y="111.3" class="maybe"/></g></g>
       </svg>
     </div>
-    <dl class="facts" id="facts">
-      <div><dt data-to="450000">450,000</dt><dd>blocking rules fit in that memory</dd></div>
-      <div><dt data-to="1.0">About 1 s</dt><dd>from start to blocking, in our test</dd></div>
-      <div><dt data-to="3.5">3.5 MB</dt><dd>is the whole program, in one file</dd></div>
-      <div><dt>Once an hour</dt><dd>it saves statistics, which spares the SD card</dd></div>
-    </dl>
+    <ul class="facts" id="facts">
+      <li><b data-to="450000">450,000</b> blocking rules fit in that memory</li>
+      <li><b data-to="1.0">About 1 s</b> from start to blocking, in our test</li>
+      <li><b data-to="3.5">3.5 MB</b> is the whole program, in one file</li>
+      <li><b>Once an hour</b> it saves statistics, which spares the SD card</li>
+    </ul>
     <p class="fine">picoguard: measured on x86_64 with three of its four default lists and a full cache of 10,000 answers. The file size is for 32-bit ARM. AdGuard Home: seen in one home with its default list, not a controlled test. <a href="https://github.com/risan/picoguard/blob/main/docs/benchmarks.md">Read the benchmarks</a></p>
   </section>
 
   <section class="stops" id="stops">
-    <h2>Who gets stopped at the gate</h2>
+    <h2>Ads, trackers and malware stop at the gate</h2>
     <p class="intro">Four blocklists work from the first minute. picoguard keeps them up to date, and you can add more. <span class="hint">Go on, hit one. The hammer only squeaks.</span></p>
     <ul class="lineup" id="lineup">
       <li class="bad">
@@ -348,6 +351,7 @@
     <h2>picoguard, AdGuard Home or Pi-hole?</h2>
     <p class="intro">All three are good and free. picoguard is the small one that does one job.</p>
     <table>
+      <caption class="hidden">picoguard, AdGuard Home and Pi-hole compared</caption>
       <colgroup><col class="c0"><col class="c1"><col><col></colgroup>
       <thead><tr><td></td><th scope="col">picoguard</th><th scope="col">AdGuard Home</th><th scope="col">Pi-hole</th></tr></thead>
       <tbody>
@@ -364,7 +368,7 @@
   </section>
 
   <section class="install" id="install">
-    <h2>On duty in three steps</h2>
+    <h2>Install it in three steps</h2>
     <ol>
       <li>
         <h3>Run one command</h3>
@@ -404,15 +408,15 @@ docker compose run --rm --build picoguard --hash-password</code><button type="bu
       <span class="cast"><img src="/cast-spy.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></span>
     </div>
     <div>
-      <details open><summary>What hardware do I need?</summary><p>Any Linux device that stays on, with an x86_64, ARM64 or ARMv7 processor and 256 MB of memory. A Raspberry Pi 2 or newer, an Orange Pi Zero, an old TV box with Armbian, a Proxmox container or a home server all work. The Raspberry Pi 1 and the first Zero do not.</p></details>
-      <details><summary>Will it break websites?</summary><p>Now and then. The default lists are chosen to avoid it, but no list is perfect. Find the name in the query log and press Allow, or pause blocking for a few minutes to check.</p></details>
-      <details><summary>Can a device get around it?</summary><p>Yes. Some TVs, streaming sticks and browsers use a DNS server of their own. The install guide shows how your router can catch most of them.</p></details>
-      <details><summary>Do you see my browsing data?</summary><p>No. picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. Statistics, with the most asked names and the busiest devices, are saved on the device. You can turn that off.</p></details>
-      <details><summary>Who answers the names that are not blocked?</summary><p>The DNS servers you choose. The default ones are Cloudflare and Quad9, asked over an encrypted connection. They see those names, as any DNS server would.</p></details>
-      <details><summary>Will it wear out my SD card?</summary><p>It writes very little. A blocklist is saved only when it changed, and statistics about once an hour and when picoguard stops.</p></details>
-      <details><summary>What happens when the device is off?</summary><p>Names stop resolving, so websites do not load. For a backup, run a second picoguard on another device and give your router both addresses.</p></details>
-      <details><summary>How do updates work?</summary><p>If you used the Linux or Proxmox installer, sign in to the status page and press Update. The new version is checked first, and the old one comes back if the new one does not answer. With Docker, you build the image again.</p></details>
-      <details><summary>Is it really free?</summary><p>Yes. It is open source under the MIT or Apache 2.0 license. There is no paid version and no account.</p></details>
+      <details open><summary><h3>What hardware do I need?</h3></summary><p>Any Linux device that stays on, with an x86_64, ARM64 or ARMv7 processor and 256 MB of memory. A Raspberry Pi 2 or newer, an Orange Pi Zero, an old TV box with Armbian, a Proxmox container or a home server all work. The Raspberry Pi 1 and the first Zero do not.</p></details>
+      <details><summary><h3>Will it break websites?</h3></summary><p>Now and then. The default lists are chosen to avoid it, but no list is perfect. Find the name in the query log and press Allow, or pause blocking for a few minutes to check.</p></details>
+      <details><summary><h3>Can a device get around it?</h3></summary><p>Yes. Some TVs, streaming sticks and browsers use a DNS server of their own. The install guide shows how your router can catch most of them.</p></details>
+      <details><summary><h3>Do you see my browsing data?</h3></summary><p>No. picoguard runs in your home and reports nothing to us. The query log stays in memory and is gone after a restart. Statistics, with the most asked names and the busiest devices, are saved on the device. You can turn that off.</p></details>
+      <details><summary><h3>Who answers the names that are not blocked?</h3></summary><p>The DNS servers you choose. The default ones are Cloudflare and Quad9, asked over an encrypted connection. They see those names, as any DNS server would.</p></details>
+      <details><summary><h3>Will it wear out my SD card?</h3></summary><p>It writes very little. A blocklist is saved only when it changed, and statistics about once an hour and when picoguard stops.</p></details>
+      <details><summary><h3>What happens when the device is off?</h3></summary><p>Names stop resolving, so websites do not load. For a backup, run a second picoguard on another device and give your router both addresses.</p></details>
+      <details><summary><h3>How do updates work?</h3></summary><p>If you used the Linux or Proxmox installer, sign in to the status page and press Update. The new version is checked first, and the old one comes back if the new one does not answer. With Docker, you build the image again.</p></details>
+      <details><summary><h3>Is it really free?</h3></summary><p>Yes. It is open source under the MIT or Apache 2.0 license. There is no paid version and no account.</p></details>
     </div>
   </section>
 </main>
@@ -444,7 +448,6 @@ docker compose run --rm --build picoguard --hash-password</code><button type="bu
 </footer>
 
 <script src="/site.js" defer></script>
-
-<script src="/guard.js" defer></script>
+<script src="/guard.js" defer fetchpriority="low"></script>
 </body>
 </html>

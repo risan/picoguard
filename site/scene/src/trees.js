@@ -161,7 +161,10 @@ export function maples(parent, near, far) {
 
   near.forEach(([x, z, high, warm], i) => {
     const { trunk, crown } = trees[i % 2];
-    const shape = crown.shape.clone();
+    // Only the colors are its own.
+    const shape = new T.BufferGeometry();
+    Object.entries(crown.shape.attributes).forEach(([name, list]) => shape.setAttribute(name, list));
+    shape.setIndex(crown.shape.index);
     shape.setAttribute("color", colors(crown.twigs, crown.middle, warm, i + 1));
     [new T.Mesh(trunk, bark), new T.Mesh(shape, own)].forEach((mesh, leaves) => {
       mesh.position.set(x, -.050, z);

@@ -7,6 +7,8 @@ Plain HTML, CSS and JavaScript in `public/`. To look at it, use any static file 
 - `guard.js`: the 3D scene with Pico. It is built from `scene/` and contains
   [three.js](https://threejs.org/). Every tracker name in it must be on a default list, because the
   page says so.
+- `style.css`: the sizes for text and the distances between parts are listed at the top. Use only those.
+- `og.jpg`: the picture that chat apps and social networks show with a link.
 - `scene.webp`: the still picture for visitors without scripts or without WebGL.
 - `cast-*.webp`: strips of frames of the same characters, made from the 3D models.
 - `device-*.webp`, `block-*.webp`, `scale-*.webp`, `feather.webp`: the devices of the scene, and the scale that
