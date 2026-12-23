@@ -157,6 +157,16 @@
     return tags.every((tag) => !tag.live || Math.abs(tag.body.position.x - x) > (place.small ? 150 : 210));
   }
 
+  // Whether a name walks right behind another one, or in the same place.
+  function isTooClose(tag) {
+    return tags.some((other, i) => {
+      const gap = other.body.position.x - tag.body.position.x;
+      const isAhead = gap > 0 || (gap === 0 && i < tags.indexOf(tag));
+
+      return other !== tag && other.live && isAhead && gap < (other.width + tag.width) / 2 + 12;
+    });
+  }
+
   function addRandom(device, share = wild() ? .62 : .58) {
     if (Math.random() > share) {
       addName(device, pick(GOOD[device]), false);
@@ -315,8 +325,9 @@
       // Alive: stay upright, keep running, and hop now and then.
       Body.setAngle(body, Math.atan2(Math.sin(body.angle), Math.cos(body.angle)) * .86);
       Body.setAngularVelocity(body, 0);
-      // Calm names all walk at one speed, without friction, so that nobody catches up.
-      const pace = wild() ? tag.pace : 1.300 * place.size;
+      // Calm names all walk at one speed, without friction, so that nobody catches up. After a
+      // wave, the one behind walks slower until there is room.
+      const pace = wild() ? tag.pace : (isTooClose(tag) ? .3 : 1.300) * place.size;
       body.friction = wild() ? .08 : 0;
       const velocity = { x: body.velocity.x + (pace - body.velocity.x) * .12, y: Math.max(body.velocity.y, -9) };
 
