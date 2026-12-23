@@ -730,6 +730,13 @@ import { makeView } from "./view.js";
     $("rest").title = name;
   }
 
+  // site.js ends its own animations, also when the class "halt" was already there.
+  function rest() {
+    if (paused) {
+      document.dispatchEvent(new Event("rest"));
+    }
+  }
+
   function say(text) {
     $("says").textContent = text;
     saysWide = $("says").offsetWidth;
@@ -752,6 +759,7 @@ import { makeView } from "./view.js";
       chosen = true;
       encore = false;
       update();
+      rest();
     });
     $("poke").addEventListener("click", () => {
       encore = paused;
@@ -831,6 +839,7 @@ import { makeView } from "./view.js";
       paused ||= calm.matches;
       encore = false;
       update();
+      rest();
     });
     addEventListener("resize", () => {
       if (place.width !== scene.clientWidth) {

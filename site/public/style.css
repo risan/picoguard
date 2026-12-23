@@ -231,7 +231,8 @@ h1 { max-width: 12em; }
 /* The mouse pointer is the toy hammer. */
 .aimed, .aimed button { cursor: none; }
 .hammer { position: absolute; z-index: 5; left: 0; top: 0; width: 150px; height: 150px; margin: -34px 0 0 -24px; pointer-events: none; opacity: 0; transition: opacity .12s; }
-.hammer.on { opacity: 1; }
+/* `aim` follows the mouse, and `on` is a strike without a mouse. The end of one must not hide the other. */
+.hammer.aim, .hammer.on { opacity: 1; }
 .hammer.flip { margin-left: -126px; }
 .hammer.flip img { scale: -1 1; }
 .hammer img { width: 100%; height: auto; transform-origin: 50% 92%; transform: rotate(16deg); transition: transform .16s cubic-bezier(.3, 1.500, .6, 1); }

@@ -88,6 +88,8 @@ const moves = (part) => (plays() || asked.has(part)) && !document.hidden && show
 const rests = (part) => !plays() && !asked.has(part);
 const waiting = new Map();
 const changes = [];
+// When the browser showed or hid this tab for the last time.
+let resumed = 0;
 
 const until = (ready) => new Promise((done) => {
   ready() ? done() : waiting.set(done, ready);
@@ -127,8 +129,8 @@ async function run(part, step) {
     }
 
     const now = await picture();
-    // A longer gap is time in which the browser showed another tab.
-    time += Math.min(100, now - last);
+    // The browser gives no pictures while it shows another tab or the computer sleeps. That time does not count.
+    time += Math.max(0, Math.min(100, now - Math.max(last, resumed)));
     last = now;
 
     if (moves(part) && step(time)) {
@@ -146,7 +148,15 @@ new MutationObserver(() => {
   halted = root.contains("halt");
   refresh();
 }).observe(document.documentElement, { attributeFilter: ["class"] });
-document.addEventListener("visibilitychange", refresh);
+// The class is already there when somebody pauses a wave that they started during a pause.
+document.addEventListener("rest", () => {
+  asked.clear();
+  refresh();
+});
+document.addEventListener("visibilitychange", () => {
+  resumed = performance.now();
+  refresh();
+});
 
 function start(id, play) {
   const part = document.getElementById(id);
@@ -432,7 +442,6 @@ start("lineup", (part) => {
     button.append(...still.children);
     still.replaceWith(button);
     const free = one.classList.contains("free");
-    const show = () => hammer.classList.add("on");
     const ghost = document.createElement("span");
     ghost.className = "ghost";
     ghost.innerHTML = '<img src="/cast-ghost.webp" width="120" height="130" alt="">';
@@ -448,23 +457,23 @@ start("lineup", (part) => {
     // The place where the creature stands. The creature itself changes its shape, so it cannot tell where the mouse is.
     one.addEventListener("pointermove", ({ pointerType, clientX, clientY }) => {
       // The mouse pointer goes away only when there is a hammer to take its place.
-      const near = pointerType === "mouse" && hammer.firstChild.naturalWidth > 0 && clientY < one.getBoundingClientRect().top + button.offsetHeight;
+      const near = pointerType === "mouse" && hammer.firstChild.complete && hammer.firstChild.naturalWidth > 0 && clientY < one.getBoundingClientRect().top + button.offsetHeight;
       hold(clientX, clientY);
-      near ? show() : hammer.classList.remove("on");
+      hammer.classList.toggle("aim", near);
       one.classList.toggle("aimed", near);
     });
     one.addEventListener("pointerleave", () => {
-      hammer.classList.remove("on");
+      hammer.classList.remove("aim");
       one.classList.remove("aimed");
     });
     button.addEventListener("click", async ({ detail, clientX, clientY }) => {
       const box = button.getBoundingClientRect();
-      const mouse = hammer.classList.contains("on");
+      const mouse = hammer.classList.contains("aim");
 
       // A finger and the keyboard have no pointer, so the hammer comes for a moment.
       if (!mouse) {
         hold(detail ? clientX : box.left + box.width / 2, detail ? clientY : box.top + box.height / 2);
-        show();
+        hammer.classList.add("on");
       }
 
       hammer.classList.add("down");
