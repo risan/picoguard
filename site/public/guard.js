@@ -55,6 +55,8 @@
   let waiting = [];
   // Calm by default. A wave that the visitor asks for makes it wild until this moment.
   let wildUntil = 0;
+  // For how long everything has been lying still.
+  let quiet = 0;
   const counts = { out: 0, in: 0 };
   const pico = { x: 0, vx: 0, y: 0, vy: 0, dir: 1, swing: 0, rest: 0, spin: false, stride: 0, salute: 0, hat: 0, hatV: 0, hatY: 0, hatYV: 0 };
 
@@ -88,7 +90,6 @@
       exit: gate.left + gate.width * .5,
       least: width * (small ? .3 : .24),
       most: gate.left - (small ? 26 : 50),
-      full: small ? 4 : 6,
       limit: small ? 22 : 52,
     };
 
@@ -135,10 +136,10 @@
       chamfer: { radius: 7 }, restitution: .35, friction: .08, frictionAir: .008, density: .001,
       collisionFilter: { category: LIVE, mask: WALL | BRIDGE },
     });
-    Body.setVelocity(body, wild() ? { x: between(2, 7) * place.size, y: between(-9, -4) * place.size } : { x: 2 * place.size, y: -4 * place.size });
+    Body.setVelocity(body, wild() ? { x: between(2, 7) * place.size, y: between(-9, -4) * place.size } : { x: 1.300 * place.size, y: -4 * place.size });
     Composite.add(world, body);
 
-    const tag = { element, body, width, height, bad, fake, live: true, pace: (wild() ? between(1.9, 3.7) : between(2, 2.3)) * place.size, hop: clock + between(10, 40) };
+    const tag = { element, body, width, height, bad, fake, live: true, pace: between(1.9, 3.7) * place.size, hop: clock + between(10, 40) };
     element.style.width = `${width}px`;
     tag.lift = height * .28;
     element.tag = tag;
@@ -148,7 +149,15 @@
     requestAnimationFrame(() => $(`dev-${device}`).classList.toggle("ring", Boolean(frame)));
   }
 
-  function addRandom(device = pick(["laptop", "tv", "phone"]), share = .58) {
+  // Calm names keep their distance, so that each one can be read.
+  function hasRoom(device) {
+    const from = box($(`dev-${device}`));
+    const x = from.left + from.width * .6;
+
+    return tags.every((tag) => !tag.live || Math.abs(tag.body.position.x - x) > (place.small ? 150 : 210));
+  }
+
+  function addRandom(device, share = wild() ? .62 : .58) {
     if (Math.random() > share) {
       addName(device, pick(GOOD[device]), false);
     } else if (device === "laptop" && Math.random() < .16) {
@@ -306,13 +315,16 @@
       // Alive: stay upright, keep running, and hop now and then.
       Body.setAngle(body, Math.atan2(Math.sin(body.angle), Math.cos(body.angle)) * .86);
       Body.setAngularVelocity(body, 0);
-      const velocity = { x: body.velocity.x + (tag.pace - body.velocity.x) * .12, y: Math.max(body.velocity.y, -9) };
+      // Calm names all walk at one speed, without friction, so that nobody catches up.
+      const pace = wild() ? tag.pace : 1.300 * place.size;
+      body.friction = wild() ? .08 : 0;
+      const velocity = { x: body.velocity.x + (pace - body.velocity.x) * .12, y: Math.max(body.velocity.y, -9) };
 
       if (clock > tag.hop && Math.abs(velocity.y) < 1.200) {
         const stuck = x - (tag.last ?? -99) < 24;
         tag.last = x;
         velocity.y = -between(2.500, stuck ? 9 : 5) * Math.sqrt(place.size);
-        tag.hop = clock + (wild() || stuck ? between(16, 46) : between(70, 160));
+        tag.hop = clock + (wild() ? between(16, 46) : between(70, 160));
       }
 
       Body.setVelocity(body, velocity);
@@ -325,7 +337,8 @@
         }
       }
 
-      if (!tag.bad && x > place.exit - tag.width * .2) {
+      // A wide name cannot come closer to the edge than half its width.
+      if (!tag.bad && x > Math.min(place.exit - tag.width * .2, place.width - tag.width / 2 - 8)) {
         tag.element.className = "tag in";
         count("in");
         leave(tag, { transform: `translate(${place.exit - tag.width / 2 + 20}px, ${y - 40}px) scale(.1)`, opacity: 0 });
@@ -458,18 +471,18 @@
       addRandom(device, share);
     }
 
-    if (encore) {
-      // One wave on request, while the animation is paused. It rests again when every name lies
-      // still and nothing else is left in the crowd: no shout, and no name on its way out.
-      const resting = tags.every((tag) => !tag.live && clock > tag.down) && crowd.childElementCount === tags.length;
+    if (!encore && clock >= nextName) {
+      const device = pick(["laptop", "tv", "phone"]);
 
-      if (resting && !waiting.length && !trapUntil && !pico.talk && !pico.y) {
-        encore = false;
-        update();
+      if (wild()) {
+        addRandom(device);
+        nextName = clock + (place.small ? between(60, 120) : between(24, 66));
+      } else if (hasRoom(device)) {
+        addRandom(device);
+        nextName = clock + (place.small ? between(170, 240) : between(110, 170));
+      } else {
+        nextName = clock + 15;
       }
-    } else if (clock >= nextName) {
-      addRandom();
-      nextName = clock + (place.small ? between(170, 240) : between(120, 180));
     }
 
     if (trapUntil && clock > trapUntil) {
@@ -481,7 +494,9 @@
 
     const lying = tags.filter((tag) => !tag.live && clock > tag.down && tag.body.position.y < place.floor).length;
 
-    if (!trapUntil && lying >= place.full) {
+    const full = wild() ? (place.small ? 6 : 12) : (place.small ? 4 : 6);
+
+    if (!trapUntil && lying >= full) {
       openTrap();
     } else if (trapUntil && (trapUntil - clock) % 40 === 0) {
       sweep();
@@ -490,6 +505,25 @@
     moveNames();
     movePico();
     Engine.update(engine, STEP);
+
+    if (encore) {
+      endEncore();
+    }
+  }
+
+  // One wave on request, while the animation is paused. It rests again when every name has been
+  // lying still for a moment and nothing else is left in the crowd: no shout, no name on its way out.
+  function endEncore() {
+    const still = tags.every((tag) => !tag.live && clock > tag.down && tag.body.speed < .6)
+      && crowd.childElementCount === tags.length && !waiting.length && !trapUntil && !pico.talk && !pico.y;
+    quiet = still ? quiet + 1 : 0;
+
+    if (quiet > 15) {
+      quiet = 0;
+      wildUntil = 0;
+      encore = false;
+      update();
+    }
   }
 
   function draw() {
@@ -538,7 +572,6 @@
       crowd.replaceChildren();
       measure();
       say("I'm Pico. I'm on duty.");
-      addWave(encore ? [] : ["laptop", "tv", "phone"], .75, 55);
     }
 
     if (run && !frame) {
