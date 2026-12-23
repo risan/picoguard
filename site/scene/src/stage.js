@@ -1,7 +1,7 @@
 import * as T from "three";
 import { DISPLAY, group, panel, picture, sculpt, star } from "./kit.js";
 import { AUTUMN, mapleLeaf, maples } from "./trees.js";
-import { computer as computerScreen, phone as phoneScreens, television } from "./screens.js";
+import { computer as computerScreen, phone as phoneScreen, television } from "./screens.js";
 
 const PI = Math.PI;
 const RED = "#dc2640";
@@ -398,8 +398,9 @@ export function makeComputer(root, x = 0, y = 0, z = 0) {
 export function makePhone(root, x = 0, y = 0, z = 0) {
   const phone = group(root, x, y, z);
   sculpt().box(.300, .560, .034, .016, "#2b2140", 0, 0, 0).done(phone);
-  const frames = phoneScreens();
-  return { phone, frames, screen: panel(phone, .270, .528, frames[0], { bright: true, z: .019 }) };
+  const app = phoneScreen();
+  panel(phone, .270, .528, app.texture, { bright: true, z: .019 });
+  return { phone, app };
 }
 
 function devices(root, B) {
@@ -464,14 +465,14 @@ function devices(root, B) {
   });
 
   // The phone lies flat on the desk.
-  const { phone, frames, screen } = makePhone(root, 3.760, .890, B + .760);
+  const { phone, app } = makePhone(root, 3.760, .890, B + .760);
   phone.rotation.set(-PI / 2, 0, .420);
 
   return {
     show(clock) {
       channel.show(clock);
       pages.show(clock);
-      screen.material.map = frames[Math.floor(clock / 110) % 2];
+      app.show(clock);
       fans.forEach(({ blades, light, shine }, i) => {
         blades.rotation.z = -clock * .090 - i;
         light.color.setHSL((clock * .0007 + i * .160) % 1, 1, .580);

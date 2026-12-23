@@ -425,15 +425,139 @@ export function computer() {
 
 // ---- Phone ----
 
-export const phone = () => [0, 1].map((frame) => picture(180, 380, (pen, w, h) => {
-  pen.fillStyle = fade(pen, h, "#7a5cff", "#ff7ab0");
+// ---- Phone: a feed that somebody scrolls, and short videos ----
+
+const POSTS = [["#ff9a4a", "#ffd45e", "#c93a5c"], ["#4aa9f0", "#c5ecff", "#2f8456"], ["#7a5cff", "#ff9ac0", "#3a1a6b"], ["#2fb8a8", "#fff1b8", "#1c6b72"], ["#ff5c7c", "#ffc9a0", "#7a2350"]];
+
+function feed(pen, w) {
+  pen.fillStyle = "#fffafc";
+  pen.fillRect(0, 0, w, 1000);
+  POSTS.forEach(([main, light, dark], i) => {
+    const y = 10 + i * 196;
+    dot(pen, 24, y + 14, 12, main);
+    round(pen, 44, y + 5, 66, 8, 4, "#3a2a50");
+    round(pen, 44, y + 18, 40, 6, 3, "#c9bcd4");
+    pen.save();
+    pen.beginPath();
+    pen.roundRect(10, y + 36, w - 20, 118, 12);
+    pen.clip();
+    const sky = pen.createLinearGradient(0, y + 36, 0, y + 154);
+    sky.addColorStop(0, main);
+    sky.addColorStop(1, light);
+    pen.fillStyle = sky;
+    pen.fillRect(10, y + 36, w - 20, 118);
+    dot(pen, 50 + i * 22, y + 72, 15, "#fff6d8");
+    dot(pen, 50, y + 176, 78, dark, 50);
+    dot(pen, 140, y + 184, 74, dark, 66);
+    pen.restore();
+    heart(pen, 22, y + 168, .900, i % 2 ? "#c9bcd4" : "#ff3f62");
+    round(pen, 40, y + 164, 70, 7, 3, "#c9bcd4");
+  });
+}
+
+function heart(pen, x, y, size, color) {
+  pen.fillStyle = color;
+  pen.beginPath();
+  pen.moveTo(x, y + 8 * size);
+  pen.bezierCurveTo(x - 14 * size, y - 2 * size, x - 6 * size, y - 11 * size, x, y - 4 * size);
+  pen.bezierCurveTo(x + 6 * size, y - 11 * size, x + 14 * size, y - 2 * size, x, y + 8 * size);
+  pen.fill();
+}
+
+// A ball that jumps, a fish, and a cup of tea: one short video after the other.
+function short(pen, w, h, kind, t) {
+  const [main, light, dark] = POSTS[(kind * 2 + 1) % 5];
+  pen.fillStyle = fade(pen, h, dark, main, light);
   pen.fillRect(0, 0, w, h);
-  round(pen, 58, 14, 64, 20, 10, "#0a0712");
-  round(pen, 14, 50, 152, 92, 18, "#ffffffee");
-  round(pen, 26, 62, 44, 44, 12, frame ? "#ff5c6c" : "#3fb6e8");
-  round(pen, 82, 66, 70, 10, 4, "#3a2a50");
-  round(pen, 82, 86, 52, 8, 4, "#b9adc8");
-  round(pen, 26, 118, 124, 8, 4, "#b9adc8");
-  ["#ffc93f", "#5fd08a", "#ff5c6c", "#3fb6e8", "#fff", "#ff9a4a", "#b57bee", "#2fd0c0", "#ffd0da"].forEach((color, i) => round(pen, 18 + (i % 3) * 52, 164 + Math.floor(i / 3) * 56, 40, 40, 11, color));
-  round(pen, 12, 334, 156, 34, 16, "#ffffff55");
-}));
+
+  if (kind % 2) {
+    const up = Math.abs(Math.sin(t * .070));
+    dot(pen, w / 2, 262, 40 - up * 16, "#0003", 9 - up * 3);
+    dot(pen, w / 2, 226 - up * 112, 32 + (1 - up) * 3, "#ffd45e", 32 - (1 - up) * 5);
+    dot(pen, w / 2 - 10, 216 - up * 112, 4, INK);
+    dot(pen, w / 2 + 10, 216 - up * 112, 4, INK);
+  } else {
+    const x = w / 2 + Math.sin(t * .030) * 34;
+    const y = 180 + Math.sin(t * .050) * 18;
+    const way = Math.cos(t * .030) > 0 ? 1 : -1;
+    pen.fillStyle = "#ff8a3c";
+    pen.beginPath();
+    pen.moveTo(x - way * 24, y);
+    pen.lineTo(x - way * 56, y - 20 + Math.sin(t * .200) * 6);
+    pen.lineTo(x - way * 56, y + 20 + Math.sin(t * .200) * 6);
+    pen.fill();
+    dot(pen, x, y, 34, "#ffab4a", 24);
+    dot(pen, x + way * 16, y - 5, 5, INK);
+
+    for (let i = 0; i < 6; i++) {
+      dot(pen, 20 + i * 29, h - (t * (.700 + i * .130) + i * 70) % h, 3 + i % 3, "#fff8");
+    }
+  }
+
+  // The buttons at the side, and a heart that goes up.
+  heart(pen, w - 20, 210, 1.100, "#fff");
+  dot(pen, w - 20, 246, 9, "#fff");
+  round(pen, w - 29, 266, 18, 13, 5, "#fff");
+  round(pen, 14, h - 46, 84, 8, 4, "#fff");
+  round(pen, 14, h - 32, 116, 6, 3, "#fffa");
+  round(pen, 0, h - 5, w * ((t % 330) / 330), 5, 0, "#ff3f62");
+  const rise = t % 110;
+
+  if (rise < 60) {
+    pen.globalAlpha = 1 - rise / 60;
+    heart(pen, w - 20 + Math.sin(rise * .150) * 7, 196 - rise * 1.400, 1.200, "#ff3f62");
+    pen.globalAlpha = 1;
+  }
+}
+
+export function phone() {
+  const [w, h] = [180, 380];
+  const texture = picture(w * 1.500, h * 1.500, () => {});
+  const pen = texture.image.getContext("2d");
+  const sheet = picture(w * 1.500, 1500, (own) => {
+    own.scale(1.500, 1.500);
+    feed(own, w);
+  }).image;
+  const soft = (part) => part * part * (3 - 2 * part);
+  let last = -9;
+  return { texture, show(clock) {
+    if (clock - last < 2 && clock >= last) {
+      return;
+    }
+
+    last = clock;
+    pen.setTransform(1.500, 0, 0, 1.500, 0, 0);
+    const since = clock % 1650;
+
+    if (since < 660) {
+      // The thumb moves the feed in jumps.
+      const step = Math.floor(since / 110);
+      const down = Math.min(620, (Math.max(0, step - 1) + (step ? soft(Math.min(1, (since % 110) / 30)) : 0)) * 124);
+      pen.drawImage(sheet, 0, down * 1.500, w * 1.500, 340 * 1.500, 0, 40, w, 340);
+      pen.fillStyle = "#fff";
+      pen.fillRect(0, 0, w, 40);
+      round(pen, 12, 340, w - 24, 30, 15, "#1d1230ee");
+      ["#ff5c7c", "#fff", "#fff", "#fff"].forEach((color, i) => dot(pen, 36 + i * 36, 355, 6, color));
+    } else {
+      const own = since - 660;
+      const kind = Math.floor(own / 330);
+      const move = soft(Math.min(1, (own % 330) / 26));
+      short(pen, w, h, kind, own % 330);
+
+      // The next video pushes the one before it away.
+      if (move < 1 && kind) {
+        pen.drawImage(texture.image, 0, 0, w * 1.500, h * 1.500, 0, (1 - move) * h, w, h);
+        pen.save();
+        pen.beginPath();
+        pen.rect(0, 0, w, (1 - move) * h);
+        pen.clip();
+        pen.translate(0, -move * h);
+        short(pen, w, h, kind - 1, 329);
+        pen.restore();
+      }
+    }
+
+    round(pen, 60, 12, 60, 18, 9, "#0a0712");
+    texture.needsUpdate = true;
+  } };
+}

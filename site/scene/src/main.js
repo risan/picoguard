@@ -1,5 +1,6 @@
 import * as T from "three";
 import { POSES, makeBits, makeCreature, makeFlat, makeGhost, makePico } from "./actors.js";
+import { runDevices } from "./devices.js";
 import { FLIGHT, GATE, ROOM, makeStage } from "./stage.js";
 import { makeView } from "./view.js";
 
@@ -668,7 +669,10 @@ import { makeView } from "./view.js";
     }
 
     document.documentElement.classList.toggle("halt", paused);
-    $("rest").textContent = !playing ? "Play" : "Pause";
+    $("rest").classList.toggle("off", !playing);
+    const name = playing ? "Pause the animation" : "Play the animation";
+    $("rest").setAttribute("aria-label", name);
+    $("rest").title = name;
   }
 
   function say(text) {
@@ -769,6 +773,7 @@ import { makeView } from "./view.js";
     measure();
     say("I'm Pico. I'm on duty.");
     listen();
+    runDevices();
     posePico();
     draw();
     update();

@@ -126,12 +126,23 @@ section > .intro { max-width: 62ch; margin-inline: auto; text-wrap: balance; }
 /* The ground below the scene holds the buttons, and at the end of the page it holds the links. */
 .ground, .links { color: #ffeedd; background: linear-gradient(#7a5236, #5d3a24 14px); }
 .ground { position: relative; z-index: 3; padding: 9px var(--gutter) 11px; }
-.trouble { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 7px; min-height: 34px; font-size: 14.500px; }
-.trouble span { margin-right: 8px; font-weight: 700; }
-.trouble button { min-height: 34px; padding: 0 12px; font-weight: 700; color: var(--ink); background: var(--butter); border: 0; border-radius: 7px; transition: transform .15s; }
-.trouble button:hover { transform: translateY(-2px); }
-.trouble button:active { transform: translateY(2px); }
-.trouble .quiet { color: #ffeedd; background: none; box-shadow: inset 0 0 0 2px #a27a5b; }
+.trouble { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 16px; min-height: 47px; font-size: 14.500px; }
+.trouble span { margin-right: 2px; font-weight: 700; }
+/* Round caps in dark sockets, like the buttons of a game controller. */
+.trouble button { --cap: #ffcf4d; --side: #b97a08; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 42px; margin-bottom: 5px; padding: 0 18px 0 14px; font-weight: 700; color: var(--ink); white-space: nowrap;
+  background: linear-gradient(#ffffff59, #fff0 46%, #00000014), var(--cap); border: 0; border-radius: 99px;
+  box-shadow: inset 0 2px 1px #ffffff8c, inset 0 -3px 4px #0000002e, 0 5px 0 var(--side), 0 5px 0 4px #361d10, 0 7px 0 4px #8a6045; transition: transform .1s, box-shadow .1s; }
+.trouble .blue { --cap: #1d62b4; --side: #0e3a72; }
+.trouble .red { --cap: #cf2038; --side: #7c0d1f; }
+.trouble .green { --cap: #167a49; --side: #0a4728; }
+.trouble .dark { --cap: #6a2a4d; --side: #380f25; }
+.trouble :is(.blue, .red, .green, .dark) { color: #fff; background: linear-gradient(#ffffff2e, #fff0 46%, #0000001f), var(--cap); }
+.trouble .only { width: 42px; padding: 0; }
+.trouble svg { flex: none; width: 21px; height: 21px; fill: currentcolor; }
+.trouble button:hover { filter: brightness(1.080); }
+.trouble button:active { transform: translateY(4px); box-shadow: inset 0 2px 3px #0000004d, 0 1px 0 var(--side), 0 1px 0 4px #361d10, 0 3px 0 4px #8a6045; }
+#rest use + use, #rest.off use { display: none; }
+#rest.off use + use { display: inline; }
 .ground :focus-visible { outline-color: #fff; }
 
 /* How it stops an ad: three devices ask, and every question goes through the same three steps. */
@@ -149,7 +160,7 @@ section > .intro { max-width: 62ch; margin-inline: auto; text-wrap: balance; }
 .who span { overflow: hidden; font: 500 17px/1.300 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 /* The device is larger than its card. */
 .who { padding-left: 6px; gap: 10px; }
-.who img { flex: none; width: 112px; height: 84px; margin-top: -18px; }
+.who :is(img, canvas) { flex: none; width: 132px; height: 88px; margin: -20px -9px 0 -6px; }
 .reply svg { flex: none; width: 27px; height: 27px; }
 .yes .reply svg { color: #fff; --tick: #157a48; }
 .reply b { font-size: 19px; font-weight: 800; }
@@ -175,21 +186,28 @@ section > .intro { max-width: 62ch; margin-inline: auto; text-wrap: balance; }
 /* Memory */
 .small { padding: 64px var(--gutter) 48px; background: var(--butter); }
 .small .intro { margin-top: 12px; }
-.weigh { position: relative; display: grid; grid-template-columns: 1fr 1fr; justify-items: center; max-width: 1040px; margin: 24px auto 0; }
+.weigh { position: relative; display: grid; grid-template-columns: 1fr 1fr; justify-items: center; max-width: 900px; margin: 24px auto 0; }
 .weigh p { position: relative; z-index: 1; display: grid; justify-items: center; text-align: center; }
 .weigh p > b { font-size: 20px; font-weight: 800; }
 .weigh span { font-size: 19px; }
 .weigh .d { font-size: 40px; line-height: 1.150; }
 .weigh small { font-size: 16px; font-weight: 700; transition: opacity .3s; }
 .weigh.busy small { opacity: 0; }
-.weigh svg { grid-column: 1 / 3; width: 100%; height: auto; margin-top: 30px; overflow: visible; }
-.weigh .maybe { opacity: .45; }
-.weigh g > g { transition: opacity .3s; }
-.weigh.empty g > g { opacity: 0; }
+.weigh .scale { grid-column: 1 / 3; width: 100%; height: auto; margin-top: 18px; overflow: visible; cursor: pointer; }
 .other .d { color: var(--deep-blue); }
 .ours .d { color: #b31b30; }
+.weigh .maybe { opacity: .45; }
+.weigh g > g, .weigh .feather { transition: opacity .3s; }
+.weigh.empty g > g, .weigh.empty .feather { opacity: 0; }
+.again { position: absolute; z-index: 1; left: 50%; top: 24px; display: grid; place-items: center; width: 44px; height: 44px; margin-left: -22px; padding: 0; color: var(--ink); background: #fff3; border: 2px solid; border-radius: 50%; transition: opacity .3s, transform .3s; }
+.again svg { width: 22px; height: 22px; fill: currentcolor; }
+.again:hover { transform: rotate(60deg); }
+.busy .again { opacity: 0; pointer-events: none; }
+.busy .scale { cursor: auto; }
 .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px 26px; margin: 28px 0 20px; text-align: center; }
 .facts dt { font: clamp(22px, 2vw, 28px)/1.1 var(--display); }
+.facts .pop { animation: pop .5s cubic-bezier(.3, 1.600, .5, 1); }
+@keyframes pop { from { transform: translateY(14px) scale(.7); } }
 .facts dd { max-width: 24ch; margin: 6px auto 0; line-height: 1.35; text-wrap: balance; }
 .small > .fine { max-width: 88ch; margin-inline: auto; text-align: center; }
 
@@ -212,17 +230,19 @@ section > .intro { max-width: 62ch; margin-inline: auto; text-wrap: balance; }
 .hammer.on { opacity: 1; }
 .hammer img { width: 100%; height: auto; transform-origin: 50% 92%; transform: rotate(16deg); transition: transform .16s cubic-bezier(.3, 1.500, .6, 1); }
 .hammer.down img { transform: rotate(-62deg); transition: transform .07s ease-in; }
-/* Nobody can hit an ad of YouTube, so two crossed arms come in place of the hammer. */
-.hammer img + img, .hammer.cross img { display: none; }
-.hammer.cross img + img { display: block; transform: none; }
-.hammer.cross { width: 132px; height: 132px; margin: -56px 0 0 -66px; }
-.hammer.cross.down img { transform: scale(1.250); }
+/* The glass over the ad of YouTube throws the hammer back. */
+.hammer.back img { animation: back .55s cubic-bezier(.2, .8, .3, 1); }
+@keyframes back { from { transform: rotate(-34deg); } 30% { transform: translate(34px, -46px) rotate(74deg); } 60% { transform: translate(8px, -8px) rotate(4deg); } }
+.tink { position: absolute; z-index: 4; left: 50%; top: 14px; padding: 9px 13px; font: 20px/1 var(--display); color: #fff; background: var(--deep-blue); border-radius: 12px; opacity: 0; pointer-events: none; transform: translateX(-50%) rotate(-7deg); }
+.boing .tink { animation: tink .9s cubic-bezier(.3, 1.600, .5, 1); }
+@keyframes tink { from { opacity: 0; transform: translateX(-50%) scale(.3); } 18%, 75% { opacity: 1; transform: translateX(-50%) rotate(-7deg); } to { opacity: 0; transform: translate(-50%, -16px) rotate(-7deg); } }
+/* In the last frame of its strip the ad laughs. */
 .boing .cast { animation: boing .6s; }
-@keyframes boing { 15% { transform: scale(1.120, .84); } 35% { transform: rotate(-9deg); } 55% { transform: rotate(9deg); } 75% { transform: rotate(-6deg); } }
+@keyframes boing { 12% { transform: rotate(-5deg); } 32% { transform: rotate(4deg); } 52% { transform: rotate(-2.500deg); } 74% { transform: rotate(1.500deg); } }
 .ghost { position: absolute; z-index: 3; left: 50%; top: 60px; width: 92px; margin-left: -46px; opacity: 0; pointer-events: none; }
 .ghost img { width: 100%; height: auto; filter: drop-shadow(0 0 1px #8b4a6c) drop-shadow(0 0 1px #8b4a6c); }
 .ghost::before { content: "0.0.0.0"; display: block; font: 500 15px/1.4 var(--mono); }
-.lineup .squashed img { animation: none; transform: translateX(-88.888%); }
+.lineup :is(.squashed, .boing) .cast img { animation: none; transform: translateX(-88.888%); }
 .lineup .cast { transform-origin: 50% 96%; }
 .squashed .cast { animation: squash .35s ease-out; }
 .squashed .ghost { animation: haunt 1.700s ease-out .3s; }
@@ -264,17 +284,17 @@ section > .intro { max-width: 62ch; margin-inline: auto; text-wrap: balance; }
 .tabbed #p-pause .piece { top: 60px; }
 .beam { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; max-width: none; overflow: visible; pointer-events: none; }
 .menu { position: relative; z-index: 3; display: grid; grid-template-columns: repeat(6, 1fr); gap: 0 6px; margin-top: 30px; }
-.menu button { position: relative; display: grid; justify-items: center; align-content: start; gap: 5px; padding: 15px 8px 12px; background: none; border: 0; border-top: 4px solid #f08ea6; }
+.menu button { position: relative; display: grid; justify-items: center; align-content: start; gap: 5px; padding: 26px 8px 12px; background: none; border: 0; }
 .menu svg { width: 28px; height: 28px; fill: none; stroke: currentcolor; stroke-width: 2.200; stroke-linecap: round; stroke-linejoin: round; }
 .menu b { font-size: 16.500px; font-weight: 800; line-height: 1.25; }
 .menu span { max-width: 21ch; font-size: 14.500px; line-height: 1.35; text-wrap: balance; }
-.menu button:hover { border-color: #b9486a; }
-.menu [aria-selected="true"], .menu [aria-selected="true"]:hover { border-color: var(--ink); }
+/* A bar like the loading bar of a video game. */
+.menu button::before { content: ""; position: absolute; inset: 0 4px auto; height: 12px; background: linear-gradient(var(--red), var(--red)) 0 0 / 0 100% no-repeat, #fff1f4; border: 2.500px solid var(--ink); border-radius: 99px; }
+.menu button:hover::before { background-color: var(--butter); }
+.menu [aria-selected="true"]::before { background-size: 100% 100%; }
 .menu [aria-selected="true"] :is(svg, b) { color: #a3152b; }
-.turning.menu [aria-selected="true"] { border-color: #f08ea6; }
-.menu button::after { content: ""; position: absolute; inset: -4px 0 auto; height: 4px; background: var(--ink); transform: scaleX(0); transform-origin: 0 50%; }
-.turning.menu [aria-selected="true"]::after { animation: turn 5s linear both; }
-@keyframes turn { to { transform: scaleX(1); } }
+.turning.menu [aria-selected="true"]::before { animation: turn 5s linear both; }
+@keyframes turn { from { background-size: 0 100%; } }
 
 /* Comparison */
 .compare { padding: 64px var(--gutter); }
@@ -425,7 +445,7 @@ footer { background: linear-gradient(var(--blush), #bfe5fc 30%, #8fd0fa); overfl
   .who, .reply { padding: 0 14px; }
   .reply { height: 44px; }
   .who { gap: 6px; padding-left: 2px; }
-  .who img { width: 88px; height: 66px; margin-top: -14px; }
+  .who :is(img, canvas) { width: 99px; height: 66px; margin: -14px -7px 0 -3px; }
   .who span { font-size: 16px; }
   .reply b { font-size: 17px; }
   .found { line-height: 40px; }
@@ -434,8 +454,10 @@ footer { background: linear-gradient(var(--blush), #bfe5fc 30%, #8fd0fa); overfl
   .weigh span { font-size: 16px; }
   .weigh p > b { font-size: 17px; }
   .weigh small { font-size: 14px; }
-  .weigh svg { margin-top: 26px; }
+  .weigh .scale { margin-top: 14px; }
+  .again { top: 14px; }
   .facts { grid-template-columns: 1fr 1fr; }
+  .facts dt { font-size: 20px; }
   .lineup { grid-template-columns: 1fr 1fr; }
   .lineup li { background-size: 100% 156px, 100% 5px; background-position: 0 0, 0 156px; }
   .lineup .cast { height: 175px; }
@@ -457,7 +479,7 @@ footer { background: linear-gradient(var(--blush), #bfe5fc 30%, #8fd0fa); overfl
   #p-apps { --w: 50; }
   #p-names { --w: 54; }
   .menu { grid-template-columns: 1fr 1fr; margin-top: 12px; }
-  .menu button { grid-template-columns: 22px 1fr; justify-items: start; align-items: center; gap: 0 9px; padding: 11px 4px; text-align: left; }
+  .menu button { grid-template-columns: 22px 1fr; justify-items: start; align-items: center; gap: 0 9px; padding: 22px 4px 11px; text-align: left; }
   .menu svg { width: 22px; height: 22px; }
   .menu b { font-size: 15.500px; }
   .menu span { display: none; }
@@ -487,7 +509,8 @@ footer { background: linear-gradient(var(--blush), #bfe5fc 30%, #8fd0fa); overfl
 /* Each script shows its own controls once they work. Until then the page is complete without them. */
 html:not(.tabbed) :is(.tabs, .copy, .hint), html:not(.playable) .play { visibility: hidden; }
 html:not(.tabbed) .cmd code { white-space: pre-wrap; overflow-wrap: anywhere; }
-html:not(.tabbed) :is(.menu, .beam) { display: none; }
+html:not(.tabbed) :is(.menu, .beam, .again) { display: none; }
+html:not(.tabbed) .scale { cursor: auto; }
 html:not(.tabbed) .views { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 26px; height: auto; margin-top: 28px; }
 html:not(.tabbed) .views [role=tabpanel] { position: static; }
 html:not(.tabbed) .piece { position: relative; left: 0; top: 0; width: calc(100% - 8px); transform: none; }
@@ -501,5 +524,5 @@ html:not(.tabbed) .term [role=tabpanel]::before { margin: 0 20px; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .spot, .map > img { transition: none; }
-  .seen.proof i, .score.up b, .score.up::after, .squashed .cast, .squashed .ghost, .boing .cast { animation: none; }
+  .seen.proof i, .score.up b, .score.up::after, .squashed .cast, .squashed .ghost, .boing .cast, .hammer.back img, .facts .pop { animation: none; }
 }

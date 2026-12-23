@@ -9,12 +9,12 @@ Plain HTML, CSS and JavaScript in `public/`. To look at it, use any static file 
   page says so.
 - `scene.webp`: the still picture for visitors without scripts or without WebGL.
 - `cast-*.webp`: strips of frames of the same characters, made from the 3D models.
-- `device-*.webp`, `block-*.webp`, `plank.webp`, `foot.webp`: the devices of the scene, and the scale that
-  compares the memory. They are made from 3D models too.
+- `device-*.webp`, `block-*.webp`, `scale-*.webp`, `feather.webp`: the devices of the scene, and the scale that
+  compares the memory. They are made from 3D models too. The devices also move: `scene/src/devices.js` draws them.
 - `leaves.webp`: the twigs of the maple trees. With `scene/src/trees.bin` it holds two trees of the game
   Waybound, which were grown with [ProcThreeTree](https://github.com/maxliebscher/ProcThreeTree). The start of
   `scene/src/trees.js` describes the file.
-- `cloud-*.webp`, `hammer.webp`, `hands.webp`: the clouds, and the mouse pointers of the line-up.
+- `cloud-*.webp`, `hammer.webp`: the clouds, and the mouse pointer of the line-up.
 - `grass.svg`: one tile of the grass in the footer.
 - `press-start-2p.woff2`: the font of the score. It is the original file, because its license reserves
   the name for unchanged copies.

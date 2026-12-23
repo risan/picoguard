@@ -1,12 +1,10 @@
 import * as T from "three";
 import { KINDS, TINT, makeCreature, makeFlat, hammer, makeGhost, makePico } from "./actors.js";
 import { DISPLAY, group, picture, sculpt, star } from "./kit.js";
-import { makeComputer, makePhone, makeTv } from "./stage.js";
-import { makeView } from "./view.js";
+import { DEVICES, SIZE, still } from "./devices.js";
+import { aimView, makeView, studio } from "./view.js";
 
 // Draws the same characters as strips of small pictures, for the rest of the page. See pictures.mjs.
-const TILT = .235;
-const DISTANCE = 17;
 const DARK = "#2a0f2b";
 const RED = "#dc2640";
 const PI = Math.PI;
@@ -24,14 +22,23 @@ KINDS.app = (p) => {
   p.cone(.082, .110, 4, RED, 0, .180, .094, PI, 0, 0, 1, 1, .250).ring(.080, .017, PI * .900, DARK, 0, .440, .094, 0, 0, PI * 1.050);
   return { y: .590, z: .090, apart: .130 };
 };
-KINDS.tube = (p, extra) => {
+// The ad of YouTube, sad or happy.
+const tube = (glad) => (p, extra) => {
   p.box(1.040, .720, .180, .060, DARK, 0, .360, 0).box(.920, .540, .190, .030, "#9fd2ff", 0, .400, .004).box(.920, .045, .200, 0, "#6d3f5e", 0, .080, .006).box(.560, .045, .206, 0, RED, -.180, .080, .008);
 
   for (const side of [-1, 1]) {
-    p.rod(.036, .036, .300, DARK, side * .620, .260, 0, 0, 0, side * .550).ball(.075, .080, .070, "#fff", side * .705, .130, .010);
+    const up = glad ? 1 : -1;
+    p.rod(.036, .036, .240, DARK, side * .590, .330 + up * .070, 0, 0, 0, side * -up * .650).ball(.072, .076, .070, "#fff", side * .670, .330 + up * .190, .010);
   }
 
-  p.ring(.062, .017, PI * .900, DARK, 0, .440, .100, 0, 0, .160).box(.480, .300, .080, .040, "#ffc93f", .110, .870, 0, 0, 0, -.120);
+  if (glad) {
+    // It laughs, because nothing can hit it.
+    p.cut(new T.Shape().moveTo(-.120, 0).absarc(0, 0, .120, PI, PI * 2), .012, DARK, 0, .420, .094).ball(.060, .045, .020, "#ff5c78", 0, .345, .104);
+  } else {
+    p.ring(.062, .017, PI * .900, DARK, 0, .400, .100, 0, 0, .160);
+  }
+
+  p.box(.480, .300, .080, .040, "#ffc93f", .110, .870, 0, 0, 0, -.120);
   extra.panels.push([.330, .170, picture(128, 66, (pen, w, h) => {
     pen.fillStyle = "#ffc93f";
     pen.fillRect(0, 0, w, h);
@@ -42,18 +49,15 @@ KINDS.tube = (p, extra) => {
   }), .110, .865, .044]);
   return { y: .570, z: .100, apart: .210 };
 };
+KINDS.tube = tube(false);
+KINDS.glad = tube(true);
 Object.assign(TINT, { app: "#2f6fc4", tube: "#2a0f2b" });
 
 // A row of frames, with two dots for every CSS pixel. `dots` is the number of CSS pixels in one unit of the 3D world.
 function strip(width, height, dots, ground, frames) {
   const own = document.createElement("canvas");
   const view = makeView(own);
-  const { camera } = view;
-  camera.fov = T.MathUtils.radToDeg(2 * Math.atan(height / (2 * dots * DISTANCE)));
-  camera.aspect = width / height;
-  camera.position.set(0, Math.sin(TILT) * DISTANCE, Math.cos(TILT) * DISTANCE);
-  camera.rotation.set(-TILT, 0, 0);
-  camera.setViewOffset(width, height, 0, ground - height / 2, width, height);
+  aimView(view, width, height, dots, ground);
   view.resize(width, height, dots, 2);
   const sheet = document.createElement("canvas");
   sheet.width = width * 2 * frames.length;
@@ -61,16 +65,7 @@ function strip(width, height, dots, ground, frames) {
   const pen = sheet.getContext("2d");
   frames.forEach((frame, i) => {
     const scene = new T.Scene();
-    const sun = new T.DirectionalLight("#fff0d4", 2.300);
-    sun.position.set(5, 9, 11);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -2, right: 2, top: 3, bottom: -1, near: 4, far: 24 });
-    sun.shadow.normalBias = .020;
-    sun.shadow.radius = 3;
-    const rim = new T.DirectionalLight("#9fcfff", .900);
-    rim.position.set(-6, 5, -6);
-    scene.add(new T.HemisphereLight("#f4f6ff", "#e0b8a8", 1.600), sun, rim, frame());
+    scene.add(...studio(2048, Math.max(3, height / dots * 1.200)), frame());
     view.draw(scene);
     pen.drawImage(own, i * width * 2, 0);
   });
@@ -104,21 +99,37 @@ function creature(kind, i) {
   return root;
 }
 
-// Two arms that make a large X: "no, not possible".
-function hands() {
+// A dome of glass stands over the ad of YouTube: everybody sees it, and nobody can reach it.
+function underGlass(inside) {
   const root = group();
+  root.scale.setScalar(.930);
+  root.position.y = .050;
+  inside.scale.setScalar(.840);
+  inside.position.y = .050;
+  inside.rotation.y = .120;
+  root.add(inside);
+  sculpt().feel(.500).rod(.790, .800, .080, "#7a4526", 0, .020, 0).rod(.770, .770, .040, "#ffc93f", 0, .070, 0).ball(.062, .062, .062, "#ffc93f", 0, 1.490, 0).rod(.030, .050, .060, "#ffc93f", 0, 1.430, 0).done(root);
+  const side = [[.745, .080], [.745, .700]];
 
-  for (const side of [-1, 1]) {
-    const arm = group(root, side * -.030, .520, side * .110);
-    arm.rotation.z = side * .720;
-    const p = sculpt().feel(.300).rod(.105, .130, .620, RED, 0, -.300, 0).rod(.135, .135, .090, "#ffc93f", 0, -.010, 0).rod(.150, .150, .110, "#fffdf8", 0, .080, 0);
-    // A glove with four fingers and a thumb.
-    p.ball(.165, .180, .095, "#fffdf8", 0, .270, 0);
-    [[-.115, .400, .230], [-.040, .440, .070], [.040, .440, -.070], [.115, .400, -.230]].forEach(([x, y, lean]) => p.add(new T.CapsuleGeometry(.047, .150, 8, 16), "#fffdf8", x, y, .010, 0, 0, lean));
-    p.add(new T.CapsuleGeometry(.050, .110, 8, 16), "#fffdf8", side * .185, .270, .020, 0, 0, side * -.900);
-    p.done(arm);
+  for (let i = 1; i <= 20; i++) {
+    side.push([Math.cos(i / 20 * PI / 2) * .745, .700 + Math.sin(i / 20 * PI / 2) * .720]);
   }
 
+  const glass = new T.Mesh(new T.LatheGeometry(side.map(([x, y]) => new T.Vector2(x, y)), 64), new T.ShaderMaterial({ transparent: true, depthWrite: false,
+    vertexShader: "varying vec3 way, eye; void main() { vec4 at = modelViewMatrix * vec4(position, 1.0); way = normalMatrix * normal; eye = -at.xyz; gl_Position = projectionMatrix * at; }",
+    fragmentShader: `
+      varying vec3 way, eye;
+      void main() {
+        vec3 side = normalize(way);
+        float rim = 1.0 - abs(dot(side, normalize(eye)));
+        // Two bright stripes, like a window that is mirrored in the glass.
+        float left = smoothstep(0.05, 0.0, abs(side.x + 0.66) - 0.07) * smoothstep(0.62, 0.40, side.y);
+        float small = smoothstep(0.03, 0.0, abs(side.x + 0.86) - 0.015) * smoothstep(0.50, 0.30, side.y);
+        float right = smoothstep(0.04, 0.0, abs(side.x - 0.80) - 0.03) * smoothstep(0.30, 0.10, side.y) * 0.6;
+        float shine = clamp(left + small + right, 0.0, 1.0);
+        gl_FragColor = vec4(mix(vec3(0.42, 0.66, 0.88), vec3(1.0), max(shine, smoothstep(0.7, 0.4, rim))), 0.10 + pow(rim, 2.2) * 0.80 + shine * 0.55);
+      }` }));
+  root.add(glass);
   return root;
 }
 
@@ -130,56 +141,92 @@ function block(color, light) {
   return root;
 }
 
-function plank() {
-  const root = group();
-  const p = sculpt().feel(.200, .350).box(10.600, .260, 1, .060, "#c98648", 0, 0, 0).feel(.450);
-  [-5.150, -.900, .900, 5.150].forEach((x) => p.box(.220, .290, 1.040, .030, "#ffc93f", x, 0, 0));
-  [-5.150, 5.150].forEach((x) => p.ball(.050, .050, .030, "#a86d14", x, 0, .530));
-  p.done(root);
-  return root;
-}
+const PLUM = "#7a2c52";
 
-// A small castle tower carries the plank.
-function foot() {
+// The foot is a small castle tower, and a post of stone carries the beam.
+function stand() {
   const root = group();
   const p = sculpt().feel(.050, .500);
 
-  for (let row = 0; row < 5; row++) {
-    const wide = .640 - row * .050;
+  for (let row = 0; row < 3; row++) {
+    const wide = 1.080 - row * .160;
 
-    for (let i = 0; i < 9; i++) {
-      const turn = (i + row % 2 * .500) / 9 * PI * 2;
-      p.box(wide * .690, .172, .200, .030, ["#cfc3d2", "#c2b4c8", "#d9cfdb"][(i + row) % 3], Math.sin(turn) * wide, .090 + row * .180, Math.cos(turn) * wide, 0, turn, 0);
+    for (let i = 0; i < 13; i++) {
+      const turn = (i + row % 2 * .500) / 13 * PI * 2;
+      p.box(wide * .480, .172, .200, .030, ["#cfc3d2", "#c2b4c8", "#d9cfdb"][(i + row) % 3], Math.sin(turn) * wide, .090 + row * .180, Math.cos(turn) * wide, 0, turn, 0);
     }
   }
 
-  p.rod(.420, .560, .880, "#a898ae", 0, .440, 0).feel(.500).rod(.200, .200, 1.100, "#ffc93f", 0, .960, 0, PI / 2).cut(star(.140), .030, RED, 0, .960, .550);
+  p.rod(.720, .980, .500, "#a898ae", 0, .250, 0).feel(.450);
+  p.spin([[0, .480], [.560, .480], [.560, .560], [.330, .660], [.200, .860], [.150, 1.100], [.130, 3.900], [.190, 4.020], [.190, 4.100], [0, 4.100]], PLUM);
+  [.900, 2.400, 3.880].forEach((y) => p.rod(.190, .190, .100, "#ffc93f", 0, y, 0));
   p.done(root);
   return root;
 }
 
-function device(make, clock) {
+// The beam turns around its middle, which is at the height of the ground of its picture.
+function beam() {
   const root = group();
-  root.rotation.y = -.340;
-  make(root, clock);
+  const p = sculpt().feel(.250, .300);
+
+  for (const side of [-1, 1]) {
+    p.add(new T.CylinderGeometry(.070, .150, 3.100, 26), "#c98648", side * 1.620, 0, 0, 0, 0, side * -PI / 2);
+  }
+
+  p.feel(.550);
+  [-1, 1].forEach((side) => p.rod(.100, .100, .120, "#ffc93f", side * 3.160, 0, 0, 0, 0, PI / 2).ball(.110, .110, .110, "#ffc93f", side * 3.300, 0, 0).rod(.135, .135, .090, "#ffc93f", side * .900, 0, 0, 0, 0, PI / 2));
+  p.rod(.300, .300, .340, "#ffc93f", 0, 0, 0, PI / 2).rod(.235, .235, .370, RED, 0, 0, 0, PI / 2).cut(star(.170), .030, "#ffe9a8", 0, 0, .186).ball(.090, .130, .090, "#ffc93f", 0, .390, 0);
+  p.done(root);
   return root;
 }
 
-const DEVICES = {
-  tv: [112, 84, 40, 8, (root) => {
-    makeTv(root, 0, .930).channel.show(1500);
-    sculpt().feel(.300).box(1.100, .050, .420, .020, "#2b2733", 0, .025, 0).box(.160, .260, .070, .010, "#2b2733", 0, .150, -.030).done(root);
-  }],
-  pc: [112, 84, 60, 8, (root) => {
-    makeComputer(root, -.260, 0, 0).pages.show(300);
-    const p = sculpt().feel(.500).box(.400, .860, .620, .030, "#2b2140", .760, .430, -.050).box(.330, .780, .012, 0, "#0d0a16", .760, .430, .264);
-    ["#ff5fb0", "#8f7bff", "#3fd0ff"].forEach((color, i) => p.ring(.092, .020, PI * 2, color, .760, .680 - i * .250, .276).ball(.070, .070, .010, color, .760, .680 - i * .250, .272).ball(.028, .028, .020, "#0a0712", .760, .680 - i * .250, .280));
-    p.done(root);
-  }],
-  phone: [112, 84, 126, 8, (root) => {
-    makePhone(root, 0, .290).phone.rotation.x = -.060;
-  }],
-};
+// A pan hangs from its ring on three chains. The ring is 3.3 above the plate.
+function pan() {
+  const root = group();
+  const p = sculpt().feel(.450).spin([[0, -.280], [.500, -.260], [1.300, -.150], [1.800, 0], [1.860, .020], [1.800, .030], [1.300, -.060], [0, -.060]], PLUM).ring(1.830, .040, PI * 2, "#ffc93f", 0, .015, 0, PI / 2).ball(.110, .090, .110, "#ffc93f", 0, -.310, 0);
+  const top = new T.Vector3(0, 3.200, 0);
+
+  for (const turn of [PI / 2, -PI / 2, PI]) {
+    const from = new T.Vector3(Math.sin(turn) * 1.830, .020, Math.cos(turn) * 1.830);
+    const way = top.clone().sub(from);
+    const links = Math.round(way.length() / .125);
+    const own = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), way.clone().normalize());
+
+    for (let i = 0; i < links; i++) {
+      const at = from.clone().addScaledVector(way, (i + .500) / links);
+      const { x, y, z } = new T.Euler().setFromQuaternion(own.clone().multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), i % 2 * PI / 2)));
+      p.add(new T.TorusGeometry(.042, .015, 8, 16), "#5b1f3e", at.x, at.y, at.z, x, y, z, 1, 1.700, 1);
+    }
+  }
+
+  p.ring(.085, .026, PI * 2, "#ffc93f", 0, 3.260, 0).done(root);
+  return root;
+}
+
+function feather() {
+  const root = group();
+  const p = sculpt().feel(.100);
+  // The quill is a soft curve, and thin barbs stand along it.
+  const curve = new T.QuadraticBezierCurve3(new T.Vector3(-.900, -.050, 0), new T.Vector3(0, -.180, 0), new T.Vector3(.860, .240, 0));
+  p.add(new T.TubeGeometry(curve, 30, .017, 8), PLUM);
+
+  for (let i = 0; i < 46; i++) {
+    const t = .200 + i / 45 * .800;
+    const at = curve.getPoint(t);
+    const way = curve.getTangent(t);
+    const lean = Math.atan2(way.y, way.x);
+    const long = .250 * Math.sin(Math.min(1, (t - .160) * 1.700) * PI * .500) * (t > .820 ? Math.sqrt((1.030 - t) / .210) : 1);
+
+    for (const side of [-1, 1]) {
+      const turn = lean + side * (.900 - t * .300);
+      const gap = i % 13 === 6 && side > 0 ? .550 : 1;
+      p.ball(long * gap / 2, .021, .010, ["#ffffff", "#e9d8f2", "#c9a9dc"][(i + (side > 0 ? 1 : 0)) % 3], at.x + Math.cos(turn) * long * gap / 2, at.y + Math.sin(turn) * long * gap / 2, side * .010 + i % 2 * .006, 0, 0, turn);
+    }
+  }
+
+  p.done(root);
+  return root;
+}
 
 // ---- Clouds: many soft balls that grow together, seen in the light of the sun ----
 
@@ -295,7 +342,12 @@ window.pictures = () => document.fonts.load(`40px ${DISPLAY}`).then(() => docume
   const steps = Array.from({ length: STEPS }, (_, i) => i);
 
   for (const kind of ["ad", "spy", "germ", "mask", "app", "tube"]) {
-    made[`cast-${kind}`] = strip(180, 190, 112, 22, [...steps.map((i) => () => creature(kind, i)), () => {
+    const glass = kind === "tube";
+    made[`cast-${kind}`] = strip(180, 190, 112, 22, [...steps.map((i) => () => glass ? underGlass(creature(kind, i)) : creature(kind, i)), () => {
+      if (glass) {
+        return underGlass(creature("glad", 1));
+      }
+
       const flat = makeFlat(kind);
       flat.scale.setScalar(.950);
       return flat;
@@ -317,14 +369,14 @@ window.pictures = () => document.fonts.load(`40px ${DISPLAY}`).then(() => docume
     root.add(tool);
     return root;
   }]);
-  // What the mouse shows on the ad that nobody can block.
-  made.hands = strip(200, 200, 176, 10, [hands]);
-  Object.entries(DEVICES).forEach(([name, [width, height, dots, ground, make]]) => {
-    made[`device-${name}`] = strip(width, height, dots, ground, [() => device(make)]);
+  Object.entries(DEVICES).forEach(([name, { dots }]) => {
+    made[`device-${name}`] = strip(...SIZE, dots, 8, [() => still(name)]);
   });
   made["block-ours"] = strip(64, 80, 60, 5, [() => block("#e0263f", "#ff5c70")]);
   made["block-other"] = strip(64, 80, 60, 5, [() => block("#2a78d2", "#5ba6f2")]);
-  made.plank = strip(1100, 60, 100, 30, [plank]);
-  made.foot = strip(160, 130, 100, 14, [foot]);
+  made["scale-stand"] = strip(260, 470, 100, 40, [stand]);
+  made["scale-beam"] = strip(720, 120, 100, 50, [beam]);
+  made["scale-pan"] = strip(400, 420, 100, 70, [pan]);
+  made.feather = strip(200, 100, 100, 46, [feather]);
   return made;
 });

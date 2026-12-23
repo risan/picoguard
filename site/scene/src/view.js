@@ -153,3 +153,29 @@ export function makeView(canvas) {
     },
   };
 }
+
+const LEAN = .235;
+const AWAY = 17;
+
+// For a picture of one thing: `dots` CSS pixels are one unit, and the ground is `ground` pixels above the lower edge.
+export function aimView({ camera }, width, height, dots, ground) {
+  camera.fov = T.MathUtils.radToDeg(2 * Math.atan(height / (2 * dots * AWAY)));
+  camera.aspect = width / height;
+  camera.position.set(0, Math.sin(LEAN) * AWAY, Math.cos(LEAN) * AWAY);
+  camera.rotation.set(-LEAN, 0, 0);
+  camera.setViewOffset(width, height, 0, ground - height / 2, width, height);
+}
+
+// The light for such a picture. `high` is the height of what is in it.
+export function studio(shadow = 2048, high = 3) {
+  const sun = new T.DirectionalLight("#fff0d4", 2.300);
+  sun.position.set(5, 9, 11);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(shadow, shadow);
+  Object.assign(sun.shadow.camera, { left: -high * .700, right: high * .700, top: high, bottom: -1, near: 2, far: 24 });
+  sun.shadow.normalBias = .020;
+  sun.shadow.radius = 3;
+  const rim = new T.DirectionalLight("#9fcfff", .900);
+  rim.position.set(-6, 5, -6);
+  return [new T.HemisphereLight("#f4f6ff", "#e0b8a8", 1.600), sun, rim];
+}

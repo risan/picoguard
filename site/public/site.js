@@ -140,38 +140,48 @@ start("calls", async (part) => {
   }
 });
 
-function count(number, total, time) {
+function count(number, total, time, write = (value) => Math.round(value).toLocaleString("en")) {
   const from = performance.now();
   return new Promise((done) => requestAnimationFrame(function step(now) {
     const part = Math.min(1, Math.max(0, now - from) / time);
-    number.textContent = Math.round(total * part).toLocaleString("en");
+    number.textContent = write(total * part);
     part < 1 ? requestAnimationFrame(step) : done();
   }));
 }
 
-// The blocks fall on both ends of a scale at the same speed. picoguard is ready long before AdGuard Home,
-// which then pulls its end down to the ground.
+// Blocks fall into both pans of a scale at the same speed. picoguard is ready long before AdGuard Home, whose
+// pan then goes down to the ground. At the end a feather lands on the side of picoguard. This plays only once,
+// and again after a click.
 start("weigh", async (part) => {
-  const [EACH, FALL, MOST] = [46, 420, 8.800];
+  const [EACH, FALL, MOST, ARM] = [40, 420, 12, 341];
+  const FEATHER = 5200;
   const arm = part.querySelector(".arm");
+  const pans = [...part.querySelectorAll(".pan")];
+  const feather = part.querySelector(".feather");
   const sides = ["ours", "other"].map((name) => {
     const number = part.querySelector(`p.${name} .d`);
-    const blocks = [...arm.querySelectorAll(`.${name} use`)];
-    // A block starts near the top edge of the picture, below the text.
-    const high = blocks.map((block) => Math.max(60, Number(block.getAttribute("y")) + 24));
-    return { number, text: number.textContent, blocks, high, sure: blocks.filter((one) => !one.matches(".maybe")).length };
+    const blocks = [...part.querySelectorAll(`.pan .${name} use`)];
+    return { number, text: number.textContent, blocks, high: blocks.map((block) => Number(block.getAttribute("y")) + 40), sure: blocks.filter((one) => !one.matches(".maybe")).length };
   });
   let angle = MOST;
-  const lean = (to) => {
+  // The beam turns, and the pans hang straight down from its ends. They swing a little when it moves fast.
+  const lean = (to, swing = 0) => {
     angle = to;
-    arm.setAttribute("transform", `rotate(${to.toFixed(3)} 560 330)`);
+    const turn = to * Math.PI / 180;
+    arm.setAttribute("transform", `rotate(${to.toFixed(3)} 560 90)`);
+    pans.forEach((pan, i) => {
+      const way = i ? ARM : -ARM;
+      pan.setAttribute("transform", `translate(${(560 + way * Math.cos(turn)).toFixed(2)} ${(90 + way * Math.sin(turn)).toFixed(2)}) rotate(${swing.toFixed(3)})`);
+    });
   };
 
   const fill = () => new Promise((done) => {
     const from = performance.now();
+    const full = sides[1].blocks.length * EACH + FALL + 700;
     let last = from;
-    let speed = 0;
+    let [speed, swing, push] = [0, 0, 0];
     let [hop, up] = [0, 0];
+    let landed = false;
 
     requestAnimationFrame(function step(now) {
       const time = Math.max(0, now - from);
@@ -194,25 +204,43 @@ start("weigh", async (part) => {
         return down;
       });
 
-      // The heavier end goes down. It hits the ground, and the few blocks on the other end jump.
+      // The feather glides from side to side. The pan feels it, but only a little.
+      const flight = Math.min(1, Math.max(0, (time - full) / FEATHER));
+
+      if (flight && !landed) {
+        const wide = (1 - flight) ** .700;
+        const at = Math.sin(flight * 15) * wide;
+        feather.style.opacity = "";
+        feather.setAttribute("transform", `translate(${(at * 105).toFixed(1)} ${(-330 * (1 - flight) - Math.abs(at) * 26).toFixed(1)}) rotate(${(-Math.cos(flight * 15) * 24 * wide).toFixed(1)} 0 300)`);
+
+        if (flight === 1) {
+          landed = true;
+          feather.removeAttribute("transform");
+          speed -= 26;
+        }
+      }
+
+      // The heavier side goes down. It hits the ground, and the few blocks on the other side jump.
       speed += (Math.min(1, (heavy - light) / 14) * MOST - angle) * 60 * pass - speed * 2.200 * pass;
       let next = angle + speed * pass;
 
       if (next > MOST) {
-        up = speed > 6 ? Math.min(210, speed * 9) : up;
+        up = speed > 9 && !landed ? Math.min(170, speed * 6) : up;
         speed *= -.250;
         next = MOST;
       }
 
-      lean(Math.max(-1, next));
-      up -= 900 * pass;
-      hop = Math.max(0, hop + up * pass);
+      push += (-speed * .090 - swing) * 40 * pass - push * 2.600 * pass;
+      swing += push * pass;
+      lean(next, swing);
 
-      if (hop) {
-        sides[0].blocks.forEach((block, i) => block.setAttribute("transform", `translate(0 ${(-hop * (1 + Math.floor(i / 4) * .350)).toFixed(1)})`));
+      if (hop || up > 0) {
+        up -= 900 * pass;
+        hop = Math.max(0, hop + up * pass);
+        sides[0].blocks.forEach((block) => block.setAttribute("transform", `translate(0 ${(-hop * (1 + (398 - block.getAttribute("y")) * .006)).toFixed(1)})`));
       }
 
-      if (time < sides[1].blocks.length * EACH + FALL + 1200) {
+      if (time < full + FEATHER + 2600) {
         requestAnimationFrame(step);
       } else {
         lean(MOST);
@@ -220,40 +248,93 @@ start("weigh", async (part) => {
       }
     });
   });
-  // Without its load the plank comes back to the middle.
+  const clear = () => {
+    part.classList.add("empty");
+    sides.forEach(({ blocks }) => blocks.forEach((block) => {
+      block.style.opacity = 0;
+      block.dataset.at = 0;
+    }));
+    feather.style.opacity = 0;
+  };
+  const complete = () => {
+    part.classList.remove("empty");
+    sides.forEach(({ blocks }) => blocks.forEach((block) => {
+      block.style.opacity = "";
+    }));
+    feather.style.opacity = "";
+    lean(MOST);
+  };
+  // Without its load the beam comes back to the middle.
   const empty = () => new Promise((done) => {
     const [from, start] = [performance.now(), angle];
+    part.classList.add("empty");
     requestAnimationFrame(function step(now) {
       const time = Math.max(0, now - from) / 700;
       lean(time < 1 ? start * (1 - time) ** 2 * Math.cos(time * 7) : 0);
       time < 1 ? requestAnimationFrame(step) : done();
     });
   });
-  await turn(part);
 
-  for (;;) {
-    part.classList.add("empty", "busy");
+  async function play() {
+    if (part.classList.contains("busy")) {
+      return;
+    }
+
+    part.classList.add("busy");
     await empty();
-    sides.forEach(({ blocks }) => blocks.forEach((block) => {
-      block.style.opacity = 0;
-      block.dataset.at = 0;
-    }));
+    clear();
     part.classList.remove("empty");
     await fill();
     sides.forEach(({ number, text }) => {
       number.textContent = text;
     });
     part.classList.remove("busy");
-    await wait(7000);
-    await turn(part);
   }
+
+  let used = false;
+  part.querySelectorAll(".again, .scale").forEach((one) => one.addEventListener("click", () => {
+    used = true;
+    play();
+  }));
+
+  // The scale waits without its load, but only when the animation will really play.
+  while (!used && !moves(part)) {
+    if (root.contains("playable") && !root.contains("halt")) {
+      clear();
+      lean(0);
+    } else {
+      complete();
+    }
+
+    await wait(300);
+  }
+
+  play();
 });
 
-// The visitor has the hammer. A bad one becomes flat, an app is your choice, and nobody can hit an ad of YouTube.
+// The numbers count up once. The second one really takes the time that it shows.
+start("facts", async (part) => {
+  const numbers = [...part.querySelectorAll("dt")];
+  await turn(part);
+  numbers.forEach(async (number, i) => {
+    const text = number.textContent;
+    const [, before, after] = text.match(/^(\D*)[\d.,]*(.*)$/);
+    await wait(i * 160);
+    number.classList.add("pop");
+
+    if (number.dataset.to) {
+      const total = Number(number.dataset.to);
+      await count(number, total, 1000, (value) => `${before}${total > 100 ? Math.round(value).toLocaleString("en") : value.toFixed(1)}${after}`);
+      number.textContent = text;
+    }
+  });
+});
+
+// The visitor has the hammer. A bad one becomes flat, and an app is your choice. The ad of YouTube stands under glass.
 start("lineup", (part) => {
   const hammer = document.createElement("span");
   hammer.className = "hammer";
-  hammer.innerHTML = '<img src="/hammer.webp" width="400" height="400" alt=""><img src="/hands.webp" width="400" height="400" alt="">';
+  hammer.innerHTML = '<img src="/hammer.webp" width="400" height="400" alt="">';
   part.append(hammer);
 
   const hold = (x, y) => {
@@ -272,21 +353,27 @@ start("lineup", (part) => {
     const free = one.classList.contains("free");
     one.classList.add(free ? "boing" : "squashed");
     tag.textContent = free ? "Sorry, no!" : one.classList.contains("choice") ? "Blocked by you" : "0.0.0.0";
-    await wait(free ? 1200 : 2300);
+    await wait(free ? 1700 : 2300);
     one.classList.remove("squashed", "boing", "busy");
     tag.textContent = before;
   }
 
   part.querySelectorAll("li").forEach((one) => {
     const button = one.querySelector("button");
-    const show = () => {
-      hammer.classList.add("on");
-      hammer.classList.toggle("cross", one.classList.contains("free"));
-    };
+    const free = one.classList.contains("free");
+    const show = () => hammer.classList.add("on");
     const ghost = document.createElement("span");
     ghost.className = "ghost";
     ghost.innerHTML = '<img src="/cast-ghost.webp" width="100" height="120" alt="">';
     one.append(ghost);
+
+    if (free) {
+      const tink = document.createElement("span");
+      tink.className = "tink";
+      tink.textContent = "TINK!";
+      one.append(tink);
+    }
+
     // The place where the creature stands. The creature itself changes its shape, so it cannot tell where the mouse is.
     one.addEventListener("pointermove", ({ pointerType, clientX, clientY }) => {
       const near = pointerType === "mouse" && clientY < one.getBoundingClientRect().top + button.offsetHeight;
@@ -311,8 +398,9 @@ start("lineup", (part) => {
       hammer.classList.add("down");
       await wait(70);
       hit(one);
-      await wait(150);
-      hammer.classList.remove("down");
+      hammer.classList.toggle("back", free);
+      await wait(free ? 550 : 150);
+      hammer.classList.remove("down", "back");
 
       if (!mouse) {
         await wait(250);
