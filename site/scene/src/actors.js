@@ -169,8 +169,49 @@ export function makePico() {
   }
 
   mask.done(visor);
+
+  const turnBy = new T.Quaternion();
+  const part = new T.Quaternion();
+  const angle = new T.Euler();
+  joints.pose = (pose, dir, clock) => {
+    joints.root.rotation.y = pose.turn;
+    joints.body.position.y = pose.bob;
+    joints.body.scale.set(1 - pose.squash * .600, 1 + pose.squash, 1 - pose.squash * .600);
+    joints.torso.rotation.x = pose.lean;
+    joints.head.rotation.x = -pose.lean * .600;
+    joints.head.rotation.y = -pose.turn * .280;
+    joints.hat.rotation.z = Math.sin(clock * .060 - .800) * .012 - pose.swing * .030;
+    joints.visor.rotation.x = -pose.visor * 1.050;
+    joints.plume.rotation.x = Math.sin(clock * .050) * .030 - pose.lean * .300 + pose.bob;
+    joints.plume.rotation.z = Math.sin(clock * .041) * .050;
+    joints.legs[0].rotation.x = -pose.swing;
+    joints.legs[1].rotation.x = pose.swing;
+    // The hammer is always in the hand that is closer to the visitor.
+    const side = dir < 0 ? 1 : -1;
+    const [own, other] = side > 0 ? [joints.arms[1], joints.arms[0]] : joints.arms;
+    own.arm.rotation.x = -pose.right;
+    other.arm.rotation.x = -pose.left;
+    own.spread.rotation.z = side * pose.wideR;
+    other.spread.rotation.z = -side * pose.wideL;
+
+    if (joints.hammer.parent !== own.arm) {
+      own.arm.add(joints.hammer);
+      other.arm.add(joints.shield);
+    }
+
+    joints.shield.rotation.x = pose.left * .850;
+    joints.shield.rotation.y = -side * .250;
+
+    turnBy.setFromEuler(angle.set(0, 0, side * pose.wideR)).multiply(part.setFromEuler(angle.set(-pose.right, 0, 0))).invert();
+    joints.hammer.quaternion.copy(turnBy.multiply(part.setFromEuler(angle.set(0, 0, -side * pose.tilt))).multiply(part.setFromEuler(angle.set(-pose.right - pose.held, 0, 0))));
+  };
   return joints;
 }
+
+export const POSES = {
+  wind: { tilt: .100, right: 2.750, held: .900, left: .900, lean: -.180, squash: -.040 },
+  hit: { tilt: 0, right: 1.300, held: -.420, left: -.300, lean: .420, wideR: .050, visor: 0 },
+};
 
 // ---- The names ----
 
@@ -196,7 +237,7 @@ function eyes(p, y, z, apart, { angry = false, size = .095 } = {}) {
   }
 }
 
-const KINDS = {
+export const KINDS = {
   ad(p, extra) {
     p.box(.800, .640, .500, .070, RED, 0, .340, 0).box(.830, .080, .530, .030, "#a8152f", 0, .060, 0);
 
@@ -326,7 +367,7 @@ export function makeCreature(kind) {
 
 // ---- What is left after the hammer: a flat one, and then a ghost of smoke ----
 
-const TINT = { ad: "#dc2640", spy: "#b57a43", germ: "#7a50c4", mask: "#efe6ee" };
+export const TINT = { ad: "#dc2640", spy: "#b57a43", germ: "#7a50c4", mask: "#efe6ee" };
 
 export function makeFlat(kind) {
   const name = `flat-${kind}`;

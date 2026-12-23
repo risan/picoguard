@@ -1,10 +1,10 @@
 import * as T from "three";
-import { makeBits, makeCreature, makeFlat, makeGhost, makePico } from "./actors.js";
-import { CLOUD, ROOM, makeStage } from "./stage.js";
+import { POSES, makeBits, makeCreature, makeFlat, makeGhost, makePico } from "./actors.js";
+import { FLIGHT, GATE, ROOM, makeStage } from "./stage.js";
 import { makeView } from "./view.js";
 
 // Pico at work, in 3D. The names come out of the devices and walk to the internet. The good ones
-// fly up to the cloud. Pico flattens the bad ones with a squeaky hammer, and their ghost floats
+// fly through the gate to the clouds. Pico flattens the bad ones with a squeaky hammer, and their ghost floats
 // away to 0.0.0.0. The rules count in game pixels: 40 of them are one unit of the 3D world.
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -16,7 +16,7 @@ import { makeView } from "./view.js";
   const TILT = .235;
   const LANE = { good: -.780, bad: .180 };
   // Where the names come out, seen from the left wall of the house.
-  const DEVICE = { tv: { x: 71, y: -58, z: -2.250, speed: 1 }, pc: { x: 184, y: -54, z: -1.950, speed: .700 }, phone: { x: 222, y: -48, z: -1.900, speed: .450 } };
+  const DEVICE = { tv: { x: 71, y: -58, z: -2.250, speed: 1 }, pc: { x: 184, y: -56, z: -1.950, speed: .700 }, phone: { x: 150, y: -38, z: -1.740, speed: .350 } };
   const ABOVE = 140;
 
   const GOOD = {
@@ -165,7 +165,7 @@ import { makeView } from "./view.js";
     $(`n-${which}`).textContent = counts[which];
   }
 
-  const FLIGHT = 130;
+  const FLY = 150;
   const GHOST = 150;
 
   function moveName(one) {
@@ -196,7 +196,7 @@ import { makeView } from "./view.js";
     } else if (one.mode === "walk") {
       const ahead = crowd.some((other) => other !== one && other.mode === "walk" && other.x > one.x && other.x - one.x < (one.half + other.half) / place.scale + 5);
       const pace = wild() ? one.pace : ahead ? .25 : .62;
-      const stop = one.bad ? place.gate - 40 : 9999;
+      const stop = one.bad ? place.gate - 62 : 9999;
       // The one below the hammer is too scared to walk on.
       const scared = pico.target === one && pico.mode === "wind";
       one.x += one.x < stop && !scared ? pace * (place.small ? .8 : 1) : 0;
@@ -204,23 +204,24 @@ import { makeView } from "./view.js";
 
       if (!one.bad && one.x > place.gate) {
         setMode(one, "fly");
-        one.from = { x: one.x, z: one.z };
+        one.from = gate.worldToLocal(new T.Vector3(across(one.x), 0, one.z)).sub(FLIGHT.getPoint(0));
         dust(one.x, 0, 4, one.z);
       } else if (!one.bad && Math.abs(one.x - pico.x) < 34 && pico.mode === "guard") {
         pico.greet = clock + 24;
       }
     } else if (one.mode === "fly") {
-      const t = age / FLIGHT;
-      const ease = t * t * (3 - 2 * t);
-      one.x = one.from.x + Math.sin(t * Math.PI * 2) * 26;
-      one.z = one.from.z + (CLOUD.z + .250 - one.from.z) * ease + Math.sin(t * Math.PI) * .900;
-      one.y = -(CLOUD.y - .450) * UNIT * ease;
-      one.size = 1 - .720 * t ** 4;
+      // It starts where it stood, and is on the flight path when it passes the arch.
+      const t = Math.min(1, age / FLY);
+      const at = gate.localToWorld(FLIGHT.getPoint(t * t * (1.600 - .600 * t)).addScaledVector(one.from, Math.max(0, 1 - t * 5)));
+      one.x = at.x * UNIT + place.w / 2;
+      one.y = -at.y * UNIT;
+      one.z = at.z;
+      one.size = 1 - .740 * t;
 
       if (t >= 1) {
         count("in");
         arrived = clock;
-        dust(one.x, one.y - 14, 5, CLOUD.z + .900);
+        dust(one.x, one.y - 4, 3, one.z + .200);
         remove(one);
       }
     } else if (one.mode === "flat" && age > 26) {
@@ -259,14 +260,14 @@ import { makeView } from "./view.js";
 
   function movePico() {
     const age = clock - pico.at;
-    // Pico hurries during a wave, and also when a bad one comes close to the cloud.
+    // Pico hurries during a wave, and also when a bad one comes close to the gate.
     const fast = wild() || encore;
     const bad = crowd.filter((one) => one.bad && one.mode === "walk" && one !== grabbed?.one && one.x > place.door + (place.small ? 16 : 30));
     pico.vy += .3;
     pico.y = Math.min(0, pico.y + pico.vy);
 
     if (pico.mode === "guard") {
-      // The one closest to the cloud comes first.
+      // The one closest to the gate comes first.
       const target = bad.reduce((best, one) => (!best || one.x > best.x ? one : best), null);
 
       if (target) {
@@ -351,6 +352,7 @@ import { makeView } from "./view.js";
   world.fog = new T.Fog("#ffc6cf", 20, 40);
   const view = makeView(canvas);
   const stage = makeStage(world);
+  const gate = stage.internet.root;
   const shapes = makeBits();
   const guard = makePico();
   world.add(guard.root);
@@ -371,7 +373,7 @@ import { makeView } from "./view.js";
   const look = { x: 0, toX: 0 };
 
   function arrange() {
-    const { width, tall, scale, room, gate, small, door } = place;
+    const { width, tall, scale, room, small, door } = place;
     const { camera } = view;
     camera.fov = T.MathUtils.radToDeg(2 * Math.atan(tall / (2 * scale * UNIT * DISTANCE)));
     camera.aspect = width / tall;
@@ -379,17 +381,23 @@ import { makeView } from "./view.js";
     stage.house.root.position.x = across(room);
     lamp.position.set(across(room) + 3.500, 2.050, -.400);
     shimmer.position.set(across(room) + 1.780, 1.500, -1.700);
-    stage.internet.root.scale.setScalar(small ? .800 : 1);
-    marquee.position.set(across(gate) - 1.400, 1.300, .500);
-    stage.pad.position.set(across(gate) + .050, 0, LANE.good);
-    stage.arrow.root.position.set(across(gate) - (small ? 1.700 : 2.050), 0, -1.750);
-    stage.arrow.root.scale.setScalar(small ? .800 : 1);
-    [stage.internet, stage.arrow].forEach((lights) => lights.fit(view.dots() * scale * UNIT * (small ? .800 : 1)));
-    stage.tower.root.position.set(across((door + gate) / 2) + .620, 0, -2.500);
-    stage.tower.root.rotation.y = -.120;
-    stage.tower.root.visible = stage.lantern.visible = !small;
-    stage.lantern.position.set(across(door) + 1.900, 0, -2.300);
-    stage.post.position.set(across(room) + ROOM.width + 1.350, 0, -2.050);
+    // The gate faces the visitor, so that the sky fills the opening.
+    gate.scale.setScalar(small ? .800 : 1);
+    gate.position.set(across(place.gate), 0, GATE.z);
+    gate.rotation.y = -Math.atan2(across(place.gate), DISTANCE) * .800;
+    gate.updateMatrixWorld();
+    marquee.position.set(across(place.gate) - 1.400, 1.300, .500);
+    stage.arrow.root.position.set(across(place.gate) - (small ? 1.750 : 2.500), 0, -1.500);
+    stage.arrow.root.scale.setScalar(small ? .700 : 1);
+    stage.internet.fit(view.dots() * scale * UNIT * (small ? .800 : 1));
+    stage.arrow.fit(view.dots() * scale * UNIT * (small ? .700 : 1));
+    const open = (place.gate - door) / UNIT - 1.500;
+    // The flags must stay below the text.
+    const free = (canvas.getBoundingClientRect().bottom - 48 - scene.parentElement.querySelector(".start").getBoundingClientRect().bottom) / scale / UNIT;
+    stage.castle.root.scale.setScalar(clamp(Math.min(open / 4.900, (free - .800) / 4.050), .620, 1.200));
+    stage.castle.root.position.set(across(door) + open / 2 + .150, 0, -2.850);
+    stage.castle.root.rotation.y = -.080;
+    stage.post.position.set(across(room) + ROOM.width + 1.050, 0, -1.950);
   }
 
   // The joints move a part of the way to the wanted pose at each step, so every move is smooth.
@@ -413,11 +421,11 @@ import { makeView } from "./view.js";
     }
 
     if (pico.mode === "wind") {
-      Object.assign(to, { tilt: .100, right: 2.750, held: .900, left: .900, lean: -.180, turn: pico.dir * 1.050, squash: -.040 });
+      Object.assign(to, POSES.wind, { turn: pico.dir * 1.050 });
       mouth = "shout";
     } else if (pico.mode === "hit") {
       // The visor falls shut with each hit.
-      Object.assign(to, { tilt: 0, right: 1.300, held: -.420, left: -.300, lean: .420, turn: pico.dir * 1.220, squash: age < 5 ? -.070 : 0, wideR: .050, visor: 0 });
+      Object.assign(to, POSES.hit, { turn: pico.dir * 1.220, squash: age < 5 ? -.070 : 0 });
       face = "shut";
       mouth = "shout";
     } else if (pico.greet > clock) {
@@ -440,42 +448,9 @@ import { makeView } from "./view.js";
     });
   }
 
-  const turnBy = new T.Quaternion();
-  const part = new T.Quaternion();
-  const angle = new T.Euler();
-
   function showPico() {
     guard.root.position.set(across(pico.x), -pico.y / UNIT, -.150);
-    guard.root.rotation.y = pose.turn;
-    guard.body.position.y = pose.bob;
-    guard.body.scale.set(1 - pose.squash * .600, 1 + pose.squash, 1 - pose.squash * .600);
-    guard.torso.rotation.x = pose.lean;
-    guard.head.rotation.x = -pose.lean * .600;
-    guard.head.rotation.y = -pose.turn * .280;
-    guard.hat.rotation.z = Math.sin(clock * .060 - .800) * .012 - pose.swing * .030;
-    guard.visor.rotation.x = -pose.visor * 1.050;
-    guard.plume.rotation.x = Math.sin(clock * .050) * .030 - pose.lean * .300 + pose.bob;
-    guard.plume.rotation.z = Math.sin(clock * .041) * .050;
-    guard.legs[0].rotation.x = -pose.swing;
-    guard.legs[1].rotation.x = pose.swing;
-    // The hammer is always in the hand that is closer to the visitor.
-    const side = pico.dir < 0 ? 1 : -1;
-    const [own, other] = side > 0 ? [guard.arms[1], guard.arms[0]] : guard.arms;
-    own.arm.rotation.x = -pose.right;
-    other.arm.rotation.x = -pose.left;
-    own.spread.rotation.z = side * pose.wideR;
-    other.spread.rotation.z = -side * pose.wideL;
-
-    if (guard.hammer.parent !== own.arm) {
-      own.arm.add(guard.hammer);
-      other.arm.add(guard.shield);
-    }
-
-    guard.shield.rotation.x = pose.left * .850;
-    guard.shield.rotation.y = -side * .250;
-
-    turnBy.setFromEuler(angle.set(0, 0, side * pose.wideR)).multiply(part.setFromEuler(angle.set(-pose.right, 0, 0))).invert();
-    guard.hammer.quaternion.copy(turnBy.multiply(part.setFromEuler(angle.set(0, 0, -side * pose.tilt))).multiply(part.setFromEuler(angle.set(-pose.right - pose.held, 0, 0))));
+    guard.pose(pose, pico.dir, clock);
   }
 
   function showFlat(one, age) {
@@ -512,8 +487,8 @@ import { makeView } from "./view.js";
     const walks = mode === "walk";
     const flies = mode === "fly";
     root.position.set(across(one.x), -one.y / UNIT, one.z);
-    one.turn += ((walks ? .800 : flies ? .250 + Math.cos(age / FLIGHT * Math.PI * 2) * .600 : .250) - one.turn) * .120;
-    root.rotation.set(0, one.turn, flies ? -Math.cos(age / FLIGHT * Math.PI * 2) * .160 : 0);
+    one.turn += ((walks ? .800 : flies ? (age < 24 ? 2.700 : .250 + Math.sin(age * .080) * .700) : .250) - one.turn) * .120;
+    root.rotation.set(0, one.turn, flies ? Math.sin(age * .080) * .180 : 0);
     const high = mode === "jump" ? 1 + clamp(-one.vy * .050, -.120, .160) : 1;
     root.scale.set(1 + (1 - high) * .420, high, 1 + (1 - high) * .420).multiplyScalar(one.size);
     body.position.y = .200 + (walks ? Math.abs(Math.sin(one.step)) * .070 : 0);
@@ -544,7 +519,7 @@ import { makeView } from "./view.js";
     const high = ghost ? 1.120 : one.mode === "flat" ? 1.700 : 1.180 * one.size;
     const at = onPage(across(one.x), -one.y / UNIT + high, ghost ? .350 : one.z);
     const left = clamp(at.x - one.half, 4, place.width - one.half * 2 - 4);
-    const shown = ghost ? clamp(age / 10, 0, 1) * clamp((GHOST - age) / 60, 0, 1) : one.mode === "fly" ? clamp(1 - (age - 40) / 30, 0, 1) : passing || one.size < .400 ? 0 : 1;
+    const shown = ghost ? clamp(age / 10, 0, 1) * clamp((GHOST - age) / 60, 0, 1) : one.mode === "fly" ? clamp(1 - (age - 26) / 20, 0, 1) : passing || one.size < .400 ? 0 : 1;
     one.bubble.style.transform = `translate(${Math.round(left)}px, ${Math.round(at.y - 32)}px)`;
     one.bubble.style.setProperty("--tip", `${Math.round(at.x - left)}px`);
     one.bubble.style.opacity = shown;
@@ -583,17 +558,17 @@ import { makeView } from "./view.js";
       bit.model.rotation.set(0, 0, bit.kind === "star" ? clock * .100 : 0);
     }
 
-    const { house, internet, arrow, tower, outside } = stage;
+    const { house, internet, arrow, castle, outside } = stage;
     const flying = crowd.some((one) => one.mode === "fly");
     const since = clock - arrived;
     const bounce = Math.exp(-since * .060) * Math.sin(since * .350) * .060;
-    const size = place.small ? .800 : 1;
     house.show(clock);
-    internet.show(clock, flying);
-    internet.root.position.set(across(place.gate), CLOUD.y + Math.sin(clock * .020) * .050, CLOUD.z);
-    internet.root.scale.set(size * (1 + bounce), size * (1 - bounce), size);
+    internet.show(clock, flying, bounce);
+    internet.board.position.y = 3.040 + bounce;
     arrow.show(clock, flying);
-    tower.flag.rotation.y = Math.sin(clock * .050) * .350;
+    castle.flags.forEach((flag, i) => {
+      flag.rotation.y = Math.sin(clock * .050 + i) * .350;
+    });
     outside.clouds.forEach((cloud, i) => {
       cloud.position.x = (((i * 9 + clock * .0016 * (1 + i % 2)) + 16) % 36) - 18;
     });
@@ -612,6 +587,7 @@ import { makeView } from "./view.js";
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   let paused = calm.matches;
   let encore = false;
+  let chosen = false;
   let visible = true;
   let frame = 0;
   let last = 0;
@@ -637,11 +613,20 @@ import { makeView } from "./view.js";
 
   // A slow graphics card gets a simpler picture.
   const speed = { start: 0, frames: 0 };
+  let eased = false;
 
   function watchSpeed(now) {
     if (now - speed.start > 2500) {
-      if (speed.frames > 5 && speed.frames < 90 && now - speed.start < 4000 && view.ease()) {
+      const slow = speed.start && now - speed.start < 4000;
+
+      if (slow && speed.frames < 90 && !eased) {
+        eased = true;
+        view.ease();
         measure();
+      } else if (slow && speed.frames < 30 && !encore && !chosen) {
+        // Without a graphics card the page would feel slow. The button still starts the animation.
+        paused = true;
+        update();
       }
 
       speed.start = now;
@@ -683,6 +668,7 @@ import { makeView } from "./view.js";
     }));
     $("rest").addEventListener("click", () => {
       paused = !paused || encore;
+      chosen = true;
       encore = false;
       update();
     });
@@ -768,37 +754,7 @@ import { makeView } from "./view.js";
     update();
 
     if (FILM) {
-      // The logo: Pico alone, on a clear background.
-      const portrait = (canvas, size, pixel) => {
-        const own = makeView(canvas);
-        const room = new T.Scene();
-        const model = makePico();
-        room.add(model.root, new T.HemisphereLight("#fff1f4", "#e9a0b4", 1.500));
-        const light = new T.DirectionalLight("#fff0d8", 1.900);
-        light.position.set(4, 7, 9);
-        room.add(light);
-        model.root.rotation.y = -.300;
-        model.looks.shut.visible = model.looks.shout.visible = false;
-        model.visor.rotation.x = -1.050;
-        const [first, second] = model.arms;
-        first.arm.add(model.shield);
-        second.arm.add(model.hammer);
-        first.arm.rotation.x = -.700;
-        first.spread.rotation.z = -.250;
-        model.shield.rotation.x = .600;
-        second.spread.rotation.z = .900;
-        second.arm.rotation.x = -1.200;
-        model.hammer.rotation.x = -1.700;
-        own.camera.fov = 11.500;
-        own.camera.aspect = 1;
-        own.camera.position.set(0, 2.300, 17);
-        own.camera.lookAt(.120, 1.560, 0);
-        own.camera.updateProjectionMatrix();
-        own.resize(size, size, pixel);
-        own.draw(room);
-        return canvas.toDataURL();
-      };
-      window.film = { portrait, tick, draw, look, info: view.info, state: () => ({ clock, crowd: crowd.map(({ kind, mode, x }) => [kind, mode, Math.round(x)]), pico: pico.mode, px: Math.round(pico.x), door: place.door, gate: place.gate }) };
+      window.film = { tick, draw, look, state: () => ({ clock, crowd: crowd.map(({ kind, mode, x }) => [kind, mode, Math.round(x)]), pico: pico.mode, px: Math.round(pico.x), door: place.door, gate: place.gate }) };
     }
   });
 })();

@@ -89,7 +89,7 @@ export function makeView(canvas) {
   const small = new T.WebGLRenderTarget(1, 1, { depthBuffer: false });
   const camera = new T.PerspectiveCamera(20, 1, 6, 48);
   const flat = new T.Camera();
-  const facing = new T.MeshNormalMaterial();
+  const facing = new T.MeshNormalMaterial({ side: T.DoubleSide });
   const size = new T.Vector2();
   const large = new T.Vector2();
   const fine = { value: 2 };
@@ -121,9 +121,7 @@ export function makeView(canvas) {
     dots: () => large.x / (screen.x / renderer.getPixelRatio()) / renderer.getPixelRatio(),
     // For slow graphics cards: a quarter of the work, with rougher edges.
     ease() {
-      const eased = fine.value > 1;
       fine.value = 1;
-      return eased;
     },
     draw(scene) {
       camera.layers.set(0);
@@ -146,6 +144,5 @@ export function makeView(canvas) {
       renderer.setRenderTarget(null);
       renderer.render(grow, flat);
     },
-    info: renderer.info,
   };
 }
