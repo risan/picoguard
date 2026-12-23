@@ -164,7 +164,7 @@ import { makeView } from "./view.js";
   function count(which, { device, kind, name }) {
     counts[which]++;
     const number = $(`n-${which}`);
-    number.textContent = counts[which];
+    number.textContent = String(counts[which]).padStart(4, "0");
     number.parentElement.classList.remove("up");
     requestAnimationFrame(() => number.parentElement.classList.add("up"));
     // The rest of the page repeats what Pico answered.
@@ -568,8 +568,14 @@ import { makeView } from "./view.js";
       }
 
       const word = bit.kind.startsWith("pop");
-      const size = word ? Math.min(1, .400 + (clock - bit.born) * .150) : Math.min(1, (bit.until - clock) / 10);
+      const size = word ? .750 * Math.min(1, .400 + (clock - bit.born) * .150) : Math.min(1, (bit.until - clock) / 10);
       bit.model.position.set(across(bit.x), -bit.y / UNIT, bit.z);
+
+      // A word comes closer to the camera, so that the roof cannot hide it. It looks as large as before.
+      if (word) {
+        bit.model.position.lerp(view.camera.position, .250);
+      }
+
       bit.model.scale.set(size * (word ? 1.700 : 1), size * (word ? 1.060 : 1), size);
       bit.model.rotation.set(0, 0, bit.kind === "star" ? clock * .100 : 0);
     }

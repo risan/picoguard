@@ -1,5 +1,5 @@
 import * as T from "three";
-import { KINDS, POSES, TINT, makeCreature, makeFlat, hammer, makeGhost, makePico } from "./actors.js";
+import { KINDS, TINT, makeCreature, makeFlat, hammer, makeGhost, makePico } from "./actors.js";
 import { DISPLAY, group, picture } from "./kit.js";
 import { makeView } from "./view.js";
 
@@ -25,7 +25,15 @@ KINDS.app = (p) => {
 };
 KINDS.tube = (p, extra) => {
   p.box(1.040, .720, .180, .060, DARK, 0, .360, 0).box(.920, .540, .190, .030, "#9fd2ff", 0, .400, .004).box(.920, .045, .200, 0, "#6d3f5e", 0, .080, .006).box(.560, .045, .206, 0, RED, -.180, .080, .008);
-  p.box(.170, .036, .020, .010, DARK, 0, .290, .104).box(.480, .300, .080, .040, "#ffc93f", .110, .870, 0, 0, 0, -.120);
+
+  // The arms make a large X: "no, not possible".
+  for (const side of [-1, 1]) {
+    const z = side > 0 ? .330 : .250;
+    p.rod(.042, .042, .300, DARK, side * .450, .110, .170, PI / 2, 0, side * -.350).ball(.052, .052, .052, DARK, side * .395, .062, z);
+    p.rod(.042, .042, .620, DARK, side * .110, .190, z, 0, 0, side * 1.150).ball(.095, .110, .080, "#fff", side * -.200, .325, z + .010).ball(.034, .062, .036, "#fff", side * -.130, .390, z + .020, 0, 0, side * -.500);
+  }
+
+  p.ring(.062, .017, PI * .900, DARK, 0, .440, .100, 0, 0, .160).box(.480, .300, .080, .040, "#ffc93f", .110, .870, 0, 0, 0, -.120);
   extra.panels.push([.330, .170, picture(128, 66, (pen, w, h) => {
     pen.fillStyle = "#ffc93f";
     pen.fillRect(0, 0, w, h);
@@ -34,11 +42,11 @@ KINDS.tube = (p, extra) => {
     pen.textAlign = "center";
     pen.fillText("AD", w / 2, 54);
   }), .110, .865, .044]);
-  return { y: .450, z: .100, apart: .180 };
+  return { y: .570, z: .100, apart: .210 };
 };
 Object.assign(TINT, { app: "#2f6fc4", tube: "#2a0f2b" });
 
-// A row of frames. `dots` is the number of pixels in one unit of the 3D world.
+// A row of frames, with two dots for every CSS pixel. `dots` is the number of CSS pixels in one unit of the 3D world.
 function strip(width, height, dots, ground, frames) {
   const own = document.createElement("canvas");
   const view = makeView(own);
@@ -48,18 +56,25 @@ function strip(width, height, dots, ground, frames) {
   camera.position.set(0, Math.sin(TILT) * DISTANCE, Math.cos(TILT) * DISTANCE);
   camera.rotation.set(-TILT, 0, 0);
   camera.setViewOffset(width, height, 0, ground - height / 2, width, height);
-  view.resize(width, height, dots, 1);
+  view.resize(width, height, dots, 2);
   const sheet = document.createElement("canvas");
-  sheet.width = width * frames.length;
-  sheet.height = height;
+  sheet.width = width * 2 * frames.length;
+  sheet.height = height * 2;
   const pen = sheet.getContext("2d");
   frames.forEach((frame, i) => {
     const scene = new T.Scene();
     const sun = new T.DirectionalLight("#fff0d4", 2.300);
     sun.position.set(5, 9, 11);
-    scene.add(new T.HemisphereLight("#f4f6ff", "#e0b8a8", 1.600), sun, frame());
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -2, right: 2, top: 3, bottom: -1, near: 4, far: 24 });
+    sun.shadow.normalBias = .020;
+    sun.shadow.radius = 3;
+    const rim = new T.DirectionalLight("#9fcfff", .900);
+    rim.position.set(-6, 5, -6);
+    scene.add(new T.HemisphereLight("#f4f6ff", "#e0b8a8", 1.600), sun, rim, frame());
     view.draw(scene);
-    pen.drawImage(own, i * width, 0);
+    pen.drawImage(own, i * width * 2, 0);
   });
   return sheet.toDataURL("image/webp", .860);
 }
@@ -67,20 +82,15 @@ function strip(width, height, dots, ground, frames) {
 const STEPS = 8;
 const rest = { right: .750, held: 2.350, left: .620, wideR: .620, wideL: .300, lean: 0, turn: .420, swing: 0, bob: 0, tilt: .420, squash: 0, visor: 1 };
 
-function guard(pose, face, mouth, dir = 1) {
+function guard(face) {
   const pico = makePico();
   Object.entries(pico.looks).forEach(([name, mesh]) => {
-    mesh.visible = name === face || name === mouth;
+    mesh.visible = name === face || name === "smile";
   });
-  pico.pose({ ...rest, ...pose }, dir, 20);
+  pico.pose(rest, 1, 20);
   pico.root.position.x = -.100;
   return pico.root;
 }
-
-const walk = (i) => {
-  const stride = i / STEPS * PI * 2;
-  return { swing: Math.sin(stride) * .720, bob: Math.abs(Math.cos(stride)) * .070, left: .600 - Math.sin(stride) * .300, lean: .080, turn: .800, right: .450, held: 3.050, wideR: .750 };
-};
 
 function creature(kind, i) {
   const { root, body, left, right, wings } = makeCreature(kind);
@@ -217,21 +227,19 @@ window.pictures = () => document.fonts.load(`40px ${DISPLAY}`).then(() => docume
     }]);
   }
 
-  // Pico: standing, blinking, walking, and then the hammer up and down.
-  made["cast-pico"] = strip(300, 340, 90, 40, [() => guard({}, "open", "smile"), () => guard({}, "shut", "smile"), ...steps.map((i) => () => guard(walk(i), "open", "smile")),
-    () => guard({ ...POSES.wind, turn: 1.050 }, "open", "shout"), () => guard({ ...POSES.hit, turn: 1.220 }, "shut", "shout")]);
+  // Pico with open and with shut eyes.
+  made["cast-pico"] = strip(300, 340, 90, 40, ["open", "shut"].map((face) => () => guard(face)));
   made["cast-ghost"] = strip(100, 120, 118, 14, [() => {
     const { root, show } = makeGhost("mask");
     show(10, .950);
     return root;
   }]);
   // The mouse pointer in the line-up.
-  made.hammer = strip(240, 240, 215, 28, [() => {
+  made.hammer = strip(200, 200, 176, 18, [() => {
     const root = group();
     const tool = hammer();
-    tool.rotation.set(0, PI / 2 - .450, PI, "ZYX");
+    tool.rotation.set(0, PI / 2 - .300, PI, "ZYX");
     root.add(tool);
-    root.position.set(0, .040, 0);
     return root;
   }]);
   return made;

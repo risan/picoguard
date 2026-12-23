@@ -13,7 +13,7 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://picoguard.risanb.com/">
 <meta property="og:title" content="picoguard: tiny DNS ad blocker for your whole network">
-<meta property="og:description" content="One tiny guard blocks ads, trackers and malware on every device at home. Free, open source, about 16 MB of memory.">
+<meta property="og:description" content="Keep ads, trackers and malware out of your whole home. Free, open source, about 16 MB of memory.">
 <meta property="og:image" content="https://picoguard.risanb.com/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -178,15 +178,15 @@
       <img src="/cloud-4.webp" width="640" height="461" alt=""><img src="/cloud-1.webp" width="640" height="461" alt=""><img src="/cloud-3.webp" width="640" height="461" alt=""><img src="/cloud-2.webp" width="640" height="461" alt=""><img src="/cloud-3.webp" width="640" height="461" alt=""><img src="/cloud-1.webp" width="640" height="461" alt="">
     </div>
     <div class="pitch">
-      <h1>One tiny guard blocks ads on every device at home</h1>
-      <p class="lead">picoguard is a free DNS ad blocker for your home network. Run it on one small device and tell your router about it. Most phones, TVs and consoles then use it, with nothing to install on them.</p>
+      <h1>Keep ads out of your whole home</h1>
+      <p class="lead">picoguard is a free ad blocker for your home network. Install it once, on a Raspberry Pi or another small Linux computer. Your phones, TVs and laptops then load fewer ads, with no app on any of them.</p>
       <div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div>
       <p class="fine">For Raspberry Pi and Linux. Also for <a href="#p-proxmox">Proxmox</a> and <a href="#p-docker">Docker</a>.</p>
     </div>
 
     <div class="points play">
-      <p class="score"><svg aria-hidden="true"><use href="#i-ban"/></svg><b id="n-out">0</b> blocked</p>
-      <p class="score in"><svg aria-hidden="true"><use href="#i-check"/></svg><b id="n-in">0</b> let in</p>
+      <p class="score"><span>BLOCKED</span><svg viewBox="0 0 10 10" aria-hidden="true"><path fill="#fff" d="M3 0h4v1h1v1h1v7H8V8H7v1H6V8H4v1H3V8H2v1H1V2h1V1h1z"/><path fill="#470b27" d="M3 3h1v2H3zM6 3h1v2H6z"/></svg><b id="n-out">0000</b></p>
+      <p class="score in"><span>LET IN</span><b id="n-in">0000</b><svg viewBox="0 0 10 10" aria-hidden="true"><path fill="#7dec9a" d="M8 1h2v2H9v1H8v1H7v1H6v1H5v1H3V7H2V6H1V5H0V4h2v1h1v1h1V5h1V4h1V3h1V2h1z"/></svg></p>
     </div>
     <div class="scene" id="scene" aria-hidden="true">
       <canvas id="game"></canvas>
@@ -206,44 +206,48 @@
   </section>
 
   <section class="under" id="how">
-    <h2>Blocked names go nowhere</h2>
-    <p class="intro">Before a device opens anything, it asks for an address. Pico answers. Normal sites get their real address. Ads and trackers get 0.0.0.0, which leads nowhere, so they never load.</p>
-    <div class="calls" id="calls">
-      <div class="asks">
-        <p class="who"><svg aria-hidden="true"><use href="#i-tv"/></svg><span>The TV asks</span></p>
-        <p class="ask">Where is <b>samsungads.com</b>?</p>
+    <h2>How it stops an ad</h2>
+    <p class="intro">Before a device can load anything, it asks for an address. picoguard gives that answer.</p>
+    <div class="lanes" id="calls">
+      <div class="heads"><p><b>1</b> A device asks</p><p><b>2</b> picoguard checks its lists</p><p><b>3</b> The device gets an answer</p></div>
+      <div class="lane no" data-device="tv">
+        <p class="who"><svg aria-label="TV"><use href="#i-tv"/></svg><span>samsungads.com</span></p><i class="wire"></i>
+        <p class="found">Ad server</p><i class="wire"></i>
+        <p class="reply"><svg aria-hidden="true"><use href="#i-ban"/></svg><b>Blocked</b><span>0.0.0.0</span></p>
       </div>
-      <span class="pico"><img src="/cast-pico.webp" width="3600" height="340" loading="lazy" decoding="async" alt="Pico, a tiny knight with a toy hammer, stands between the question and the answer."></span>
-      <div class="reply no">
-        <p class="verdict"><svg aria-hidden="true"><use href="#i-ban"/></svg><span>Blocked</span></p>
-        <p class="answer">0.0.0.0</p>
-        <p class="then">An ad server. Nothing loads.</p>
+      <div class="lane yes" data-device="pc">
+        <p class="who"><svg aria-label="Computer"><use href="#i-pc"/></svg><span>wikipedia.org</span></p><i class="wire"></i>
+        <p class="found">Not on a list</p><i class="wire"></i>
+        <p class="reply"><svg aria-hidden="true"><use href="#i-check"/></svg><b>Opens</b><span>103.102.166.224</span></p>
+      </div>
+      <div class="lane no" data-device="phone">
+        <p class="who"><svg aria-label="Phone"><use href="#i-phone"/></svg><span>app-measurement.com</span></p><i class="wire"></i>
+        <p class="found">Tracker</p><i class="wire"></i>
+        <p class="reply"><svg aria-hidden="true"><use href="#i-ban"/></svg><b>Blocked</b><span>0.0.0.0</span></p>
       </div>
     </div>
-    <ul class="log" id="log" aria-label="Earlier answers">
-      <li class="yes"><svg aria-hidden="true"><use href="#i-tv"/></svg>netflix.com<svg class="mark" aria-label="let in"><use href="#i-check"/></svg></li>
-      <li class="no"><svg aria-hidden="true"><use href="#i-phone"/></svg>applovin.com<svg class="mark" aria-label="blocked"><use href="#i-ban"/></svg></li>
-      <li class="yes"><svg aria-hidden="true"><use href="#i-pc"/></svg>wikipedia.org<svg class="mark" aria-label="let in"><use href="#i-check"/></svg></li>
-      <li class="no"><svg aria-hidden="true"><use href="#i-pc"/></svg>doubleclick.net<svg class="mark" aria-label="blocked"><use href="#i-ban"/></svg></li>
-    </ul>
-    <p class="fine note">The blocked names are real ad servers and trackers from the default lists. Names that end in .example are made up. Large sites have several addresses.</p>
+    <p class="nowhere"><b>0.0.0.0 is an address that leads nowhere.</b> The ad or tracker has nothing to load from, so it stays away. Everything else opens as usual.</p>
+    <p class="fine note">The blocked names are real, and on the default lists. Names that end in .example are made up. Large sites have several addresses.</p>
   </section>
 
   <section class="small" id="memory">
     <h2>About 16 MB of memory, helmet included</h2>
-    <p class="intro">Each square is 1 MB of a cheap board with 256&nbsp;MB. The red squares are what the ad blocker uses.</p>
+    <p class="intro">Each square is 1 MB, and a cheap board has 256 of them. This is what each ad blocker takes.</p>
     <div class="boards" id="boards">
-      <figure>
+      <figure class="ours">
         <figcaption><b>picoguard</b><span><b class="d" data-count="16">16</b> MB</span></figcaption>
-        <svg viewBox="0 0 640 160" role="img" aria-label="16 of 256 squares are red"><rect fill="url(#cell-free)" width="640" height="160"/><path class="used" fill="url(#cell-used)" d="M0 0h320v20H0z"/></svg>
+        <svg viewBox="0 0 640 160" role="img" aria-label="16 of 256 squares are taken"><rect fill="url(#cell-free)" width="640" height="160"/><path fill="url(#cell-ours)" d="M0 0h320v20H0z"/></svg>
+        <p class="left">240 MB left for other things</p>
       </figure>
-      <figure>
-        <figcaption><b>AdGuard Home</b><span><b class="d" data-count="80">80</b><b class="d">–93</b> MB</span></figcaption>
-        <svg viewBox="0 0 640 160" role="img" aria-label="80 to 93 of 256 squares are red"><rect fill="url(#cell-free)" width="640" height="160"/><path class="maybe" fill="url(#cell-used)" d="M320 40h260v20H320z"/><path class="used" fill="url(#cell-used)" d="M0 0h640v40H320v20H0z"/></svg>
+      <figure class="other">
+        <figcaption><b>AdGuard Home</b><span><b class="d" data-count="80" data-most="93">80–93</b> MB</span></figcaption>
+        <svg viewBox="0 0 640 160" role="img" aria-label="80 to 93 of 256 squares are taken"><rect fill="url(#cell-free)" width="640" height="160"/><path opacity=".5" fill="url(#cell-other)" d="M320 40h260v20H320z"/><path fill="url(#cell-other)" d="M0 0h640v40H320v20H0z"/></svg>
+        <p class="left">163 to 176 MB left</p>
       </figure>
       <svg class="defs" width="0" height="0" aria-hidden="true"><defs>
         <pattern id="cell-free" width="20" height="20" patternUnits="userSpaceOnUse"><rect x="1.500" y="1.500" width="17" height="17" rx="3" fill="#6d2a49"/></pattern>
-        <pattern id="cell-used" width="20" height="20" patternUnits="userSpaceOnUse"><rect x="1.500" y="1.500" width="17" height="17" rx="3" fill="#ff5a63"/></pattern>
+        <pattern id="cell-ours" width="20" height="20" patternUnits="userSpaceOnUse"><rect x="1.500" y="1.500" width="17" height="17" rx="3" fill="#ff5a63"/></pattern>
+        <pattern id="cell-other" width="20" height="20" patternUnits="userSpaceOnUse"><rect x="1.500" y="1.500" width="17" height="17" rx="3" fill="#6cc0ff"/></pattern>
       </defs></svg>
     </div>
     <dl class="facts">
@@ -260,48 +264,47 @@
     <p class="intro">Four blocklists work from the first minute. picoguard keeps them up to date, and you can add more. <span class="hint">Go on, hit one. The hammer only squeaks.</span></p>
     <ul class="lineup" id="lineup">
       <li class="bad">
-        <button type="button" class="cast" aria-label="Hit the ad"><img src="/cast-ad.webp" width="1620" height="190" loading="lazy" decoding="async" alt=""></button>
+        <button type="button" class="cast" aria-label="Hit the ad"><img src="/cast-ad.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
         <h3>Ads</h3>
         <p>Ad servers behind websites, apps and smart TVs.</p>
         <p class="tag">Blocked</p>
       </li>
       <li class="bad">
-        <button type="button" class="cast" aria-label="Hit the tracker"><img src="/cast-spy.webp" width="1620" height="190" loading="lazy" decoding="async" alt=""></button>
+        <button type="button" class="cast" aria-label="Hit the tracker"><img src="/cast-spy.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
         <h3>Trackers</h3>
         <p>Services that report what you read, watch and tap.</p>
         <p class="tag">Blocked</p>
       </li>
       <li class="bad">
-        <button type="button" class="cast" aria-label="Hit the malware"><img src="/cast-germ.webp" width="1620" height="190" loading="lazy" decoding="async" alt=""></button>
+        <button type="button" class="cast" aria-label="Hit the malware"><img src="/cast-germ.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
         <h3>Malware</h3>
         <p>Scam pages and sites that spread harmful software.</p>
         <p class="tag">Blocked</p>
       </li>
       <li class="bad">
-        <button type="button" class="cast" aria-label="Hit the hidden tracker"><img src="/cast-mask.webp" width="1620" height="190" loading="lazy" decoding="async" alt=""></button>
+        <button type="button" class="cast" aria-label="Hit the hidden tracker"><img src="/cast-mask.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
         <h3>Hidden trackers</h3>
-        <p>They use the name of the site you visit. Pico looks behind it.</p>
+        <p>They hide behind the name of the site you visit. picoguard finds them.</p>
         <p class="tag">Blocked</p>
       </li>
       <li class="choice">
-        <button type="button" class="cast" aria-label="Hit the app"><img src="/cast-app.webp" width="1620" height="190" loading="lazy" decoding="async" alt=""></button>
+        <button type="button" class="cast" aria-label="Hit the app"><img src="/cast-app.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
         <h3>Whole apps</h3>
         <p>Block TikTok or a game for everyone at home.</p>
         <p class="tag">You decide</p>
       </li>
       <li class="free">
-        <button type="button" class="cast" aria-label="Hit the YouTube ad"><img src="/cast-tube.webp" width="1620" height="190" loading="lazy" decoding="async" alt=""></button>
+        <button type="button" class="cast" aria-label="Hit the YouTube ad"><img src="/cast-tube.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
         <h3>YouTube ads</h3>
-        <p>They share an address with the video. No DNS blocker can stop them.</p>
-        <p class="tag">Not blocked</p>
+        <p>They come from the same address as the video, so no DNS blocker can stop them.</p>
+        <p class="tag">Can’t block these</p>
       </li>
     </ul>
     <div class="proof" id="proof">
-      <p class="ask">One real home asked for 52,137 names. How many got blocked?</p>
-      <p class="mine">picoguard <b class="d">2,606</b></p>
-      <p class="theirs"><b class="d">2,225</b> AdGuard Home</p>
-      <i class="w1"></i><i class="w2"></i>
-      <p class="fine">picoguard used three of its four default lists, AdGuard Home its one default list. The lists of picoguard: AdGuard DNS filter, HaGeZi Pro, HaGeZi Threat Intelligence and URLhaus.</p>
+      <h3>One home, the same 52,137 lookups. Who blocked more?</h3>
+      <p class="ours"><b>picoguard</b><i></i><span class="d" data-count="2606">2,606</span></p>
+      <p class="other"><b>AdGuard Home</b><i></i><span class="d" data-count="2225">2,225</span></p>
+      <p class="fine">picoguard used three of its four default lists, and AdGuard Home its one default list. More lists block more. The lists of picoguard are AdGuard DNS filter, HaGeZi Pro, HaGeZi Threat Intelligence and URLhaus.</p>
     </div>
   </section>
 
@@ -311,31 +314,25 @@
     <div class="tour" id="tour">
       <div class="views">
         <div role="tabpanel" id="p-day" aria-labelledby="t-day" data-name="See the whole day">
-          <div class="map" aria-hidden="true"><img src="/page-day.webp" width="1600" height="1024" loading="lazy" decoding="async" alt=""><i class="spot"><i></i><i></i></i></div>
           <figure class="piece"><img src="/page-day.webp" width="1600" height="1024" loading="lazy" decoding="async" alt="The dashboard: totals, a chart of the last 24 hours with blocked queries in red, and the top domains and devices."></figure>
         </div>
         <div role="tabpanel" id="p-allow" aria-labelledby="t-allow" data-name="Fix a broken site">
-          <div class="map" aria-hidden="true"><img src="/page-allow.webp" width="1600" height="1024" loading="lazy" decoding="async" alt=""><i class="spot"><i></i><i></i></i></div>
           <figure class="piece"><img src="/page-allow.webp" width="1600" height="1024" loading="lazy" decoding="async" alt="The query log. Each line shows the time, the device, the name and the result. A blocked name has an Allow button."></figure>
         </div>
         <div role="tabpanel" id="p-why" aria-labelledby="t-why" data-name="Ask why">
-          <div class="map" aria-hidden="true"><img src="/page-why.webp" width="1600" height="1024" loading="lazy" decoding="async" alt=""><i class="spot"><i></i><i></i></i></div>
           <figure class="piece"><img src="/page-why.webp" width="1600" height="1024" loading="lazy" decoding="async" alt="The check for ads.doubleclick.net: blocked, by the list adguard-dns, with the rule that matched."></figure>
         </div>
         <div role="tabpanel" id="p-pause" aria-labelledby="t-pause" data-name="Take a break">
-          <div class="map" aria-hidden="true"><img src="/page-pause.webp" width="1600" height="1024" loading="lazy" decoding="async" alt=""><i class="spot"><i></i><i></i></i></div>
           <figure class="piece"><img src="/page-pause.webp" width="1600" height="1024" loading="lazy" decoding="async" alt="The pause bar on the dashboard, with buttons for 5 minutes, 30 minutes, 1 hour and 1 day."></figure>
         </div>
         <div role="tabpanel" id="p-apps" aria-labelledby="t-apps" data-name="Block a whole app">
-          <div class="map" aria-hidden="true"><img src="/page-apps.webp" width="1600" height="1024" loading="lazy" decoding="async" alt=""><i class="spot"><i></i><i></i></i></div>
           <figure class="piece"><img src="/page-apps.webp" width="1600" height="1024" loading="lazy" decoding="async" alt="The blocked services in the settings, with a tick at TikTok."></figure>
         </div>
         <div role="tabpanel" id="p-names" aria-labelledby="t-names" data-name="Name your devices">
-          <div class="map" aria-hidden="true"><img src="/page-names.webp" width="1600" height="1024" loading="lazy" decoding="async" alt=""><i class="spot"><i></i><i></i></i></div>
           <figure class="piece"><img src="/page-names.webp" width="1600" height="1024" loading="lazy" decoding="async" alt="The rewrites in the settings: nas.lan leads to 192.168.1.30."></figure>
         </div>
       </div>
-      <svg class="beam" aria-hidden="true"><defs><linearGradient id="light" x1="0" y1="1" x2="0" y2="0"><stop stop-color="#ffd45e" stop-opacity=".75"/><stop offset="1" stop-color="#ffd45e" stop-opacity=".12"/></linearGradient></defs><polygon fill="url(#light)"/></svg>
+      <svg class="beam" aria-hidden="true"><defs><linearGradient id="light" x1="0" y1="1" x2="0" y2="0"><stop stop-color="#ffd45e" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity=".35"/></linearGradient></defs><polygon fill="url(#light)"/></svg>
       <div class="menu" role="tablist" aria-label="What the status page can do">
         <button type="button" role="tab" id="t-day" aria-controls="p-day" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg><b>See the whole day</b><span>What was asked and blocked, hour by hour.</span></button>
         <button type="button" role="tab" id="t-allow" aria-controls="p-allow" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><b>Fix a broken site</b><span>Find the name in the log and press Allow.</span></button>
@@ -371,7 +368,7 @@
     <ol>
       <li>
         <h3>Run one command</h3>
-        <p>Use a device that stays on. The installer asks a few questions.</p>
+        <p>Use a computer that stays on. The installer asks a few questions.</p>
         <div class="term">
           <div class="tabs" role="tablist" aria-label="Where to install">
             <button type="button" role="tab" id="t-linux" aria-controls="p-linux" aria-selected="true">Linux or Raspberry Pi</button><button type="button" role="tab" id="t-proxmox" aria-controls="p-proxmox" aria-selected="false" tabindex="-1">Proxmox</button><button type="button" role="tab" id="t-docker" aria-controls="p-docker" aria-selected="false" tabindex="-1">Docker</button>
@@ -385,13 +382,13 @@ docker compose run --rm --build picoguard --hash-password</code><button type="bu
       </li>
       <li>
         <h3>Tell your router</h3>
-        <p>Give the device a fixed address, for example <b class="m">192.168.1.53</b>. Enter that address as the DNS server in your router.</p>
-        <p class="fine">If the address changes later, your home has no DNS. Devices follow when they reconnect. <a href="https://github.com/risan/picoguard/blob/main/docs/install.md#3-point-your-network-at-picoguard">Router help, with IPv6 and a second server</a></p>
+        <p>Give that computer a fixed address, such as <b class="m">192.168.1.53</b>. Set it as the DNS server in your router.</p>
+        <p class="fine">Without a fixed address, websites can stop opening one day. <a href="https://github.com/risan/picoguard/blob/main/docs/install.md#3-point-your-network-at-picoguard">Help with routers</a></p>
       </li>
       <li>
         <h3>Watch the first catch</h3>
-        <p>Open the status page, for example <b class="m">http://192.168.1.53:8080</b>. Sign in as admin with your password.</p>
-        <p class="fine">The installer prints your address, and a password if you chose none. <a href="https://github.com/risan/picoguard/blob/main/docs/install.md">Read the install guide</a></p>
+        <p>Open <b class="m">http://192.168.1.53:8080</b> with your own address. Sign in as admin.</p>
+        <p class="fine">The installer shows the address and the password. <a href="https://github.com/risan/picoguard/blob/main/docs/install.md">Read the install guide</a></p>
       </li>
     </ol>
     <dl class="hardware">
@@ -404,7 +401,7 @@ docker compose run --rm --build picoguard --hash-password</code><button type="bu
     <div class="ask-us">
       <h2>Fair questions</h2>
       <p>Is yours not here? <a href="https://github.com/risan/picoguard/issues">Ask on GitHub</a>.</p>
-      <span class="cast"><img src="/cast-spy.webp" width="1620" height="190" loading="lazy" decoding="async" alt=""></span>
+      <span class="cast"><img src="/cast-spy.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></span>
     </div>
     <div>
       <details open><summary>What hardware do I need?</summary><p>Any Linux device that stays on, with an x86_64, ARM64 or ARMv7 processor and 256 MB of memory. A Raspberry Pi 2 or newer, an Orange Pi Zero, an old TV box with Armbian, a Proxmox container or a home server all work. The Raspberry Pi 1 and the first Zero do not.</p></details>
@@ -427,7 +424,8 @@ docker compose run --rm --build picoguard --hash-password</code><button type="bu
     <p><a class="button" href="#install">Install picoguard</a> <a class="button light" href="https://github.com/risan/picoguard">View the code</a></p>
   </div>
   <div class="bed" aria-hidden="true">
-    <p>p<span class="pico"><img src="/cast-pico.webp" width="3600" height="340" loading="lazy" decoding="async" alt=""></span>coguard</p>
+    <img class="puff" src="/cloud-1.webp" width="640" height="461" loading="lazy" alt=""><img class="puff" src="/cloud-3.webp" width="640" height="461" loading="lazy" alt="">
+    <p>p<span class="pico"><img src="/cast-pico.webp" width="1200" height="680" loading="lazy" decoding="async" alt=""></span>coguard</p>
   </div>
   <div class="links">
     <nav aria-label="Footer">

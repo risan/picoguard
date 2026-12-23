@@ -238,18 +238,18 @@ function furniture(p, B) {
   // The computer stands on the desk. Its fans turn: see devices().
   p.feel(.500).box(.480, .940, .700, .030, "#2b2140", 5.580, 1.340, B + .430).box(.400, .860, .012, 0, "#0d0a16", 5.580, 1.340, B + .784).feel(.150);
   // Keyboard and mouse.
-  p.box(.840, .034, .270, .012, "#fbf8ff", 4.530, .893, B + .800, .060);
+  p.box(.840, .034, .270, .012, "#17131f", 4.530, .893, B + .800, .060);
 
   for (let row = 0; row < 3; row++) {
     for (let i = 0; i < 11; i++) {
-      p.box(.058, .022, .060, 0, ["#ff8fc0", "#8f9bff", "#6fdcea", "#3a3650", "#3a3650"][(i + row) % 5], 4.175 + i * .071, .918 - row * .005, B + .724 + row * .076);
+      p.box(.058, .022, .060, 0, i === 10 && row === 2 ? RED : "#2f2a3b", 4.175 + i * .071, .918 - row * .005, B + .724 + row * .076);
     }
   }
 
-  p.ball(.062, .036, .096, "#fbf8ff", 5.110, .894, B + .800);
-  // A big mug of coffee on a saucer.
-  p.feel(.700).rod(.250, .170, .030, "#fffaf0", 3.690, .885, B + .360).spin([[0, 0], [.120, 0], [.150, .030], [.165, .300], [.150, .300], [.135, .050], [0, .050]], "#e8574f", 3.690, .900, B + .360).ring(.090, .026, PI * 1.200, "#e8574f", 3.535, 1.060, B + .400, 0, .400, PI * .400);
-  p.rod(.150, .150, .010, "#5a2f1a", 3.690, 1.160, B + .360).rod(.095, .095, .012, "#c98f5c", 3.690, 1.161, B + .360).box(.200, .016, .036, .006, "#dfe5f0", 3.860, .910, B + .490, 0, .500).feel(.150);
+  p.ball(.062, .036, .096, "#17131f", 5.110, .894, B + .800).box(.012, .010, .030, 0, RED, 5.110, .928, B + .770);
+  // A mug of coffee on a saucer.
+  p.feel(.700).rod(.155, .110, .020, "#fffaf0", 3.690, .880, B + .360).spin([[0, 0], [.072, 0], [.090, .018], [.099, .180], [.090, .180], [.081, .030], [0, .030]], "#e8574f", 3.690, .890, B + .360).ring(.054, .015, PI * 1.200, "#e8574f", 3.597, .986, B + .384, 0, .400, PI * .400);
+  p.rod(.090, .090, .008, "#5a2f1a", 3.690, 1.044, B + .360).rod(.056, .056, .010, "#c98f5c", 3.690, 1.045, B + .360).feel(.150);
   // A shelf with books above the desk, and a hanging lamp.
   p.box(1.350, .050, .260, .010, "#c98648", 4.700, 2.180, B + .140);
   ["#4a7bd0", "#e4577a", "#ffc93f", "#5fb98a", "#8b5fc7", "#fff6e8", "#e4577a"].forEach((color, i) => p.box(.070, .260 + (i % 3) * .040, .190, .006, color, 4.160 + i * .080, 2.335 + (i % 3) * .020, B + .150, 0, 0, i === 6 ? -.200 : 0));
@@ -292,6 +292,18 @@ function furniture(p, B) {
   p.feel(.150);
 }
 
+const haloPicture = picture(64, 64, (pen) => {
+  const fill = pen.createRadialGradient(32, 32, 2, 32, 32, 32);
+  fill.addColorStop(0, "#fffc");
+  fill.addColorStop(.400, "#fff5");
+  fill.addColorStop(1, "#fff0");
+  pen.fillStyle = fill;
+  pen.fillRect(0, 0, 64, 64);
+});
+// The light is added to what is behind it, and does not make the page darker.
+const ADDED = { transparent: true, depthWrite: false, map: haloPicture, blending: T.CustomBlending, blendSrc: T.SrcAlphaFactor, blendDst: T.OneFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor };
+const glowing = () => new T.MeshBasicMaterial(ADDED);
+
 function devices(root, B) {
   // A thin television on the wall. A soft light behind it colors the wall.
   const tv = group(root, 1.780, 1.530, B + .110);
@@ -312,32 +324,40 @@ function devices(root, B) {
 
   // The wide screen of the computer.
   const computer = group(root, 4.590, .865, B + .340);
-  sculpt().box(.460, .024, .280, .010, "#e4dfee", 0, .012, .020).box(.090, .260, .040, .010, "#cfc8dc", 0, .140, -.040).box(1.400, .840, .050, .016, "#14111d", 0, .630, 0).box(.700, .400, .060, .010, "#e4dfee", 0, .600, -.030).done(computer);
+  sculpt().feel(.450).box(.560, .036, .320, .014, "#17131f", 0, .018, .020).box(.190, .290, .070, .016, "#211c2c", 0, .160, -.040).box(1.400, .840, .050, .016, "#14111d", 0, .630, 0).box(.700, .400, .060, .010, "#17131f", 0, .600, -.030).done(computer);
   const pages = computerScreen();
   panel(computer, 1.350, .795, pages.texture, { bright: true, y: .630, z: .027 });
 
-  // Three fans with colored light, behind the glass of the computer.
+  // Three fans with colored light, behind the glass of the computer. A fan turns too fast to see its blades:
+  // it is a disc of light with a dark middle.
+  const disc = picture(128, 128, (pen) => {
+    pen.translate(64, 64);
+    const sweep = pen.createConicGradient(0, 0, 0);
+    [[0, 1], [.180, .420], [.333, 1], [.513, .420], [.666, 1], [.846, .420], [1, 1]].forEach(([at, light]) => sweep.addColorStop(at, `rgb(${255 * light}, ${255 * light}, ${255 * light})`));
+    pen.fillStyle = sweep;
+    pen.beginPath();
+    pen.arc(0, 0, 64, 0, PI * 2);
+    pen.fill();
+    const edge = pen.createRadialGradient(0, 0, 14, 0, 0, 64);
+    [[0, "#0006"], [.450, "#0000"], [.800, "#fff0"], [.900, "#fff"], [1, "#fff"]].forEach(([at, color]) => edge.addColorStop(at, color));
+    pen.fillStyle = edge;
+    pen.fill();
+  });
   const fans = [0, 1, 2].map((i) => {
     const fan = group(root, 5.580, 1.620 - i * .280, B + .796);
-    const light = new T.MeshBasicMaterial();
-    const ring = new T.Mesh(new T.TorusGeometry(.116, .013, 8, 36), light);
-    const blades = group(fan);
-    fan.add(ring);
-
-    for (let k = 0; k < 7; k++) {
-      const blade = new T.Shape().moveTo(.020, .012).quadraticCurveTo(.070, .062, .104, .034).lineTo(.108, -.004).quadraticCurveTo(.060, .010, .020, -.012);
-      const mesh = new T.Mesh(new T.ShapeGeometry(blade), light);
-      mesh.rotation.z = k * PI * 2 / 7;
-      blades.add(mesh);
-    }
-
-    blades.add(new T.Mesh(new T.CircleGeometry(.028, 20), new T.MeshBasicMaterial({ color: "#1b1428" })));
-    blades.children.at(-1).position.z = .004;
-    return { blades, light };
+    const light = new T.MeshBasicMaterial({ map: disc });
+    const blades = new T.Mesh(new T.CircleGeometry(.122, 40), light);
+    const middle = new T.Mesh(new T.CircleGeometry(.036, 24), new T.MeshBasicMaterial({ color: "#0a0712" }));
+    middle.position.z = .020;
+    const shine = new T.Mesh(new T.PlaneGeometry(.560, .560), glowing());
+    shine.position.z = .012;
+    shine.layers.set(1);
+    fan.add(blades, middle, shine);
+    return { blades, light, shine };
   });
   // Steam above the coffee.
   const steam = [0, 1, 2].map((i) => {
-    const wisp = new T.Mesh(new T.PlaneGeometry(.120, .300), new T.MeshBasicMaterial({ transparent: true, depthWrite: false, map: picture(48, 96, (pen, w, h) => {
+    const wisp = new T.Mesh(new T.PlaneGeometry(.085, .220), new T.MeshBasicMaterial({ transparent: true, depthWrite: false, map: picture(48, 96, (pen, w, h) => {
       pen.filter = "blur(4px)";
       pen.strokeStyle = "#fff";
       pen.lineWidth = 9;
@@ -348,7 +368,7 @@ function devices(root, B) {
     }) }));
     wisp.layers.set(1);
     root.add(wisp);
-    return { wisp, x: 3.630 + i * .060 };
+    return { wisp, x: 3.655 + i * .035 };
   });
 
   // The phone lies flat on the desk.
@@ -363,13 +383,14 @@ function devices(root, B) {
       channel.show(clock);
       pages.show(clock);
       phonePanel.material.map = phoneFrames[Math.floor(clock / 110) % 2];
-      fans.forEach(({ blades, light }, i) => {
+      fans.forEach(({ blades, light, shine }, i) => {
         blades.rotation.z = -clock * .090 - i;
-        light.color.setHSL((clock * .0007 + i * .160) % 1, .950, .600);
+        light.color.setHSL((clock * .0007 + i * .160) % 1, 1, .580);
+        shine.material.color.copy(light.color).multiplyScalar(.750);
       });
       steam.forEach(({ wisp, x }, i) => {
         const t = (clock * .006 + i / 3) % 1;
-        wisp.position.set(x + Math.sin(t * 5 + i) * .025, 1.260 + t * .320, B + .420);
+        wisp.position.set(x + Math.sin(t * 5 + i) * .025, 1.130 + t * .260, B + .420);
         wisp.scale.set(.700 + t * .800, .700 + t * .600, 1);
         wisp.material.opacity = Math.sin(t * PI) * .600;
       });
@@ -504,23 +525,12 @@ function along(corners, amount, z) {
   });
 }
 
-const haloPicture = picture(64, 64, (pen) => {
-  const fill = pen.createRadialGradient(32, 32, 2, 32, 32, 32);
-  fill.addColorStop(0, "#fffc");
-  fill.addColorStop(.400, "#fff5");
-  fill.addColorStop(1, "#fff0");
-  pen.fillStyle = fill;
-  pen.fillRect(0, 0, 64, 64);
-});
-
 function lamps(parent, spots, size) {
   const bulbs = new T.InstancedMesh(new T.SphereGeometry(size, 10, 8), new T.MeshBasicMaterial(), spots.length);
   const shine = new T.BufferGeometry();
   shine.setAttribute("position", new T.Float32BufferAttribute(spots.flatMap(([x, y, z]) => [x, y, z + .080]), 3));
   shine.setAttribute("color", new T.Float32BufferAttribute(new Float32Array(spots.length * 3), 3));
-  // The light is added to what is behind it, and does not make the page darker.
-  const halo = new T.Points(shine, new T.PointsMaterial({ sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false, map: haloPicture,
-    blending: T.CustomBlending, blendSrc: T.SrcAlphaFactor, blendDst: T.OneFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor }));
+  const halo = new T.Points(shine, new T.PointsMaterial({ ...ADDED, sizeAttenuation: false, vertexColors: true }));
   halo.layers.set(1);
   const spot = new T.Matrix4();
   spots.forEach((at, i) => bulbs.setMatrixAt(i, spot.makeTranslation(...at)));
@@ -554,7 +564,8 @@ export const GATE = { z: -1.950, half: 1.120, base: 1.420, deep: 1.750 };
 // Where a good name flies, from the step in front of the gate to the far cloud. `t` goes from 0 to 1.
 export const FLIGHT = new T.CatmullRomCurve3([[0, 0, .500], [-.050, .420, -.250], [.480, .850, -.800], [-.420, 1.250, -1.100], [.180, 1.640, -1.280], [.120, 1.780, -1.380]].map((at) => new T.Vector3(...at)));
 
-// The sky behind the gate. The clouds are pictures (see pictures.mjs) that fly past at different speeds.
+// The sky behind the gate: it is always evening there, so that the internet is a place of its own. The
+// clouds are pictures (see pictures.mjs) that fly past at different speeds, and the low sun colors them.
 const skyShader = `
 varying vec2 at;
 uniform sampler2D one, two, three;
@@ -563,16 +574,24 @@ uniform float time;
 vec4 cloud(sampler2D sheet, float x, float y, float wide, float speed, float start) {
   float far = mod(start + time * speed, 1.0 + wide * 2.0) - wide;
   vec2 own = vec2((at.x - far) / wide + 0.5, (at.y - y) / (wide * 0.72) + 0.5);
-  return own.x > 0.0 && own.x < 1.0 && own.y > 0.0 && own.y < 1.0 ? texture2D(sheet, own) : vec4(0.0);
+  vec4 seen = own.x > 0.0 && own.x < 1.0 && own.y > 0.0 && own.y < 1.0 ? texture2D(sheet, own) : vec4(0.0);
+  // Dark parts become violet, and bright parts get the light of the sun.
+  float light = smoothstep(0.45, 1.0, seen.r);
+  seen.rgb = mix(vec3(0.74, 0.24, 0.36), vec3(1.0, 0.86, 0.66), light);
+  return seen;
 }
 
 void main() {
-  vec3 seen = mix(vec3(0.62, 0.86, 1.0), vec3(0.16, 0.50, 0.96), smoothstep(0.05, 0.62, at.y));
-  seen = mix(seen, vec3(0.06, 0.24, 0.78), smoothstep(0.55, 1.0, at.y));
-  vec4 layer = cloud(three, 0.0, 0.300, 0.300, 0.00022, 0.30) * 0.7;
+  vec3 seen = mix(vec3(1.0, 0.74, 0.30), vec3(1.0, 0.36, 0.14), smoothstep(0.10, 0.46, at.y));
+  seen = mix(seen, vec3(0.94, 0.20, 0.16), smoothstep(0.40, 0.74, at.y));
+  seen = mix(seen, vec3(0.55, 0.10, 0.34), smoothstep(0.70, 1.0, at.y));
+  float sun = length((at - vec2(0.50, 0.30)) * vec2(1.55, 1.0));
+  seen += vec3(1.0, 0.55, 0.15) * 0.45 * exp(-sun * 7.0);
+  seen = mix(seen, vec3(1.0, 0.93, 0.62), 1.0 - smoothstep(0.112, 0.118, sun));
+  vec4 layer = cloud(three, 0.0, 0.300, 0.300, 0.00022, 0.30) * 0.8;
   seen = mix(seen, layer.rgb, layer.a);
   layer = cloud(one, 0.0, 0.830, 0.340, 0.00030, 1.10) * 0.8;
-  seen = mix(seen, layer.rgb, layer.a);
+  seen = mix(seen, layer.rgb * 0.9, layer.a);
   layer = cloud(two, 0.0, 0.180, 0.460, 0.00044, 0.85) * 0.9;
   seen = mix(seen, layer.rgb, layer.a);
   layer = cloud(one, 0.0, 0.420, 0.420, 0.00062, 0.10);
@@ -625,7 +644,7 @@ function internet() {
   sky.position.set(0, 1.350, -.200);
   root.add(sky);
   // The cloud where the good names arrive.
-  const home = new T.Mesh(new T.PlaneGeometry(1.450, 1.044), new T.MeshBasicMaterial({ map: two, transparent: true, depthWrite: false, fog: false }));
+  const home = new T.Mesh(new T.PlaneGeometry(1.450, 1.044), new T.MeshBasicMaterial({ map: two, color: "#ffc39a", transparent: true, depthWrite: false, fog: false }));
   root.add(home);
 
   // One chain of lamps goes over the arch, and one goes around the sign.
@@ -686,38 +705,93 @@ function arrow() {
 
 const LEAVES = ["#e8622c", "#f28a2e", "#f7b03c", "#d9432b", "#ffcf56", "#c93a2c"];
 
-function autumnTree(p, x, z, size, warm) {
-  p.feel(0, .700).rod(.085 * size, .170 * size, 1.300 * size, "#6d4530", x, .600 * size, z);
+// Leaves in the shade are a deep red. Black would make the yellow ones look green.
+const SHADED = new T.Color("#a52a14");
 
-  for (const [lean, high, long] of [[-.700, 1.150, .800], [.750, 1.050, .760], [-.250, 1.350, .700], [.300, 1.400, .700]]) {
-    p.rod(.030 * size, .060 * size, long * size, "#6d4530", x - Math.sin(lean) * long * .420 * size, high * size, z, 0, 0, lean);
+// Collects thousands of leaves and draws them together. Every leaf is a small folded shape.
+function foliage() {
+  const leaves = [];
+  const up = new T.Vector3(0, 1, 0);
+  return {
+    // A bunch of leaves around a point. The leaves at the top get more light than those inside and below.
+    bunch(at, fat, amount, long, warm, seed) {
+      for (let i = 0; i < amount; i++) {
+        const high = 1 - 2 * (i + .500) / amount;
+        const turn = i * 2.400 + luck(i, seed) * .800;
+        const wide = Math.sqrt(1 - high * high);
+        const out = new T.Vector3(Math.cos(turn) * wide, high, Math.sin(turn) * wide);
+        const far = fat * (.620 + luck(i, seed + 1) * .480);
+        const lean = out.clone().add(new T.Vector3(luck(i, seed + 2) - .500, luck(i, seed + 3) - .750, luck(i, seed + 4) - .500).multiplyScalar(1.300)).normalize();
+        const color = new T.Color(LEAVES[(warm + Math.floor(luck(i, seed + 5) * 2.400) + (high > .250 ? 1 : 0)) % 6]).lerp(SHADED, .520 - .300 * (high + 1) / 2 - .220 * (far / fat - .620) / .480);
+        leaves.push({ at: at.clone().addScaledVector(out, far).setY(at.y + out.y * far * .860), lean, spin: luck(i, seed + 6) * PI * 2, long: long * (.750 + luck(i, seed + 7) * .600), color });
+      }
+    },
+    done(parent) {
+      const shape = new T.BufferGeometry();
+      // Two halves that are folded along the middle, with a tip.
+      const [side, fold] = [.300, .110];
+      const spots = [[0, 0, 0], [side, .360, fold], [side * .640, .720, fold * .600], [0, 1, 0], [-side, .360, fold], [-side * .640, .720, fold * .600]];
+      shape.setAttribute("position", new T.Float32BufferAttribute([[0, 1, 2], [0, 2, 3], [0, 5, 4], [0, 3, 5]].flat().flatMap((k) => spots[k]), 3));
+      shape.computeVertexNormals();
+      const mesh = new T.InstancedMesh(shape, new T.MeshLambertMaterial({ side: T.DoubleSide, emissive: "#ff8a3c", emissiveIntensity: .100 }), leaves.length);
+      const [place, turn, own, size] = [new T.Matrix4(), new T.Quaternion(), new T.Quaternion(), new T.Vector3()];
+      leaves.forEach(({ at, lean, spin, long, color }, i) => {
+        turn.setFromUnitVectors(up, lean).multiply(own.setFromAxisAngle(up, spin));
+        mesh.setMatrixAt(i, place.compose(at, turn, size.setScalar(long)));
+        mesh.setColorAt(i, color);
+      });
+      // Their own shadows would cost a lot of time in every frame, so the colors above do that work.
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      parent.add(mesh);
+    },
+  };
+}
+
+const BARK = "#6d4530";
+
+// The trunk splits into thinner and thinner branches, and bunches of leaves sit at their ends.
+function autumnTree(p, leaves, x, z, size, warm) {
+  const up = new T.Vector3(0, 1, 0);
+  const seed = Math.round(x * 10 + 300);
+
+  function branch(from, way, long, thick, depth, k) {
+    const to = from.clone().addScaledVector(way, long);
+    const { x: rx, y: ry, z: rz } = new T.Euler().setFromQuaternion(new T.Quaternion().setFromUnitVectors(up, way));
+    const middle = from.clone().lerp(to, .500);
+    p.add(new T.CylinderGeometry(thick * .660, thick, long * 1.060, 9), BARK, middle.x, middle.y, middle.z, rx, ry, rz);
+
+    if (depth < 2) {
+      leaves.bunch(to, (.330 + luck(k, seed) * .130) * size, 76, .165 * size, warm + (to.y > 1.900 * size ? 1 : 0), k * 9 + seed);
+      p.feel(0, .800).add(new T.IcosahedronGeometry(.190 * size, 1), "#8d3420", to.x, to.y, to.z).feel(0, .700);
+    }
+
+    if (!depth) {
+      return;
+    }
+
+    const amount = depth === 3 ? 4 : 3;
+
+    for (let i = 0; i < amount; i++) {
+      const turn = i / amount * PI * 2 + luck(k + i, seed + 1) * 1.200 + k;
+      const wide = (depth === 3 ? .640 : .700) + luck(k + i, seed + 2) * .300;
+      const next = new T.Vector3(Math.cos(turn) * wide, .720, Math.sin(turn) * wide * .800).addScaledVector(way, .350).normalize();
+      branch(to, next, long * (depth === 3 ? .640 : .680) * (.850 + luck(k + i, seed + 3) * .300), thick * .580, depth - 1, k * 4 + i + 1);
+    }
   }
 
-  for (let i = 0; i < 4; i++) {
-    p.ball(.200 * size, .070 * size, .090 * size, "#6d4530", x + Math.sin(i * 1.700) * .160 * size, .030, z + Math.cos(i * 1.700) * .130 * size, 0, i * 1.700 - PI / 2, 0);
-  }
+  p.feel(0, .700);
+  branch(new T.Vector3(x, 0, z), new T.Vector3((luck(1, seed) - .500) * .180, 1, 0).normalize(), 1.050 * size, .135 * size, 3, 0);
 
-  // Round bunches, light at the top, and small leaves that stick out of them.
-  const bunches = Array.from({ length: 17 }, (_, i) => {
-    const turn = i * 2.400;
-    const far = Math.sqrt(i / 17) * .860;
-    return { x: x + Math.cos(turn) * far * size, y: (2.080 - far * far * .620 + (luck(i, x) - .500) * .300) * size, z: z + Math.sin(turn) * far * .800 * size, fat: (.460 - i * .010) * size };
-  });
-  p.feel(0, .800);
-  bunches.forEach((one, i) => p.add(new T.IcosahedronGeometry(one.fat, 3), LEAVES[(warm + (one.y > 1.950 * size ? 2 : i % 2)) % 6], one.x, one.y, one.z, i, i * 2, 0, 1, .880, 1));
-  p.feel(.100, .300);
-
-  for (let i = 0; i < 950; i++) {
-    const { x: ownX, y, z: ownZ, fat } = bunches[i % bunches.length];
-    const up = 1 - luck(i, 5) * 1.700;
-    const turn = luck(i, 6) * PI * 2;
-    const wide = Math.sqrt(Math.max(0, 1 - up * up));
-    p.add(new T.CircleGeometry((.040 + luck(i, 7) * .036) * size, 6), LEAVES[(warm + Math.floor(luck(i, 8) * 3) + (up > .300 ? 1 : 0)) % 6], ownX + Math.sin(turn) * wide * fat * 1.030, y + up * fat * .920, ownZ + Math.cos(turn) * wide * fat * 1.030, ...turned(turn, -up * .900 + (luck(i, 9) - .500) * .900));
+  for (let i = 0; i < 5; i++) {
+    const turn = i * PI * 2 / 5 + .400;
+    p.ball(.200 * size, .060 * size, .070 * size, BARK, x + Math.cos(turn) * .150 * size, .020, z + Math.sin(turn) * .130 * size, 0, -turn, -.250);
   }
 }
 
 function outside() {
   const root = group();
+  const leaves = foliage();
   const p = sculpt().feel(0, .500);
   p.box(70, .300, 34, 0, "#93c163", 0, -.210, -15.300).box(70, 2, .120, 0, "#7a5236", 0, -1.080, 1.680).box(70, .070, .160, .010, "#a9d072", 0, -.050, 1.700);
 
@@ -757,7 +831,7 @@ function outside() {
   }
 
   p.box(42, .070, .030, 0, "#efe2cf", 0, .160, -4.330).box(42, .070, .030, 0, "#efe2cf", 0, .430, -4.330);
-  [[-1.300, -5.200, 1.050, 0], [2.300, -5.800, 1.250, 1], [6.500, -6.200, 1.350, 0], [11, -5, 1.050, 2], [-12, -5.400, 1.250, 1], [15.500, -6, 1.250, 0], [-17, -5, 1.050, 2], [-6.500, -6.500, 1.200, 1]].forEach(([x, z, size, warm]) => autumnTree(p, x, z, size, warm));
+  [[-1.300, -5.200, 1.050, 0], [2.300, -5.800, 1.250, 1], [6.500, -6.200, 1.350, 0], [11, -5, 1.050, 2], [-12, -5.400, 1.250, 1], [15.500, -6, 1.250, 0], [-17, -5, 1.050, 2], [-6.500, -6.500, 1.200, 1]].forEach(([x, z, size, warm]) => autumnTree(p, leaves, x, z, size, warm));
 
   // Hills with small trees, and a village far away.
   p.feel(0, .500);
@@ -766,7 +840,9 @@ function outside() {
   for (let i = 0; i < 70; i++) {
     const x = -26 + luck(i, 21) * 54;
     const size = .280 + luck(i, 22) * .300;
-    p.add(new T.IcosahedronGeometry(size, 2), LEAVES[Math.floor(luck(i, 23) * 6)], x, .600 + luck(i, 24) * .900, -12 - luck(i, 25) * 1.500, i, 0, 0, 1, 1.150, 1).rod(.040, .050, .800, "#6d4530", x, .300, -13);
+    const at = new T.Vector3(x, .600 + luck(i, 24) * .900, -12 - luck(i, 25) * 1.500);
+    p.rod(.030, .055, at.y, BARK, x, at.y / 2, at.z).add(new T.IcosahedronGeometry(size * .700, 1), "#9a3d22", at.x, at.y, at.z);
+    leaves.bunch(at, size, 70, .210, Math.floor(luck(i, 23) * 6), i);
   }
 
   for (let i = 0; i < 16; i++) {
@@ -776,6 +852,7 @@ function outside() {
   }
 
   p.done(root);
+  leaves.done(root);
 
   // Leaves that fall slowly.
   const amount = 26;
