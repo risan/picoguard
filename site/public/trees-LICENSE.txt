@@ -1,6 +1,8 @@
-The MIT License (MIT)
+The trees were grown with ProcThreeTree (https://github.com/maxliebscher/ProcThreeTree):
 
-Copyright (c) Liam Brummitt and contributors.
+MIT License
+
+Copyright (c) 2026 SamG-Coder and contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

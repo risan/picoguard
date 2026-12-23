@@ -1,0 +1,12 @@
+{
+  "name": "picoguard-scene",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.55.0"
+  }
+}
