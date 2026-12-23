@@ -297,7 +297,8 @@ import { makeView } from "./view.js";
       const target = bad.reduce((best, one) => (!best || one.x > best.x ? one : best), null);
 
       if (target) {
-        const side = pico.x >= target.x ? 1 : -1;
+        // Between the door and a name that is close to it, Pico has no room for the hammer.
+        const side = pico.x >= target.x || target.x - REACH - 8 < place.door + 24 ? 1 : -1;
         const near = Math.abs(Math.abs(pico.x - target.x) - REACH) < 13;
         const late = target.x > place.gate - 90;
 
@@ -714,6 +715,8 @@ import { makeView } from "./view.js";
 
     if (run && !frame) {
       last = performance.now();
+      // The time without pictures says nothing about the speed.
+      Object.assign(speed, { start: 0, frames: 0 });
       frame = requestAnimationFrame(loop);
     } else if (!run && frame) {
       cancelAnimationFrame(frame);
@@ -858,7 +861,13 @@ import { makeView } from "./view.js";
     update();
 
     if (FILM) {
-      window.film = { tick, draw, look, state: () => ({ clock, crowd: crowd.map(({ kind, mode, x }) => [kind, mode, Math.round(x)]), waiting: waiting.length, flats: world.children.length, out: counts.out, playing: Boolean(frame), pico: pico.mode, px: Math.round(pico.x), door: place.door, gate: place.gate }) };
+      window.film = { tick, draw, look, put: (x, own) => {
+        crowd.forEach(remove);
+        addName("pc", "ad", "test.example");
+        Object.assign(crowd[0], { x, y: 0, vy: 0, size: 1, mode: "walk" });
+        pico.x = own;
+        nextName = clock + 9999;
+      }, state: () => ({ clock, crowd: crowd.map(({ kind, mode, x }) => [kind, mode, Math.round(x)]), waiting: waiting.length, flats: world.children.length, out: counts.out, playing: Boolean(frame), pico: pico.mode, px: Math.round(pico.x), door: place.door, gate: place.gate }) };
     }
   });
 })();
