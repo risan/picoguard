@@ -717,9 +717,10 @@ and their answers are cached when they land.
 
 `GET /api/status` has `since` (Unix seconds: the start, or the last clear, that the counters,
 top lists and Upstreams card count from), `retention_days` and `hourly`, the last 24 hourly
-buckets (UTC hours, oldest first). `counters.upstream` counts the queries that waited for a server.
-The tallies of the servers are higher, because they also count the lookups that renew cached
-answers in the background. With a password it also has
+buckets (UTC hours, oldest first). `counters.upstream` counts the queries that
+ended with the answer of a server; blocked, rewritten and failed ones have their own counters. The
+tallies of the servers count lookups instead: also those that renew cached answers in the
+background, and one lookup that several queries wait for only once. With a password it also has
 `"stats_saving": {"enabled": true, "last_saved": 1730600000, "error": null}`: `enabled` is
 `[stats] persist`, `last_saved` the Unix time of the last write of `stats.json` since start (`null`
 before one) and `error` why the last write failed, until one works.

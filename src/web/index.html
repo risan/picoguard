@@ -842,8 +842,8 @@ function showCards(counters, percent) {
     ["Blocked", blocked, percent + " % of queries"
       + (counters.blocked_response ? ", " + count(counters.blocked_response) + " of them by the answer" : "")],
     ["Answered from cache", counters.cached, share(counters.cached, counters.total)],
-    ["Not in cache", counters.upstream, share(counters.upstream, counters.total)
-      + ", " + count(counters.errors) + " failed, " + count(counters.dropped) + " dropped while busy"],
+    ["Answered by a server", counters.upstream, share(counters.upstream, counters.total)
+      + ". " + count(counters.errors) + " failed, " + count(counters.dropped) + " dropped while busy"],
   ];
 
   $("cards").replaceChildren(...items.map(([label, value, sub]) => {
