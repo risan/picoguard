@@ -217,7 +217,8 @@ h1 { max-width: 12em; }
 
 /* The line-up */
 .hint { font-weight: 700; color: var(--red); }
-.lineup { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0 16px; margin: 32px calc(var(--gutter) * -1) 0; padding: 0 var(--gutter); text-align: center;
+/* The hammer may go over the edge, but the page must not become wider. */
+.lineup { position: relative; overflow-x: clip; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0 16px; margin: 32px calc(var(--gutter) * -1) 0; padding: 0 var(--gutter); text-align: center;
   background: repeating-linear-gradient(var(--pink) 0 2px, #0000 2px 48px) 0 0 / 100% 192px no-repeat, linear-gradient(var(--ink), var(--ink)) 0 192px / 100% 5px no-repeat; }
 .lineup li { display: grid; grid-template-rows: auto auto 1fr auto; justify-items: center; position: relative; }
 .lineup .cast { height: 214px; width: auto; aspect-ratio: 180 / 190; margin-bottom: -2px; }
@@ -230,7 +231,10 @@ h1 { max-width: 12em; }
 /* The mouse pointer is the toy hammer. */
 .aimed, .aimed button { cursor: none; }
 .hammer { position: absolute; z-index: 5; left: 0; top: 0; width: 150px; height: 150px; margin: -34px 0 0 -24px; pointer-events: none; opacity: 0; transition: opacity .12s; }
-.hammer.on { opacity: 1; }
+/* `aim` follows the mouse, and `on` is a strike without a mouse. The end of one must not hide the other. */
+.hammer.aim, .hammer.on { opacity: 1; }
+.hammer.flip { margin-left: -126px; }
+.hammer.flip img { scale: -1 1; }
 .hammer img { width: 100%; height: auto; transform-origin: 50% 92%; transform: rotate(16deg); transition: transform .16s cubic-bezier(.3, 1.500, .6, 1); }
 .hammer.down img { transform: rotate(-62deg); transition: transform .07s ease-in; }
 /* The glass over the ad of YouTube throws the hammer back. */
@@ -276,7 +280,7 @@ h1 { max-width: 12em; }
 .spot.aim { visibility: hidden; transition: none; }
 .spot i { position: absolute; left: 0; top: 0; width: 1px; height: 1px; }
 .spot i + i { left: 100%; }
-.piece { position: absolute; z-index: 3; left: 50%; top: 10px; box-sizing: content-box; width: min(952px, 100% - 8px); aspect-ratio: calc(var(--w) * 1600) / calc(var(--h) * 1024); transform: translateX(-50%) perspective(1500px) rotateX(calc(var(--lean-y, 0) * -5deg)) rotateY(calc(var(--lean-x, 0) * 7deg)) translate(calc(var(--lean-x, 0) * 16px), calc(var(--lean-y, 0) * 8px)); overflow: hidden; background: #fff; border: 4px solid var(--ink); border-radius: 14px; box-shadow: 0 8px 0 var(--ink), 0 30px 40px #470b2740; }
+.piece { position: absolute; z-index: 3; left: 50%; top: var(--top, 10px); box-sizing: content-box; width: min(952px, 100% - 8px); aspect-ratio: calc(var(--w) * 1600) / calc(var(--h) * 1024); transform: translateX(-50%) perspective(1500px) rotateX(calc(var(--lean-y, 0) * -5deg)) rotateY(calc(var(--lean-x, 0) * 7deg)) translate(calc(var(--lean-x, 0) * 16px), calc(var(--lean-y, 0) * 8px)); overflow: hidden; background: #fff; border: 4px solid var(--ink); border-radius: 14px; box-shadow: 0 8px 0 var(--ink), 0 30px 40px #470b2740; }
 .piece img { position: absolute; left: calc(var(--x) / var(--w) * -100%); top: calc(var(--y) / var(--h) * -100%); width: calc(10000% / var(--w)); height: auto; max-width: none; }
 #p-day { --x: 1; --y: 30.200; --w: 98; --h: 39.600; }
 #p-allow { --x: 1; --y: 36.350; --w: 98; --h: 27.300; }
@@ -284,7 +288,7 @@ h1 { max-width: 12em; }
 #p-pause { --x: 1; --y: 10; --w: 98; --h: 15.400; }
 #p-apps { --x: 1; --y: 34.400; --w: 98; --h: 31.200; }
 #p-names { --x: 1; --y: 32.600; --w: 98; --h: 34.800; }
-.tabbed #p-pause .piece { top: 60px; }
+.tabbed #p-pause { --top: 60px; }
 .beam { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; max-width: none; overflow: visible; pointer-events: none; }
 .menu { position: relative; z-index: 3; display: grid; grid-template-columns: repeat(6, 1fr); gap: 0 8px; margin-top: 32px; }
 .menu button { position: relative; display: grid; justify-items: center; align-content: start; gap: 4px; padding: 24px 8px 12px; background: linear-gradient(var(--lit, #fff6f7) 56%, var(--low, #eebccb) 0) 50% 2px / calc(100% - 13px) 10px no-repeat; border: 0; }
@@ -456,12 +460,12 @@ footer { background: linear-gradient(var(--blush), #bfe5fc 30%, #8fd0fa); overfl
   .views { height: 400px; }
   .map { bottom: 26px; width: 330px; margin-left: -165px; box-shadow: 0 0 0 7px var(--ink), 0 9px 0 7px #2f0a20, 0 34px 40px #470b2766; }
   .spot { box-shadow: 0 0 0 2px var(--ink); }
-  .piece { top: 6px; border-width: 3px; }
+  .piece { top: var(--top, 6px); border-width: 3px; }
   #p-day { --y: 31; --w: 52; --h: 38.600; }
   #p-allow { --x: 34.500; --y: 36.350; --w: 64.500; --h: 27.300; }
   #p-why { --w: 46; }
   #p-pause { --x: 52; --w: 47; }
-  .tabbed #p-pause .piece { top: 40px; }
+  .tabbed #p-pause { --top: 40px; }
   #p-apps { --w: 50; }
   #p-names { --w: 54; }
   .menu { grid-template-columns: 1fr 1fr; margin-top: 16px; }

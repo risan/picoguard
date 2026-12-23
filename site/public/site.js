@@ -84,20 +84,25 @@ const plays = () => root.contains("playable") && !root.contains("halt");
 // Parts that the visitor started with a click. They move also when nothing else does, until the next pause.
 const asked = new Set();
 const moves = (part) => (plays() || asked.has(part)) && !document.hidden && shown.has(part);
+// After a pause nothing goes on by itself, so what has started must end.
+const rests = (part) => !plays() && !asked.has(part);
 const waiting = new Map();
 const changes = [];
+// When the browser showed or hid this tab for the last time.
+let resumed = 0;
 
-// Waits until this part may move.
-const turn = (part) => new Promise((done) => {
-  moves(part) ? done() : waiting.set(done, part);
+const until = (ready) => new Promise((done) => {
+  ready() ? done() : waiting.set(done, ready);
 });
+// Waits until this part may move.
+const turn = (part) => until(() => moves(part));
 
 function refresh() {
   document.querySelectorAll(".hero, .lineup, .tour, .ask-us, footer").forEach((part) => part.classList.toggle("moving", moves(part)));
   changes.forEach((change) => change());
 
-  for (const [done, part] of waiting) {
-    if (moves(part)) {
+  for (const [done, ready] of waiting) {
+    if (ready()) {
       waiting.delete(done);
       done();
     }
@@ -105,7 +110,7 @@ function refresh() {
 }
 
 // Calls `step` for every picture, with the time that has passed, until it returns true. The time stands still while
-// this part may not move.
+// this part is not in view. A pause goes straight to the end, because the page must not keep half-counted numbers.
 async function run(part, step) {
   const picture = () => new Promise(requestAnimationFrame);
   let time = 0;
@@ -113,12 +118,19 @@ async function run(part, step) {
 
   for (;;) {
     if (!moves(part)) {
-      await turn(part);
+      await until(() => moves(part) || rests(part));
+
+      if (rests(part)) {
+        step(Infinity);
+        return;
+      }
+
       last = await picture();
     }
 
     const now = await picture();
-    time += now - last;
+    // The browser gives no pictures while it shows another tab or the computer sleeps. That time does not count.
+    time += Math.max(0, Math.min(100, now - Math.max(last, resumed)));
     last = now;
 
     if (moves(part) && step(time)) {
@@ -136,7 +148,15 @@ new MutationObserver(() => {
   halted = root.contains("halt");
   refresh();
 }).observe(document.documentElement, { attributeFilter: ["class"] });
-document.addEventListener("visibilitychange", refresh);
+// The class is already there when somebody pauses a wave that they started during a pause.
+document.addEventListener("rest", () => {
+  asked.clear();
+  refresh();
+});
+document.addEventListener("visibilitychange", () => {
+  resumed = performance.now();
+  refresh();
+});
 
 function start(id, play) {
   const part = document.getElementById(id);
@@ -286,6 +306,7 @@ start("weigh", async (part) => {
         return false;
       }
 
+      sides[0].blocks.forEach((block) => block.removeAttribute("transform"));
       lean(MOST);
       return true;
     });
@@ -383,6 +404,8 @@ start("lineup", (part) => {
   const hold = (x, y) => {
     const box = part.getBoundingClientRect();
     hammer.style.transform = `translate(${x - box.left}px, ${y - box.top}px)`;
+    // At the right edge the hammer turns around, so that it stays in the window.
+    hammer.classList.toggle("flip", x > box.right - 140);
   };
 
   async function hit(one) {
@@ -419,7 +442,6 @@ start("lineup", (part) => {
     button.append(...still.children);
     still.replaceWith(button);
     const free = one.classList.contains("free");
-    const show = () => hammer.classList.add("on");
     const ghost = document.createElement("span");
     ghost.className = "ghost";
     ghost.innerHTML = '<img src="/cast-ghost.webp" width="120" height="130" alt="">';
@@ -434,23 +456,24 @@ start("lineup", (part) => {
 
     // The place where the creature stands. The creature itself changes its shape, so it cannot tell where the mouse is.
     one.addEventListener("pointermove", ({ pointerType, clientX, clientY }) => {
-      const near = pointerType === "mouse" && clientY < one.getBoundingClientRect().top + button.offsetHeight;
+      // The mouse pointer goes away only when there is a hammer to take its place.
+      const near = pointerType === "mouse" && hammer.firstChild.complete && hammer.firstChild.naturalWidth > 0 && clientY < one.getBoundingClientRect().top + button.offsetHeight;
       hold(clientX, clientY);
-      near ? show() : hammer.classList.remove("on");
+      hammer.classList.toggle("aim", near);
       one.classList.toggle("aimed", near);
     });
     one.addEventListener("pointerleave", () => {
-      hammer.classList.remove("on");
+      hammer.classList.remove("aim");
       one.classList.remove("aimed");
     });
     button.addEventListener("click", async ({ detail, clientX, clientY }) => {
       const box = button.getBoundingClientRect();
-      const mouse = hammer.classList.contains("on");
+      const mouse = hammer.classList.contains("aim");
 
       // A finger and the keyboard have no pointer, so the hammer comes for a moment.
       if (!mouse) {
         hold(detail ? clientX : box.left + box.width / 2, detail ? clientY : box.top + box.height / 2);
-        show();
+        hammer.classList.add("on");
       }
 
       hammer.classList.add("down");
@@ -571,7 +594,7 @@ start("tour", async (part) => {
       const old = document.createElement("div");
       old.className = "leaving";
       old.setAttribute("aria-hidden", "true");
-      ["--x", "--y", "--w", "--h"].forEach((name) => old.style.setProperty(name, was.getPropertyValue(name)));
+      ["--x", "--y", "--w", "--h", "--top"].forEach((name) => old.style.setProperty(name, was.getPropertyValue(name)));
       old.append(last.querySelector(".piece").cloneNode(true));
       old.querySelector("img").alt = "";
       views.append(old);
