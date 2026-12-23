@@ -123,11 +123,11 @@ function underGlass(inside) {
         vec3 side = normalize(way);
         float rim = 1.0 - abs(dot(side, normalize(eye)));
         // Two bright stripes, like a window that is mirrored in the glass.
-        float left = smoothstep(0.05, 0.0, abs(side.x + 0.66) - 0.07) * smoothstep(0.62, 0.40, side.y);
-        float small = smoothstep(0.03, 0.0, abs(side.x + 0.86) - 0.015) * smoothstep(0.50, 0.30, side.y);
-        float right = smoothstep(0.04, 0.0, abs(side.x - 0.80) - 0.03) * smoothstep(0.30, 0.10, side.y) * 0.6;
+        float left = (1.0 - smoothstep(0.0, 0.05, abs(side.x + 0.66) - 0.07)) * (1.0 - smoothstep(0.40, 0.62, side.y));
+        float small = (1.0 - smoothstep(0.0, 0.03, abs(side.x + 0.86) - 0.015)) * (1.0 - smoothstep(0.30, 0.50, side.y));
+        float right = (1.0 - smoothstep(0.0, 0.04, abs(side.x - 0.80) - 0.03)) * (1.0 - smoothstep(0.10, 0.30, side.y)) * 0.6;
         float shine = clamp(left + small + right, 0.0, 1.0);
-        gl_FragColor = vec4(mix(vec3(0.42, 0.66, 0.88), vec3(1.0), max(shine, smoothstep(0.7, 0.4, rim))) * 0.5, 0.10 + pow(rim, 2.2) * 0.80 + shine * 0.55);
+        gl_FragColor = vec4(mix(vec3(0.42, 0.66, 0.88), vec3(1.0), max(shine, 1.0 - smoothstep(0.4, 0.7, rim))) * 0.5, 0.10 + pow(rim, 2.2) * 0.80 + shine * 0.55);
       }` }));
   root.add(glass);
   return root;

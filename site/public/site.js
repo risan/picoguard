@@ -1,6 +1,8 @@
 "use strict";
 
 const root = document.documentElement.classList;
+// The page works as well without sounds.
+const noise = (...what) => window.sound?.(...what);
 
 // Without this script all panels show. With it they become tabs: click, or the arrow keys.
 function openTab(tab) {
@@ -77,20 +79,63 @@ const watch = new IntersectionObserver((entries) => entries.forEach(({ target, i
   refresh();
 }), { threshold: 0.35 });
 const wait = (time) => new Promise((done) => setTimeout(done, time));
-// guard.js sets both classes. Without it there is no pause button, so nothing moves.
-const moves = (part) => root.contains("playable") && !root.contains("halt") && !document.hidden && shown.has(part);
+// guard.js sets both classes. Without it there is no pause button, so nothing moves by itself.
+const plays = () => root.contains("playable") && !root.contains("halt");
+// Parts that the visitor started with a click. They move also when nothing else does, until the next pause.
+const asked = new Set();
+const moves = (part) => (plays() || asked.has(part)) && !document.hidden && shown.has(part);
+const waiting = new Map();
+const changes = [];
 
-async function turn(part) {
-  while (!moves(part)) {
-    await wait(300);
+// Waits until this part may move.
+const turn = (part) => new Promise((done) => {
+  moves(part) ? done() : waiting.set(done, part);
+});
+
+function refresh() {
+  document.querySelectorAll(".hero, .lineup, .tour, .ask-us, footer").forEach((part) => part.classList.toggle("moving", moves(part)));
+  changes.forEach((change) => change());
+
+  for (const [done, part] of waiting) {
+    if (moves(part)) {
+      waiting.delete(done);
+      done();
+    }
   }
 }
 
-function refresh() {
-  document.querySelectorAll(".lineup, .ask-us, footer").forEach((part) => part.classList.toggle("moving", moves(part)));
+// Calls `step` for every picture, with the time that has passed, until it returns true. The time stands still while
+// this part may not move.
+async function run(part, step) {
+  const picture = () => new Promise(requestAnimationFrame);
+  let time = 0;
+  let last = await picture();
+
+  for (;;) {
+    if (!moves(part)) {
+      await turn(part);
+      last = await picture();
+    }
+
+    const now = await picture();
+    time += now - last;
+    last = now;
+
+    if (moves(part) && step(time)) {
+      return;
+    }
+  }
 }
 
-new MutationObserver(refresh).observe(document.documentElement, { attributeFilter: ["class"] });
+let halted = root.contains("halt");
+new MutationObserver(() => {
+  if (!halted && root.contains("halt")) {
+    asked.clear();
+  }
+
+  halted = root.contains("halt");
+  refresh();
+}).observe(document.documentElement, { attributeFilter: ["class"] });
 document.addEventListener("visibilitychange", refresh);
 
 function start(id, play) {
@@ -134,19 +179,18 @@ start("calls", async (part) => {
 
     // First only the name shows, then what the lists say, and then the answer.
     for (const step of ["s1", "s2", ""]) {
+      await turn(part);
       lane.className = `lane ${good ? "yes" : "no"} ${step}`;
       await wait(step ? 620 : 1300);
     }
   }
 });
 
-function count(number, total, time, write = (value) => Math.round(value).toLocaleString("en")) {
-  const from = performance.now();
-  return new Promise((done) => requestAnimationFrame(function step(now) {
-    const part = Math.min(1, Math.max(0, now - from) / time);
-    number.textContent = write(total * part);
-    part < 1 ? requestAnimationFrame(step) : done();
-  }));
+function count(part, number, total, long, write = (value) => Math.round(value).toLocaleString("en")) {
+  return run(part, (time) => {
+    number.textContent = write(total * Math.min(1, time / long));
+    return time >= long;
+  });
 }
 
 // Blocks fall into both pans of a scale at the same speed. picoguard is ready long before AdGuard Home, whose
@@ -175,18 +219,16 @@ start("weigh", async (part) => {
     });
   };
 
-  const fill = () => new Promise((done) => {
-    const from = performance.now();
+  const fill = () => {
     const full = sides[1].blocks.length * EACH + FALL + 700;
-    let last = from;
+    let last = 0;
     let [speed, swing, push] = [0, 0, 0];
     let [hop, up] = [0, 0];
     let landed = false;
 
-    requestAnimationFrame(function step(now) {
-      const time = Math.max(0, now - from);
-      const pass = Math.min(.033, Math.max(0, now - last) / 1000);
-      last = now;
+    return run(part, (time) => {
+      const pass = Math.min(.033, (time - last) / 1000);
+      last = time;
       const [light, heavy] = sides.map(({ number, blocks, high, sure }) => {
         let down = 0;
         blocks.forEach((block, i) => {
@@ -241,13 +283,13 @@ start("weigh", async (part) => {
       }
 
       if (time < full + FEATHER + 2600) {
-        requestAnimationFrame(step);
-      } else {
-        lean(MOST);
-        done();
+        return false;
       }
+
+      lean(MOST);
+      return true;
     });
-  });
+  };
   const clear = () => {
     part.classList.add("empty");
     sides.forEach(({ blocks }) => blocks.forEach((block) => {
@@ -265,15 +307,15 @@ start("weigh", async (part) => {
     lean(MOST);
   };
   // Without its load the beam comes back to the middle.
-  const empty = () => new Promise((done) => {
-    const [from, start] = [performance.now(), angle];
+  const empty = () => {
+    const start = angle;
     part.classList.add("empty");
-    requestAnimationFrame(function step(now) {
-      const time = Math.max(0, now - from) / 700;
+    return run(part, (now) => {
+      const time = now / 700;
       lean(time < 1 ? start * (1 - time) ** 2 * Math.cos(time * 7) : 0);
-      time < 1 ? requestAnimationFrame(step) : done();
+      return time >= 1;
     });
-  });
+  };
 
   async function play() {
     if (part.classList.contains("busy")) {
@@ -294,21 +336,22 @@ start("weigh", async (part) => {
   let used = false;
   part.querySelectorAll(".again, .scale").forEach((one) => one.addEventListener("click", () => {
     used = true;
+    asked.add(part);
+    refresh();
     play();
   }));
 
   // The scale waits without its load, but only when the animation will really play.
-  while (!used && !moves(part)) {
-    if (root.contains("playable") && !root.contains("halt")) {
-      clear();
-      lean(0);
-    } else {
-      complete();
+  let ready = false;
+  changes.push(() => {
+    if (!used && ready !== plays()) {
+      ready = plays();
+      ready ? clear() : complete();
+      lean(ready ? 0 : MOST);
     }
-
-    await wait(300);
-  }
-
+  });
+  await turn(part);
+  used = true;
   play();
 });
 
@@ -324,7 +367,7 @@ start("facts", async (part) => {
 
     if (number.dataset.to) {
       const total = Number(number.dataset.to);
-      await count(number, total, 1000, (value) => `${before}${total > 100 ? Math.round(value).toLocaleString("en") : value.toFixed(1)}${after}`);
+      await count(part, number, total, 1000, (value) => `${before}${total > 100 ? Math.round(value).toLocaleString("en") : value.toFixed(1)}${after}`);
       number.textContent = text;
     }
   });
@@ -352,13 +395,13 @@ start("lineup", (part) => {
     const before = tag.textContent;
     const free = one.classList.contains("free");
     one.classList.add(free ? "boing" : "squashed");
-    sound(free ? "tink" : "squash");
+    noise(free ? "tink" : "squash");
     tag.textContent = free ? "Sorry, no!" : one.classList.contains("choice") ? "Blocked by you" : "0.0.0.0";
 
     if (!free) {
       // The ghost comes out of the flat one.
       await wait(350);
-      sound("ghost");
+      noise("ghost");
     }
 
     await wait(free ? 1700 : 1950);
@@ -367,7 +410,14 @@ start("lineup", (part) => {
   }
 
   part.querySelectorAll("li").forEach((one) => {
-    const button = one.querySelector("button");
+    // Without this script the creature is only a picture.
+    const still = one.querySelector(".cast");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cast";
+    button.setAttribute("aria-label", still.dataset.hit);
+    button.append(...still.children);
+    still.replaceWith(button);
     const free = one.classList.contains("free");
     const show = () => hammer.classList.add("on");
     const ghost = document.createElement("span");
@@ -405,7 +455,7 @@ start("lineup", (part) => {
 
       hammer.classList.add("down");
       await wait(70);
-      sound("hammer");
+      noise("hammer");
       hit(one);
       hammer.classList.toggle("back", free);
       await wait(free ? 550 : 150);
@@ -422,7 +472,7 @@ start("lineup", (part) => {
 start("proof", async (part) => {
   await turn(part);
   part.classList.add("seen");
-  part.querySelectorAll("[data-count]").forEach((number) => count(number, Number(number.dataset.count), 1300));
+  part.querySelectorAll("[data-count]").forEach((number) => count(part, number, Number(number.dataset.count), 1300));
 });
 
 // The tour goes on by itself until somebody chooses a view.
@@ -517,9 +567,13 @@ start("tour", async (part) => {
 
     if (last && !calm.matches) {
       // The old picture goes back into the page.
-      const old = last.cloneNode(true);
-      old.hidden = false;
+      const was = getComputedStyle(last);
+      const old = document.createElement("div");
+      old.className = "leaving";
       old.setAttribute("aria-hidden", "true");
+      ["--x", "--y", "--w", "--h"].forEach((name) => old.style.setProperty(name, was.getPropertyValue(name)));
+      old.append(last.querySelector(".piece").cloneNode(true));
+      old.querySelector("img").alt = "";
       views.append(old);
       const gone = old.querySelector(".piece");
       gone.animate([{}, { transform: back(gone), opacity: 0 }], { duration: 380, easing: "cubic-bezier(.5, 0, .8, .5)", fill: "forwards" }).finished.then(() => old.remove());
@@ -545,24 +599,18 @@ start("tour", async (part) => {
     chosen = true;
     menu.classList.remove("turning");
   };
-  ["pointerdown", "keydown"].forEach((name) => menu.addEventListener(name, choose));
-
-  for (;;) {
-    await turn(part);
-
-    if (chosen) {
-      return;
-    }
-
-    menu.classList.add("turning");
-    await wait(5000);
-
-    if (!chosen && moves(part)) {
+  ["pointerdown", "keydown", "focusin", "click"].forEach((name) => menu.addEventListener(name, choose));
+  // The loading bar is the clock. It stands still while this part may not move.
+  menu.addEventListener("animationend", ({ animationName }) => {
+    if (animationName === "turn" && !chosen) {
       openTab(tabs[(tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true") + 1) % tabs.length]);
-    } else {
-      menu.classList.remove("turning");
     }
+  });
+  await turn(part);
+
+  if (!chosen) {
+    menu.classList.add("turning");
   }
 });
 
-document.querySelectorAll(".ask-us, footer").forEach((part) => watch.observe(part));
+document.querySelectorAll(".hero, .ask-us, footer").forEach((part) => watch.observe(part));

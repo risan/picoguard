@@ -686,8 +686,8 @@ void main() {
   seen = mix(seen, vec3(0.86, 0.17, 0.27), smoothstep(0.66, 0.84, at.y));
   seen = mix(seen, vec3(0.36, 0.09, 0.42), smoothstep(0.80, 1.04, at.y));
   // Below the line of the horizon it becomes deep and cool.
-  vec3 deep = mix(vec3(1.0, 0.62, 0.28), vec3(0.66, 0.20, 0.36), smoothstep(line, 0.30, at.y));
-  deep = mix(deep, vec3(0.20, 0.10, 0.40), smoothstep(0.32, 0.0, at.y));
+  vec3 deep = mix(vec3(1.0, 0.62, 0.28), vec3(0.66, 0.20, 0.36), 1.0 - smoothstep(0.30, line, at.y));
+  deep = mix(deep, vec3(0.20, 0.10, 0.40), 1.0 - smoothstep(0.0, 0.32, at.y));
   seen = mix(deep, seen, smoothstep(line - 0.02, line + 0.02, at.y));
 
   // High clouds that pass slowly.

@@ -116,8 +116,8 @@ export function runDevices() {
     }
   }
 
-  new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting;
+  new IntersectionObserver((entries) => {
+    visible = entries.at(-1).isIntersecting;
     update();
   }).observe(part);
   new MutationObserver(update).observe(document.documentElement, { attributeFilter: ["class"] });

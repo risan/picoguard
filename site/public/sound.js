@@ -8,6 +8,7 @@ window.sound = (() => {
   const GAP = { ghost: .450 };
   const last = {};
   let air = null;
+  let master;
   let out;
   let hiss;
   let rest;
@@ -17,8 +18,10 @@ window.sound = (() => {
   function wake() {
     if (!air) {
       air = new AudioContext();
-      out = new DynamicsCompressorNode(air, { threshold: -14, ratio: 6 });
-      out.connect(air.destination);
+      master = new DynamicsCompressorNode(air, { threshold: -14, ratio: 6 });
+      master.connect(air.destination);
+      out = new GainNode(air);
+      out.connect(master);
       hiss = new AudioBuffer({ length: air.sampleRate, sampleRate: air.sampleRate });
       hiss.getChannelData(0).forEach((_, i, list) => {
         list[i] = Math.random() * 2 - 1;
@@ -26,11 +29,11 @@ window.sound = (() => {
     }
 
     if (air.state === "suspended") {
-      air.resume();
+      air.resume().catch(() => {});
     }
 
     clearTimeout(rest);
-    rest = setTimeout(() => air.suspend(), 5000);
+    rest = setTimeout(() => air.suspend().catch(() => {}), 5000);
   }
 
   // `points` are pairs: a time in seconds, and the value at that time.
@@ -130,15 +133,21 @@ window.sound = (() => {
     }
 
     last[name] = now;
-    wake();
-    const bus = new GainNode(air, { gain: loud * .700 });
-    bus.connect(out);
-    SOUNDS[name](bus, kind);
+
+    // Sound is an extra. A browser that refuses it must not stop the scene.
+    try {
+      wake();
+      const bus = new GainNode(air, { gain: loud * .700 });
+      bus.connect(out);
+      SOUNDS[name](bus, kind);
+    } catch (error) {
+      console.warn("No sound:", error);
+    }
   }
 
   // A touch counts only when the finger goes up, which can be after the sound was asked for.
   ["pointerup", "click", "keyup"].forEach((name) => addEventListener(name, ({ target }) => {
-    if (!muted && target.closest?.(".scene, .trouble, .lineup")) {
+    if (air?.state === "suspended" && !muted && target.closest?.(".scene, .trouble, .lineup")) {
       wake();
     }
   }, true));
@@ -146,6 +155,14 @@ window.sound = (() => {
   const button = document.getElementById("mute");
   button.addEventListener("click", () => {
     muted = !muted;
+
+    // Also what already plays or waits becomes silent, for good.
+    if (muted && air) {
+      out.disconnect();
+      out = new GainNode(air);
+      out.connect(master);
+    }
+
     button.classList.toggle("off", muted);
     button.title = muted ? "Turn the sounds on" : "Turn the sounds off";
     button.setAttribute("aria-label", button.title);
@@ -157,5 +174,6 @@ window.sound = (() => {
     }
   }));
 
+  document.documentElement.classList.add("sounds");
   return play;
 })();

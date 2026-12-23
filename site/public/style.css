@@ -10,8 +10,9 @@
   color-scheme: light;
   --pink: #ffb9cb; --blush: #fff3f3; --ink: #470b27; --fur: #2f0a20; --plum: #7a2f50;
   --red: #cf2338; --sky: #8fd0fa; --butter: #ffd45e; --blue: #b7dbfa; --deep-blue: #1d5a99; --white: #fffafa;
-  /* The only sizes for text. A phone has its own set, at the end of this file. Distances are 4, 8, 12, 16, 24, 32, 48 or 64 px. */
-  --small: 15px; --text: 17px; --large: 19px; --title: 21px; --number: 28px; --big: 40px; --code: 14px;
+  /* The sizes for text. A phone has its own set, at the end of this file. Only the score has its own, because its letters
+     are made of dots. Distances between texts and parts are 4, 8, 12, 16, 24, 32, 48 or 64 px. */
+  --hero: clamp(37px, 4.900vw, 76px); --heading: clamp(29px, 3.900vw, 56px); --tiny: 13px; --small: 15px; --text: 17px; --large: 19px; --title: 21px; --number: 28px; --big: 40px; --code: 14px;
   --section: 64px; --wide: 1200px; --narrow: 960px;
   --gutter: max(5vw, 18px, calc((100vw - 1320px) / 2));
   --display: Dela, "Dela fallback", "Arial Black", sans-serif;
@@ -24,8 +25,8 @@ h1, h2, h3, p, dl, dt, dd, ol, ul, figure { margin: 0; padding: 0; }
 ol, ul { list-style: none; }
 h1, h2, .d { font-family: var(--display); font-weight: 400; }
 h1, h2 { line-height: 1.04; letter-spacing: -.015em; text-wrap: balance; }
-h1 { font-size: clamp(37px, 4.900vw, 76px); }
-h2 { font-size: clamp(29px, 3.900vw, 56px); }
+h1 { font-size: var(--hero); }
+h2 { font-size: var(--heading); }
 h3 { font-size: var(--title); font-weight: 800; line-height: 1.2; }
 .m { font-family: var(--mono); font-weight: 500; }
 a { color: inherit; text-decoration-thickness: 1.500px; text-underline-offset: 3px; }
@@ -36,7 +37,7 @@ img, svg { display: block; max-width: 100%; }
 .term :focus-visible { outline-color: var(--butter); }
 section[id] { scroll-margin-top: 12px; }
 .defs { position: absolute; }
-.skip { position: absolute; left: -999px; z-index: 9; padding: 10px 16px; background: var(--ink); color: #fff; }
+.skip { position: absolute; left: -999px; z-index: 9; padding: 8px 16px; background: var(--ink); color: #fff; }
 .skip:focus { left: 8px; top: 8px; }
 .fine { font-size: var(--small); line-height: 1.5; }
 
@@ -66,7 +67,7 @@ section > .fine { max-width: 90ch; margin: 24px auto 0; text-align: center; }
 .top nav a:not(.button):hover { text-decoration: underline; }
 .top .button { gap: 8px; min-height: 36px; padding: 0 12px; border-radius: 7px; }
 .hero { position: relative; z-index: 1; display: flex; flex-direction: column; min-height: min(100svh, 960px); background: linear-gradient(#6fbdf5, #a9dcfb 45%, #e3f5fd 78%); overflow: clip; }
-.pitch { position: relative; z-index: 3; display: grid; justify-items: center; padding: 80px var(--gutter) 0; text-align: center; pointer-events: none; }
+.pitch { position: relative; z-index: 3; display: grid; justify-items: center; padding: 80px var(--gutter) 32px; text-align: center; pointer-events: none; }
 .pitch a, .pitch button, .pitch code { pointer-events: auto; }
 h1 { max-width: 12em; }
 .lead { max-width: 78ch; margin-top: 16px; font-size: var(--large); font-weight: 500; text-wrap: balance; }
@@ -76,7 +77,7 @@ h1 { max-width: 12em; }
 .sky { position: absolute; inset: 0; overflow: hidden; }
 .sky img { position: absolute; left: 0; max-width: none; height: auto; }
 .sky img { animation: fly var(--time) var(--from) linear infinite paused; }
-.playable:not(.halt) .sky img { animation-play-state: running; }
+.playable .moving .sky img { animation-play-state: running; }
 @keyframes fly { from { transform: translateX(-60vw); } to { transform: translateX(130vw); } }
 .sky :nth-child(1) { --time: 190s; --from: -126s; top: 5%; width: 460px; }
 .sky :nth-child(2) { --time: 230s; --from: -77s; top: 15%; width: 330px; }
@@ -101,14 +102,15 @@ h1 { max-width: 12em; }
 @keyframes up { 40% { color: #fff; transform: translateY(-5px); } }
 @keyframes plus { from { opacity: 1; } 70% { opacity: 1; } to { opacity: 0; transform: translateY(-26px); } }
 
-/* The scene. Its canvas is taller than the box, so that it can reach behind the text. */
-.scene { position: relative; height: clamp(330px, 47vh, 470px); user-select: none; -webkit-user-select: none; }
+/* The scene. Its canvas is taller than the box, so that it can reach behind the text. The house grows with the width of
+   the window up to 1280 px, and its roof must stay below the text. */
+.scene { position: relative; height: clamp(min(400px, 32vw), 47vh, 470px); user-select: none; -webkit-user-select: none; }
 #game, .names { position: absolute; left: 0; z-index: 2; pointer-events: none; }
 #game { max-width: none; }
 .names { width: 100%; height: 0; z-index: 3; }
 .still { position: absolute; left: 50%; bottom: 0; max-width: none; width: auto; height: 100%; min-width: 100%; object-fit: cover; object-position: 50% 100%; transform: translateX(-50%); }
 .playable .still { display: none; }
-.name, .says { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; padding: 0 9px; font: 500 13px/25px var(--mono); white-space: nowrap; color: var(--ink); background: var(--paper, #fff); border-radius: 8px; box-shadow: 0 2px 5px #2a0f2b40; }
+.name, .says { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; padding: 0 9px; font: 500 var(--tiny)/25px var(--mono); white-space: nowrap; color: var(--ink); background: var(--paper, #fff); border-radius: 8px; box-shadow: 0 2px 5px #2a0f2b40; }
 .name::after, .says::after { content: ""; position: absolute; left: var(--tip, 50%); top: 100%; width: 10px; height: 6px; margin: -.5px 0 0 -5px; background: inherit; clip-path: polygon(0 0, 100% 0, 50% 100%); }
 .name.ok::before, .name.no::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: #1f7a4d url(/yes.svg); }
 .name.no::before { background: url(/ban.svg) 50% / 20px; }
@@ -264,7 +266,7 @@ h1 { max-width: 12em; }
 .page { background: linear-gradient(var(--pink), #ffd3cf); overflow: clip; }
 .tour { position: relative; max-width: var(--wide); margin: 32px auto 0; }
 .views { position: relative; height: 640px; }
-.views [role=tabpanel] { position: absolute; inset: 0; }
+.views :is([role=tabpanel], .leaving) { position: absolute; inset: 0; }
 .map { position: absolute; left: 50%; bottom: 14px; width: 800px; margin-left: -400px; aspect-ratio: 1600 / 1024; transform: perspective(1700px) rotateX(calc(38deg - var(--lean-y, 0) * 13deg)) rotateY(calc(var(--lean-x, 0) * 13deg)) rotateZ(calc(-7deg + var(--lean-x, 0) * -5deg)); background: #fff; border-radius: 16px;
   box-shadow: 0 0 0 12px var(--ink), 0 14px 0 12px #2f0a20, 0 60px 60px #470b2766; }
 .map > img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 6px; opacity: 0; transition: opacity .45s; }
@@ -295,7 +297,8 @@ h1 { max-width: 12em; }
 .menu button:hover { --lit: #2b78c6; --low: #14426f; }
 .menu [aria-selected="true"]::before { transform: none; }
 .menu [aria-selected="true"] :is(svg, b) { color: #a3152b; }
-.turning.menu [aria-selected="true"]::before { animation: turn 5s linear both; }
+.turning.menu [aria-selected="true"]::before { animation: turn 5s linear both paused; }
+.moving .turning.menu [aria-selected="true"]::before { animation-play-state: running; }
 @keyframes turn { from { transform: scaleX(0); } }
 
 /* Comparison */
@@ -414,7 +417,7 @@ footer { background: linear-gradient(var(--blush), #bfe5fc 30%, #8fd0fa); overfl
 }
 @media (max-width: 900px) {
   .hero { min-height: 0; }
-  .points { margin-block: 22px -30px; }
+  .points { margin-block: 0 -32px; }
   .lanes { --cols: minmax(0, 270px) minmax(16px, 1fr) minmax(0, 160px) minmax(16px, 1fr) minmax(0, 170px); }
   .reply span { display: none; }
   .heads { font-size: var(--small); }
@@ -469,7 +472,7 @@ footer { background: linear-gradient(var(--blush), #bfe5fc 30%, #8fd0fa); overfl
   .c0, .c1 { width: auto; }
   th, td { padding: 8px 4px; font-size: var(--small); }
   thead > tr > *, td .d { font-size: var(--small); }
-  td small { font-size: 12px; }
+  td small { font-size: var(--tiny); }
   .y::before, .n::before { display: block; margin: 0 auto 4px; }
   .install ol, .hardware, .faq { grid-template-columns: minmax(0, 1fr); }
   .install li { padding-left: 40px; }
@@ -480,11 +483,19 @@ footer { background: linear-gradient(var(--blush), #bfe5fc 30%, #8fd0fa); overfl
   .lawn { height: 32px; background-size: 180px 32px; }
   .lawn i { height: 32px; background-size: 180px 32px; }
 }
+@media (max-width: 370px) {
+  table { table-layout: fixed; }
+  th, td { padding-inline: 2px; overflow-wrap: anywhere; hyphens: auto; }
+  thead > tr > * { font-size: 3.200vw; }
+}
 /* Each script shows its own controls once they work. Until then the page is complete without them. */
 html:not(.tabbed) :is(.tabs, .copy, .hint), html:not(.playable) .play { visibility: hidden; }
 html:not(.tabbed) .cmd code { white-space: pre-wrap; overflow-wrap: anywhere; }
 html:not(.tabbed) :is(.menu, .beam, .again) { display: none; }
 html:not(.tabbed) .scale { cursor: auto; }
+/* The line-up has sounds also when there is no scene. */
+.sounds #mute { visibility: visible; }
+html:not(.sounds) #mute { display: none; }
 html:not(.tabbed) .views { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 24px; height: auto; margin-top: 32px; }
 html:not(.tabbed) .views [role=tabpanel] { position: static; }
 html:not(.tabbed) .piece { position: relative; left: 0; top: 0; width: calc(100% - 8px); transform: none; }

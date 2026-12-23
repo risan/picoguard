@@ -186,7 +186,7 @@
     </div>
     <div class="pitch">
       <h1>Keep ads out of your whole home</h1>
-      <p class="lead">picoguard is a free DNS ad blocker for your home network. Install it once, on a Raspberry Pi or another small Linux computer. Your phones, TVs and laptops then load fewer ads, with no app on any of them.</p>
+      <p class="lead">picoguard is a free DNS ad blocker for your home network. Put it on a Raspberry Pi or another small Linux computer, and set it in your router. Phones, TVs and laptops then load fewer ads, with no app on any of them.</p>
       <div class="cmd"><code tabindex="0">curl -fsSL https://github.com/risan/picoguard/releases/latest/download/install.sh | sudo sh</code><button type="button" class="copy">Copy</button></div>
       <p class="fine">For Raspberry Pi and Linux. Also for <a href="#p-proxmox">Proxmox</a> and <a href="#p-docker">Docker</a>.</p>
     </div>
@@ -270,37 +270,37 @@
     <p class="intro">Four blocklists work from the first minute. picoguard keeps them up to date, and you can add more. <span class="hint">Go on, hit one. The hammer only squeaks.</span></p>
     <ul class="lineup" id="lineup">
       <li class="bad">
-        <button type="button" class="cast" aria-label="Hit the ad"><img src="/cast-ad.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
+        <span class="cast" data-hit="Hit the ad"><img src="/cast-ad.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></span>
         <h3>Ads</h3>
         <p>Ad servers behind websites, apps and smart TVs.</p>
         <p class="tag">Blocked</p>
       </li>
       <li class="bad">
-        <button type="button" class="cast" aria-label="Hit the tracker"><img src="/cast-spy.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
+        <span class="cast" data-hit="Hit the tracker"><img src="/cast-spy.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></span>
         <h3>Trackers</h3>
         <p>Services that report what you read, watch and tap.</p>
         <p class="tag">Blocked</p>
       </li>
       <li class="bad">
-        <button type="button" class="cast" aria-label="Hit the malware"><img src="/cast-germ.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
+        <span class="cast" data-hit="Hit the malware"><img src="/cast-germ.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></span>
         <h3>Malware</h3>
         <p>Scam pages and sites that spread harmful software.</p>
         <p class="tag">Blocked</p>
       </li>
       <li class="bad">
-        <button type="button" class="cast" aria-label="Hit the hidden tracker"><img src="/cast-mask.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
+        <span class="cast" data-hit="Hit the hidden tracker"><img src="/cast-mask.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></span>
         <h3>Hidden trackers</h3>
         <p>They hide behind the name of the site you visit. picoguard finds them.</p>
         <p class="tag">Blocked</p>
       </li>
       <li class="choice">
-        <button type="button" class="cast" aria-label="Hit the app"><img src="/cast-app.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
+        <span class="cast" data-hit="Hit the app"><img src="/cast-app.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></span>
         <h3>Whole apps</h3>
         <p>Block TikTok or a game for everyone at home.</p>
         <p class="tag">You decide</p>
       </li>
       <li class="free">
-        <button type="button" class="cast" aria-label="Hit the YouTube ad"><img src="/cast-tube.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></button>
+        <span class="cast" data-hit="Hit the YouTube ad"><img src="/cast-tube.webp" width="3240" height="380" loading="lazy" decoding="async" alt=""></span>
         <h3>YouTube ads</h3>
         <p>They come from the same address as the video, so no DNS blocker can stop them.</p>
         <p class="tag">Can’t block these</p>
@@ -362,7 +362,7 @@
         <tr><th scope="row">Blocks ads and trackers</th><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td></tr>
         <tr><th scope="row">Blocks malware</th><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes<small>with extra lists</small></td></tr>
         <tr><th scope="row">Rules for each device</th><td class="n">No</td><td class="y">Yes</td><td class="y">Yes</td></tr>
-        <tr><th scope="row">Parental control</th><td class="n">No<small>only SafeSearch</small></td><td class="y">Yes</td><td class="n">No</td></tr>
+        <tr><th scope="row">Parental control</th><td class="n">No<small>only Safe&shy;Search</small></td><td class="y">Yes</td><td class="n">No</td></tr>
         <tr><th scope="row">DHCP server</th><td class="n">No<small>your router does it</small></td><td class="y">Yes</td><td class="y">Yes</td></tr>
         <tr class="pick"><th scope="row">Pick it for</th><td>a small, cheap device</td><td>one tool with every setting</td><td>groups of devices and a big community</td></tr>
       </tbody>
@@ -389,13 +389,13 @@ docker compose run --rm --build picoguard --hash-password</code><button type="bu
       </li>
       <li>
         <h3>Tell your router</h3>
-        <p>Give that computer a fixed address, such as <b class="m">192.168.1.53</b>. Set it as the DNS server in your router.</p>
+        <p>Give that computer a fixed address, such as <b class="m">192.168.1.53</b>. Set it as the DNS server in the DHCP settings of your router. Then reconnect your devices.</p>
         <p class="fine">Without a fixed address, websites can stop opening one day. <a href="https://github.com/risan/picoguard/blob/main/docs/install.md#3-point-your-network-at-picoguard">Help with routers</a></p>
       </li>
       <li>
         <h3>Watch the first catch</h3>
-        <p>Open <b class="m">http://192.168.1.53:8080</b> with your own address. Sign in as admin.</p>
-        <p class="fine">The installer shows the address and the password. <a href="https://github.com/risan/picoguard/blob/main/docs/install.md">Read the install guide</a></p>
+        <p>Open the address that the installer shows, such as <b class="m">http://192.168.1.53:8080</b>. If it asks, sign in as admin.</p>
+        <p class="fine">If you typed no password, the installer made one and shows it. <a href="https://github.com/risan/picoguard/blob/main/docs/install.md">Read the install guide</a></p>
       </li>
     </ol>
     <dl class="hardware">

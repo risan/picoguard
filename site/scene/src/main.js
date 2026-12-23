@@ -9,6 +9,8 @@ import { makeView } from "./view.js";
 // away to 0.0.0.0. The rules count in game pixels: 40 of them are one unit of the 3D world.
 (() => {
   const $ = (id) => document.getElementById(id);
+  // The scene works as well without sounds.
+  const noise = (...what) => window.sound?.(...what);
   const scene = $("scene");
   const canvas = $("game");
   const names = $("names");
@@ -44,8 +46,9 @@ import { makeView } from "./view.js";
   let crowd = [];
   let bits = [];
   let waiting = [];
-  let clock = 0;
-  let nextName = 50;
+  // It starts in the middle of a film on the television, because this first picture stays when nothing may move.
+  let clock = 150;
+  let nextName = 200;
   let wildUntil = 0;
   let arrived = -99;
   let turn = 0;
@@ -63,7 +66,8 @@ import { makeView } from "./view.js";
     const width = scene.clientWidth;
     const small = width <= 760;
     // Narrow windows get a smaller scene, so that everything keeps its place.
-    const scale = small ? 1.080 : Math.min(2, width / 640);
+    // On the narrowest phones the room, Pico and the gate still need 345 game pixels.
+    const scale = small ? Math.min(1.080, width / 345) : Math.min(2, width / 640);
     const tall = scene.clientHeight + ABOVE;
     const w = Math.ceil(width / scale);
     const floor = Math.round((tall - 48) / scale);
@@ -96,6 +100,10 @@ import { makeView } from "./view.js";
   }
 
   function addRandom(device, share = .62, mine = false) {
+    if (crowd.length >= (place.small ? 16 : 34)) {
+      return;
+    }
+
     if (Math.random() > share) {
       addName(device, pick(["page", "globe"]), pick(GOOD[device]), mine);
       return;
@@ -144,7 +152,7 @@ import { makeView } from "./view.js";
     one.way = between(-.250, .450);
 
     if (one.mine) {
-      window.sound("ghost", .400);
+      noise("ghost", .400);
     }
 
     world.add(one.ghost.root);
@@ -307,12 +315,12 @@ import { makeView } from "./view.js";
     } else if (pico.mode === "wind" && age > (fast ? 7 : 17)) {
       setPico("hit");
       const x = pico.x + pico.dir * REACH;
-      const hit = crowd.filter((one) => one.bad && ["walk", "jump"].includes(one.mode) && one.y > -30 && Math.abs(one.x - x) < (fast ? 30 : 22));
+      const hit = crowd.filter((one) => one.bad && one !== grabbed?.one && ["walk", "jump"].includes(one.mode) && one.y > -30 && Math.abs(one.x - x) < (fast ? 30 : 22));
       hit.forEach(squash);
 
       if (hit.some((one) => one.mine)) {
-        window.sound("hammer", .450);
-        window.sound("squash", .400);
+        noise("hammer", .450);
+        noise("squash", .400);
       }
 
       dust(x, 0, hit.length ? 6 : 3);
@@ -334,10 +342,7 @@ import { makeView } from "./view.js";
 
     while (waiting.length && waiting[0].at <= clock) {
       const { device, share } = waiting.shift();
-
-      if (crowd.length < (place.small ? 16 : 34)) {
-        addRandom(device, share, true);
-      }
+      addRandom(device, share, true);
     }
 
     if (!encore && clock >= nextName) {
@@ -733,7 +738,9 @@ import { makeView } from "./view.js";
       encore = paused;
       wildUntil = clock + 480;
       const amount = place.small ? 9 : 18;
+      // Two waves mix. More than two at once would never find room.
       waiting.push(...Array.from({ length: amount }, (_, i) => ({ at: clock + i * 9, device: button.dataset.wave, share: .86 })));
+      waiting = waiting.sort((one, other) => one.at - other.at).slice(0, amount * 2);
       update();
       scene.scrollIntoView({ block: "nearest" });
     }));
@@ -748,7 +755,7 @@ import { makeView } from "./view.js";
       pico.vy = -4;
       pico.y = -.1;
       say(pick(LINES));
-      window.sound("voice");
+      noise("voice");
       update();
     });
 
@@ -776,12 +783,12 @@ import { makeView } from "./view.js";
 
       if (one) {
         one.mine = true;
-        window.sound("voice", 1, one.kind);
+        noise("voice", 1, one.kind);
       }
 
       if (ghost) {
         ghost.boo = clock;
-        window.sound("ghost");
+        noise("ghost");
       } else if (one && event.pointerType === "mouse") {
         event.preventDefault();
         grabbed = { one, id: event.pointerId, ...at };
@@ -796,18 +803,24 @@ import { makeView } from "./view.js";
       if (grabbed && (event.type === "blur" || grabbed.id === event.pointerId)) {
         const { one } = grabbed;
         grabbed = null;
-        setMode(one, "jump");
+
+        if (crowd.includes(one)) {
+          setMode(one, "jump");
+        }
       }
     };
     addEventListener("pointermove", (event) => {
-      if (grabbed?.id === event.pointerId) {
+      // The button can also go up outside the window.
+      if (grabbed?.id === event.pointerId && !event.buttons) {
+        drop(event);
+      } else if (grabbed?.id === event.pointerId) {
         Object.assign(grabbed, point(event));
       }
     });
     ["pointerup", "pointercancel", "blur"].forEach((name) => addEventListener(name, drop));
 
-    new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
+    new IntersectionObserver((entries) => {
+      visible = entries.at(-1).isIntersecting;
       update();
     }).observe(scene);
     document.addEventListener("visibilitychange", update);
@@ -827,7 +840,14 @@ import { makeView } from "./view.js";
     });
   }
 
-  Promise.all(["Dela", "DM Mono"].map((name) => document.fonts.load(`40px "${name}"`))).then(() => {
+  // The leaves and the clouds are pictures. When nothing moves, the scene must be drawn again once they are there.
+  T.DefaultLoadingManager.onLoad = () => {
+    if (place && !frame) {
+      draw();
+    }
+  };
+
+  Promise.allSettled(["Dela", "DM Mono"].map((name) => document.fonts.load(`40px "${name}"`))).then(() => {
     document.documentElement.classList.add("playable");
     measure();
     say("I'm Pico. I'm on duty.");
@@ -838,7 +858,7 @@ import { makeView } from "./view.js";
     update();
 
     if (FILM) {
-      window.film = { tick, draw, look, state: () => ({ clock, crowd: crowd.map(({ kind, mode, x }) => [kind, mode, Math.round(x)]), pico: pico.mode, px: Math.round(pico.x), door: place.door, gate: place.gate }) };
+      window.film = { tick, draw, look, state: () => ({ clock, crowd: crowd.map(({ kind, mode, x }) => [kind, mode, Math.round(x)]), waiting: waiting.length, flats: world.children.length, out: counts.out, playing: Boolean(frame), pico: pico.mode, px: Math.round(pico.x), door: place.door, gate: place.gate }) };
     }
   });
 })();
