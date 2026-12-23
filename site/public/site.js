@@ -107,44 +107,72 @@ function start(id, play) {
   play(part);
 }
 
-// Two questions, and the two answers of Pico.
+// What Pico answered. While the scene plays, these are the names from the scene. After that they are
+// from this list: every name of a device may be a good one or a bad one.
+const DEVICES = { tv: "The TV asks", pc: "The computer asks", phone: "The phone asks" };
+const WHY = { ad: "An ad server. Nothing loads.", spy: "A tracker. It learns nothing.", germ: "A harmful site. It cannot open.", mask: "A hidden tracker. It learns nothing." };
+// The addresses of December 2026.
+const ADDRESS = { "wikipedia.org": "103.102.166.224", "github.com": "20.6.7.17", "bbc.co.uk": "151.101.192.81", "weather.gov": "23.203.165.43", "netflix.com": "207.45.73.1", "disneyplus.com": "34.110.155.89",
+  "spotify.com": "35.186.224.24", "signal.org": "104.18.11.47", "openstreetmap.org": "151.101.193.55" };
+const LIST = [["tv", "ad", "samsungads.com"], ["phone", "page", "spotify.com"], ["pc", "spy", "hotjar.com"], ["tv", "page", "netflix.com"], ["phone", "ad", "applovin.com"], ["pc", "page", "wikipedia.org"],
+  ["phone", "germ", "free-coins.example"], ["tv", "page", "disneyplus.com"], ["pc", "ad", "doubleclick.net"], ["phone", "page", "signal.org"], ["tv", "spy", "samsungacr.com"], ["pc", "page", "github.com"], ["pc", "mask", "stats.news.example"], ["phone", "page", "openstreetmap.org"]]
+  .map(([device, kind, name]) => ({ device, kind, name }));
+let heard = [];
+addEventListener("pico", ({ detail }) => {
+  heard = [...heard, detail].slice(-6);
+});
+
+const icon = (name) => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
+
 start("calls", async (part) => {
   const pico = part.querySelector(".pico");
-  const lines = [...part.querySelectorAll("dd")];
-  const show = (i) => lines[i].classList.add("on");
+  const [asks, reply] = [part.querySelector(".asks"), part.querySelector(".reply")];
+  const log = document.getElementById("log");
+  let next = 0;
+  let before = null;
   await turn(part);
   part.classList.add("live");
 
   for (;;) {
-    await wait(500);
-    pico.classList.add("left");
-    show(0);
-    await wait(900);
-    await strike(pico, () => show(1));
-    show(2);
-    await wait(900);
-    pico.classList.remove("left");
-    show(3);
-    await wait(1000);
-    show(4);
-    await wait(300);
-    show(5);
-    await wait(5000);
+    const { device, kind, name } = heard.shift() ?? LIST[next++ % LIST.length];
+    const good = name in ADDRESS;
+    [asks, reply].forEach((side) => side.classList.remove("on"));
+    await wait(280);
+
+    if (before) {
+      const line = document.createElement("li");
+      line.className = before.good ? "yes" : "no";
+      line.innerHTML = `${icon(before.device)}${before.name}<svg class="mark" aria-label="${before.good ? "let in" : "blocked"}"><use href="#i-${before.good ? "check" : "ban"}"/></svg>`;
+      log.prepend(line);
+      log.lastElementChild.remove();
+    }
+
+    asks.innerHTML = `<p class="who">${icon(device)}<span>${DEVICES[device]}</span></p><p class="ask">Where is <b>${name}</b>?</p>`;
+    reply.className = `reply ${good ? "yes" : "no"}`;
+    reply.innerHTML = `<p class="verdict">${icon(good ? "check" : "ban")}<span>${good ? "Let in" : "Blocked"}</span></p><p class="answer">${good ? ADDRESS[name] : "0.0.0.0"}</p><p class="then">${good ? "The real address. It opens as usual." : WHY[kind]}</p>`;
+    asks.classList.add("on");
+    await wait(800);
+
+    if (good) {
+      reply.classList.add("on");
+    } else {
+      await strike(pico, () => reply.classList.add("on"));
+    }
+
+    before = { device, name, good };
+    await wait(2600);
     await turn(part);
-    lines.forEach((line) => line.classList.remove("on"));
   }
 });
 
 // The squares fill up one by one while the number counts.
 start("boards", async (part) => {
-  const pico = part.querySelector(".pico");
   const across = 32;
   const cells = (amount) => {
     const rows = Math.floor(amount / across);
     return `M0 0h640v${rows * 20}H0zM0 ${rows * 20}h${amount % across * 20}v20H0z`;
   };
   await turn(part);
-  part.classList.add("filling");
   await Promise.all([...part.querySelectorAll("figure")].map(async (figure) => {
     const number = figure.querySelector("[data-count]");
     const total = Number(number.dataset.count);
@@ -155,66 +183,72 @@ start("boards", async (part) => {
       await wait(28);
     }
   }));
-  part.classList.remove("filling");
-
-  for (;;) {
-    await strike(pico);
-    await wait(6000);
-    await turn(part);
-  }
 });
 
-// Pico walks along the line and flattens the bad ones, one after the other.
-start("lineup", async (part) => {
-  const pico = document.createElement("span");
-  pico.className = "pico";
-  pico.innerHTML = '<img src="/cast-pico.webp" width="3600" height="340" alt="">';
-  part.append(pico);
-  const bad = [...part.querySelectorAll(".bad")];
-  bad.forEach((one) => {
+// The visitor has the hammer. A bad one becomes flat, an app is your choice, and an ad of YouTube only bounces.
+start("lineup", (part) => {
+  const hammer = document.createElement("span");
+  hammer.className = "hammer";
+  hammer.innerHTML = '<img src="/hammer.webp" width="240" height="240" alt="">';
+  part.append(hammer);
+  part.classList.add("armed");
+
+  const hold = (x, y) => {
+    const box = part.getBoundingClientRect();
+    hammer.style.transform = `translate(${x - box.left}px, ${y - box.top}px)`;
+  };
+
+  async function hit(one) {
+    if (one.classList.contains("busy")) {
+      return;
+    }
+
+    one.classList.add("busy");
+    const tag = one.querySelector(".tag");
+    const before = tag.textContent;
+    const free = one.classList.contains("free");
+    one.classList.add(free ? "boing" : "squashed");
+    tag.textContent = free ? "Bounced off" : one.classList.contains("choice") ? "Blocked by you" : "0.0.0.0";
+    await wait(free ? 1200 : 2300);
+    one.classList.remove("squashed", "boing", "busy");
+    tag.textContent = before;
+  }
+
+  part.querySelectorAll("li").forEach((one) => {
+    const button = one.querySelector("button");
     const ghost = document.createElement("span");
     ghost.className = "ghost";
     ghost.innerHTML = '<img src="/cast-ghost.webp" width="100" height="120" alt="">';
     one.append(ghost);
+    button.addEventListener("pointermove", ({ pointerType, clientX, clientY }) => {
+      if (pointerType === "mouse") {
+        hold(clientX, clientY);
+        hammer.classList.add("on");
+      }
+    });
+    button.addEventListener("pointerleave", () => hammer.classList.remove("on"));
+    button.addEventListener("click", async ({ detail, clientX, clientY }) => {
+      const box = button.getBoundingClientRect();
+      const mouse = hammer.classList.contains("on");
+
+      // A finger and the keyboard have no pointer, so the hammer comes for a moment.
+      if (!mouse) {
+        hold(detail ? clientX : box.left + box.width / 2, detail ? clientY : box.top + box.height / 2);
+        hammer.classList.add("on");
+      }
+
+      hammer.classList.add("down");
+      await wait(70);
+      hit(one);
+      await wait(150);
+      hammer.classList.remove("down");
+
+      if (!mouse) {
+        await wait(250);
+        hammer.classList.remove("on");
+      }
+    });
   });
-  const flatten = async (one) => {
-    one.classList.add("squashed");
-    await wait(2300);
-    one.classList.remove("squashed");
-  };
-  bad.forEach((one) => one.addEventListener("click", () => {
-    if (!root.contains("halt")) {
-      flatten(one);
-    }
-  }));
-  let from = -140;
-  let next = 0;
-  const go = async (to) => {
-    const time = Math.abs(to - from) / 170;
-    pico.classList.toggle("flip", to < from);
-    pico.style.transitionDuration = `${time}s`;
-    pico.style.transform = `translateX(${to < from ? -to : to}px)`;
-    pico.classList.add("walk");
-    from = to;
-    await wait(time * 1000);
-    pico.classList.remove("walk");
-  };
-  pico.style.transform = `translateX(${from}px)`;
-
-  for (;;) {
-    await turn(part);
-    const one = bad[next];
-    next = (next + 1) % bad.length;
-    const middle = one.offsetLeft + one.offsetWidth / 2;
-
-    if (next === 1 && from > 0) {
-      await go(-140);
-    }
-
-    await go(middle - 82);
-    await strike(pico, () => flatten(one));
-    await wait(1100);
-  }
 });
 
 start("proof", async (part) => {
@@ -226,29 +260,31 @@ start("proof", async (part) => {
 start("tour", async (part) => {
   const menu = part.querySelector(".menu");
   const tabs = [...menu.children];
-  const [line, first, last] = part.querySelector(".wire").children;
+  const light = part.querySelector(".beam polygon");
   let chosen = false;
+  let frame = 0;
 
-  // A line from the chosen button to the marked part of the picture.
-  const connect = () => {
+  // The light goes from the marked part of the map up to the large picture.
+  const shine = () => {
     const box = part.getBoundingClientRect();
-    const tab = menu.querySelector('[aria-selected="true"]');
-    const from = tab.getBoundingClientRect();
-    const view = document.getElementById(tab.getAttribute("aria-controls")).getBoundingClientRect();
-    const mark = getComputedStyle(document.querySelector(`#${tab.getAttribute("aria-controls")} .spot`));
-    const a = { x: from.right - box.left, y: from.top + from.height / 2 - box.top };
-    const b = { x: view.left - box.left + parseFloat(mark.left) + 3, y: view.top - box.top + parseFloat(mark.top) + parseFloat(mark.height) / 2 + 3 };
-    const middle = (a.x + view.left - box.left) / 2;
-    line.setAttribute("d", `M${a.x} ${a.y}H${middle}V${b.y}H${b.x}`);
-    [[first, a], [last, b]].forEach(([dot, { x, y }]) => {
-      dot.setAttribute("cx", x);
-      dot.setAttribute("cy", y);
-    });
+    const panel = part.querySelector("[role=tabpanel]:not([hidden])");
+    const [left, right] = [...panel.querySelectorAll(".spot i")].map((dot) => dot.getBoundingClientRect());
+    const piece = panel.querySelector(".piece").getBoundingClientRect();
+    const points = [[left.x, left.y], [piece.left + 14, piece.bottom], [piece.right - 14, piece.bottom], [right.x, right.y]];
+    light.setAttribute("points", points.map(([x, y]) => `${x - box.left},${y - box.top}`).join(" "));
+
+    // Follow the map and the picture until both are in their place.
+    if (panel.getAnimations({ subtree: true }).some((move) => move.playState !== "finished")) {
+      frame = requestAnimationFrame(shine);
+    }
   };
-  new ResizeObserver(connect).observe(part);
-  tabs.forEach((tab) => tab.addEventListener("click", connect));
-  menu.addEventListener("keydown", () => setTimeout(connect));
-  part.querySelectorAll("img").forEach((picture) => picture.addEventListener("load", connect));
+  const follow = () => {
+    cancelAnimationFrame(frame);
+    shine();
+  };
+  new ResizeObserver(follow).observe(part);
+  tabs.forEach((tab) => tab.addEventListener("click", follow));
+  menu.addEventListener("keydown", () => setTimeout(follow));
   const choose = () => {
     chosen = true;
     menu.classList.remove("turning");
@@ -267,7 +303,7 @@ start("tour", async (part) => {
 
     if (!chosen && moves(part)) {
       openTab(tabs[(tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true") + 1) % tabs.length]);
-      connect();
+      follow();
     } else {
       menu.classList.remove("turning");
     }

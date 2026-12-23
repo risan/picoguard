@@ -1,4 +1,4 @@
-// Makes site/public/cast-*.webp from the 3D models. It needs a Chromium and a graphics card:
+// Makes site/public/cast-*.webp and cloud-*.webp from the 3D models. It needs a Chromium and a graphics card:
 //   CHROMIUM=/path/to/chrome node pictures.mjs
 import { writeFileSync } from "node:fs";
 import { chromium } from "playwright-core";
@@ -15,7 +15,7 @@ await page.route("**/*", (route) => {
 await page.goto("https://pictures.test/");
 await page.addScriptTag({ content: script.text });
 
-for (const [name, data] of Object.entries(await page.evaluate(() => window.pictures()))) {
+for (const [name, data] of Object.entries(await page.evaluate(async () => ({ ...window.clouds(), ...await window.pictures() })))) {
   writeFileSync(`${site}${name}.webp`, Buffer.from(data.split(",")[1], "base64"));
 }
 

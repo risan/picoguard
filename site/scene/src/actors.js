@@ -10,7 +10,7 @@ const DARK = "#2a0f2b";
 // The depth of a round shape at a point on its front, so that a face sits on it.
 const front = (rx, ry, rz) => (x, y) => rz * Math.sqrt(Math.max(0, 1 - (x / rx) ** 2 - (y / ry) ** 2));
 
-function hammer() {
+export function hammer() {
   const made = group();
   const p = sculpt();
   p.rod(.040, .046, .620, GOLD, 0, -.300, 0).rod(.058, .058, .240, "#3b7fd9", 0, -.080, 0).ball(.066, .050, .066, "#2c5fb0", 0, .050, 0);

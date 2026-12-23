@@ -9,6 +9,7 @@ Plain HTML, CSS and JavaScript in `public/`. To look at it, use any static file 
   page says so.
 - `scene.webp`: the still picture for visitors without scripts or without WebGL.
 - `cast-*.webp`: strips of frames of the same characters, made from the 3D models.
+- `cloud-*.webp`, `hammer.webp`: the clouds, and the mouse pointer of the line-up.
 - `three-LICENSE.txt` and `fonts-OFL.txt`: the licenses of what this page ships.
 
 After a change in `scene/src`:
@@ -17,7 +18,7 @@ After a change in `scene/src`:
 cd scene
 npm ci
 ./build.sh                                  # writes public/guard.js
-CHROMIUM=/path/to/chrome node pictures.mjs  # writes public/cast-*.webp
+CHROMIUM=/path/to/chrome node pictures.mjs  # writes public/cast-*, cloud-* and hammer.webp
 ```
 
 Deploy to Cloudflare Workers:

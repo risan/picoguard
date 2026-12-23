@@ -1,6 +1,6 @@
 import * as T from "three";
-import { KINDS, POSES, TINT, makeCreature, makeFlat, makeGhost, makePico } from "./actors.js";
-import { DISPLAY, picture } from "./kit.js";
+import { KINDS, POSES, TINT, makeCreature, makeFlat, hammer, makeGhost, makePico } from "./actors.js";
+import { DISPLAY, group, picture } from "./kit.js";
 import { makeView } from "./view.js";
 
 // Draws the same characters as strips of small pictures, for the rest of the page. See pictures.mjs.
@@ -48,16 +48,16 @@ function strip(width, height, dots, ground, frames) {
   camera.position.set(0, Math.sin(TILT) * DISTANCE, Math.cos(TILT) * DISTANCE);
   camera.rotation.set(-TILT, 0, 0);
   camera.setViewOffset(width, height, 0, ground - height / 2, width, height);
-  view.resize(width, height, 1);
+  view.resize(width, height, dots, 1);
   const sheet = document.createElement("canvas");
   sheet.width = width * frames.length;
   sheet.height = height;
   const pen = sheet.getContext("2d");
   frames.forEach((frame, i) => {
     const scene = new T.Scene();
-    const sun = new T.DirectionalLight("#fff0d8", 1.950);
+    const sun = new T.DirectionalLight("#fff0d4", 2.300);
     sun.position.set(5, 9, 11);
-    scene.add(new T.HemisphereLight("#fff1f4", "#e9a0b4", 1.450), sun, frame());
+    scene.add(new T.HemisphereLight("#f4f6ff", "#e0b8a8", 1.600), sun, frame());
     view.draw(scene);
     pen.drawImage(own, i * width, 0);
   });
@@ -96,6 +96,115 @@ function creature(kind, i) {
   return root;
 }
 
+// ---- Clouds: many soft balls that grow together, seen in the light of the sun ----
+
+const cloudShader = `
+precision highp float;
+uniform vec4 balls[110];
+uniform vec2 size;
+
+float away(vec3 p) {
+  float near = 9.0;
+
+  for (int i = 0; i < 110; i++) {
+    float own = length(p - balls[i].xyz) - balls[i].w;
+    float mixed = max(0.075 - abs(near - own), 0.0) / 0.075;
+    near = min(near, own) - mixed * mixed * 0.01875;
+  }
+
+  // The lower side is almost flat.
+  float flat_ = -p.y - 0.52;
+  float mixed = max(0.24 - abs(near - flat_), 0.0) / 0.24;
+  return max(near, flat_) + mixed * mixed * 0.06;
+}
+
+void main() {
+  vec2 at = (gl_FragCoord.xy / size - 0.5) * vec2(4.6, 3.312);
+  vec3 p = vec3(at, 3.0);
+  float gone = 0.0;
+  float close = 9.0;
+
+  for (int i = 0; i < 110; i++) {
+    float own = away(p);
+    close = min(close, own);
+
+    if (own < 0.002 || gone > 6.0) {
+      break;
+    }
+
+    p.z -= own * 0.9;
+    gone += own * 0.9;
+  }
+
+  float alpha = 1.0 - smoothstep(0.002, 0.030, close);
+  vec2 e = vec2(0.020, 0.0);
+  vec3 side = normalize(vec3(away(p + e.xyy) - away(p - e.xyy), away(p + e.yxy) - away(p - e.yxy), away(p + e.yyx) - away(p - e.yyx)));
+  vec3 sun = normalize(vec3(0.45, 0.85, 0.60));
+  float light = dot(side, sun) * 0.5 + 0.5;
+  float open = 0.0;
+  float shadow = 0.0;
+
+  for (int i = 1; i < 9; i++) {
+    float far = float(i) * 0.060;
+    open += clamp(away(p + side * far) / far, 0.0, 1.0) / 8.0;
+    shadow += clamp(away(p + side * 0.05 + sun * far * 1.8) / far * 1.6, 0.0, 1.0) / 8.0;
+  }
+
+  light = light * (0.45 + 0.55 * shadow) * (0.35 + 0.65 * open);
+  vec3 seen = mix(vec3(0.53, 0.68, 0.93), vec3(0.80, 0.88, 0.99), smoothstep(0.05, 0.42, light));
+  seen = mix(seen, vec3(1.0, 0.995, 0.985), smoothstep(0.34, 0.74, light));
+  // Warm light from the ground.
+  seen += vec3(0.10, 0.045, 0.02) * max(0.0, -side.y);
+  gl_FragColor = vec4(min(seen, vec3(1.0)) * alpha, alpha);
+}`;
+
+function cloud(seed, lumps, wide, high) {
+  const luck = (i, k) => {
+    const far = Math.sin(i * 91.7 + k * 47.3 + seed * 13.1) * 9631.7;
+    return far - Math.floor(far);
+  };
+  // Every cloud has some towers of its own. Smaller balls sit on the larger ones.
+  const large = Array.from({ length: lumps * 3 }, (_, i) => {
+    const own = i % lumps;
+    const up = Math.floor(i / lumps) / 2;
+    const x = ((own + .250 + luck(own, 1) * .500) / lumps * 2 - 1) * wide;
+    const top = high * (.300 + luck(own, 2) * .700) * (1 - .550 * (x / wide) ** 2);
+    return new T.Vector4(x + (luck(i, 4) - .500) * .240, -.380 + up * top, (luck(i, 5) - .500) * .400, (.430 + luck(own, 3) * .140) * (1 - up * .400));
+  });
+  const balls = Array.from({ length: 110 }, (_, i) => {
+    if (i < large.length) {
+      return large[i];
+    }
+
+    const from = large[i % large.length];
+    const turn = luck(i, 6) * PI * 2;
+    const front = luck(i, 7) * 1.300 - .300;
+    const out = Math.sqrt(Math.max(0, 1 - front * front));
+    const size = from.w * (.240 + luck(i, 8) * .280);
+    return new T.Vector4(from.x + Math.cos(turn) * out * from.w, from.y + Math.sin(turn) * out * from.w, from.z + front * from.w, size);
+  });
+  const width = 1280;
+  const height = 922;
+  const canvas = document.createElement("canvas");
+  const renderer = new T.WebGLRenderer({ canvas, alpha: true, premultipliedAlpha: true });
+  renderer.setSize(width, height, false);
+  const scene = new T.Scene();
+  scene.add(new T.Mesh(new T.PlaneGeometry(2, 2), new T.RawShaderMaterial({ vertexShader: "attribute vec3 position; void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }", fragmentShader: cloudShader, blending: T.NoBlending,
+    uniforms: { balls: { value: balls }, size: { value: new T.Vector2(width, height) } } })));
+  scene.children[0].frustumCulled = false;
+  renderer.render(scene, new T.Camera());
+  const small = document.createElement("canvas");
+  small.width = width / 2;
+  small.height = height / 2;
+  const pen = small.getContext("2d");
+  pen.imageSmoothingQuality = "high";
+  pen.drawImage(canvas, 0, 0, small.width, small.height);
+  renderer.dispose();
+  return small.toDataURL("image/webp", .880);
+}
+
+window.clouds = () => ({ "cloud-1": cloud(1, 4, 1.300, 1.100), "cloud-2": cloud(5, 3, 1, 1.150), "cloud-3": cloud(9, 6, 1.700, .550), "cloud-4": cloud(14, 5, 1.500, 1.300) });
+
 window.pictures = () => document.fonts.load(`40px ${DISPLAY}`).then(() => document.fonts.load('24px "DM Mono"')).then(() => {
   const made = {};
   const steps = Array.from({ length: STEPS }, (_, i) => i);
@@ -114,6 +223,15 @@ window.pictures = () => document.fonts.load(`40px ${DISPLAY}`).then(() => docume
   made["cast-ghost"] = strip(100, 120, 118, 14, [() => {
     const { root, show } = makeGhost("mask");
     show(10, .950);
+    return root;
+  }]);
+  // The mouse pointer in the line-up.
+  made.hammer = strip(240, 240, 215, 28, [() => {
+    const root = group();
+    const tool = hammer();
+    tool.rotation.set(0, PI / 2 - .450, PI, "ZYX");
+    root.add(tool);
+    root.position.set(0, .040, 0);
     return root;
   }]);
   return made;

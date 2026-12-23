@@ -2,78 +2,85 @@ import * as T from "three";
 
 const cover = "varying vec2 at; void main() { at = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
 
-// Finds the edges, draws them as thin dark lines, and lights the folds.
-const inkShader = `
+const place = `
+uniform sampler2D depth;
+uniform mat4 back;
+
+// Where a dot of the picture is, seen from the camera.
+vec3 spot(vec2 at) {
+  vec4 own = back * vec4(vec3(at, texture2D(depth, at).x) * 2.0 - 1.0, 1.0);
+  return own.xyz / own.w;
+}`;
+
+// How much of the sky a dot sees: corners and gaps get less light.
+const shadeShader = `
 varying vec2 at;
-uniform sampler2D color, depth, normal;
 uniform vec2 size;
-uniform float near, far, fine;
+uniform float reach;
+${place}
 
-float away(vec2 move) {
-  float z = texture2D(depth, at + move / size).x;
-  return near * far / (far - (far - near) * z);
-}
+void main() {
+  vec3 own = spot(at);
 
-vec3 facing(vec2 move) {
-  return texture2D(normal, at + move / size).xyz * 2.0 - 1.0;
-}
+  if (own.z < -40.0) {
+    gl_FragColor = vec4(1.0);
+    return;
+  }
+
+  vec3 side = normalize(cross(dFdx(own), dFdy(own)));
+  vec2 cell = mod(floor(at * size), 4.0);
+  float turn = fract((cell.x + cell.y * 4.0) * 0.381966) * 6.2832;
+  float closed = 0.0;
+
+  for (int i = 0; i < 12; i++) {
+    float far = (float(i) + 0.5) / 12.0;
+    float way = turn + float(i) * 2.399963;
+    vec2 move = vec2(cos(way), sin(way)) * sqrt(far) * reach / -own.z / size;
+    vec3 gap = spot(at + move) - own;
+    float long2 = dot(gap, gap);
+    closed += max(0.0, dot(gap, side) - 0.012) / (long2 + 0.010) * max(0.0, 1.0 - long2 / 0.36);
+  }
+
+  gl_FragColor = vec4(vec3(max(0.0, 1.0 - closed * 0.032)), 1.0);
+}`;
+
+const lastShader = `
+varying vec2 at;
+uniform sampler2D color, shade;
+uniform vec2 size;
+uniform float shaded;
+${place}
 
 void main() {
   vec4 base = texture2D(color, at);
-  float own = away(vec2(0.0));
-  float gap = 0.0;
-  float fold = 0.0;
-  vec3 side = facing(vec2(0.0));
-  vec2 moves[4];
-  moves[0] = vec2(fine, 0.0);
-  moves[1] = vec2(-fine, 0.0);
-  moves[2] = vec2(0.0, fine);
-  moves[3] = vec2(0.0, -fine);
+  vec3 lit = base.a > 0.0 ? base.rgb / base.a : base.rgb;
 
-  for (int i = 0; i < 4; i++) {
-    float other = away(moves[i]);
-    gap = max(gap, other - own);
-    fold += abs(other - own) < 0.12 ? step(0.25, 1.0 - dot(side, facing(moves[i]))) * step(0.0, dot(side - facing(moves[i]), vec3(1.0))) : 0.0;
+  if (shaded > 0.5 && base.a > 0.0) {
+    float own = spot(at).z;
+    float sum = 0.0;
+    float weight = 0.0001;
+
+    for (int x = 0; x < 4; x++) {
+      for (int y = 0; y < 4; y++) {
+        vec2 near = at + (vec2(float(x), float(y)) - 1.5) / size;
+        float same = max(0.001, 1.0 - abs(spot(near).z - own) * 6.0);
+        sum += texture2D(shade, near).x * same;
+        weight += same;
+      }
+    }
+
+    // The shade is a warm purple, not gray.
+    lit *= mix(vec3(0.34, 0.17, 0.30), vec3(1.0), sum / weight);
   }
 
-  float close = 1.0 - smoothstep(18.6, 27.0, own);
-  float line = smoothstep(0.16, 0.24, gap) * (0.12 + 0.70 * close);
-  vec3 lit = base.a > 0.0 ? base.rgb / base.a : base.rgb;
-  lit *= 1.0 + 0.30 * min(fold, 1.0) * close;
-  lit = mix(lit, vec3(0.022, 0.005, 0.022), own < far * 0.98 ? line : 0.0);
+  float gray = dot(lit, vec3(0.3, 0.59, 0.11));
+  lit = max(vec3(0.0), mix(vec3(gray), lit, 1.12));
+  // Very bright parts keep their color.
+  lit = min(lit, vec3(0.8)) + (1.0 - exp(-max(lit - 0.8, vec3(0.0)) * 3.0)) * 0.2;
   vec3 seen = mix(lit * 12.92, 1.055 * pow(max(lit, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, lit));
   float alpha = clamp(base.a, 0.0, 1.0);
   // Light without a surface behind it is added to the page.
   gl_FragColor = alpha > 0.0 ? vec4(seen * alpha, alpha) : vec4(clamp(base.rgb * 0.8, 0.0, 1.0), 0.0);
-}`;
-
-// Shrinks the picture to the size of the game pixels, which smooths the edges, and limits the colors a little.
-const shrinkShader = `
-varying vec2 at;
-uniform sampler2D color;
-uniform vec2 size;
-
-void main() {
-  vec4 base = texture2D(color, at);
-  vec3 seen = base.a > 0.0 ? base.rgb / base.a : base.rgb;
-  vec2 cell = floor(mod(at * size, 2.0));
-  float grain = (cell.x + cell.y * 2.0 - cell.x * cell.y * 4.0 + 0.5) / 4.0 - 0.25;
-  seen = clamp(floor(seen * 36.0 + 0.5 + grain) / 36.0, 0.0, 1.0);
-  gl_FragColor = vec4(base.a > 0.0 ? seen * base.a : seen, base.a);
-}`;
-
-// Enlarges the small picture and keeps the pixels sharp at any screen size.
-const growShader = `
-varying vec2 at;
-uniform sampler2D color;
-uniform vec2 size, screen;
-
-void main() {
-  vec2 spot = at * size;
-  vec2 grow = max(screen / size, vec2(1.0));
-  vec2 middle = fract(spot) - 0.5;
-  vec2 flat_ = 0.5 - 0.5 / grow;
-  gl_FragColor = texture2D(color, (floor(spot) + (middle - clamp(middle, -flat_, flat_)) * grow + 0.5) / size);
 }`;
 
 export function makeView(canvas) {
@@ -82,18 +89,14 @@ export function makeView(canvas) {
   renderer.shadowMap.type = T.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.setClearColor(0, 0);
-  const sharp = { minFilter: T.NearestFilter, magFilter: T.NearestFilter };
-  const first = new T.WebGLRenderTarget(1, 1, { ...sharp, type: T.HalfFloatType, depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType) });
-  const folds = new T.WebGLRenderTarget(1, 1, sharp);
-  const inked = new T.WebGLRenderTarget(1, 1, { depthBuffer: false });
-  const small = new T.WebGLRenderTarget(1, 1, { depthBuffer: false });
+  const first = new T.WebGLRenderTarget(1, 1, { samples: 4, type: T.HalfFloatType, depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType) });
+  const soft = new T.WebGLRenderTarget(1, 1, { depthBuffer: false });
   const camera = new T.PerspectiveCamera(20, 1, 6, 48);
   const flat = new T.Camera();
-  const facing = new T.MeshNormalMaterial({ side: T.DoubleSide });
   const size = new T.Vector2();
-  const large = new T.Vector2();
-  const fine = { value: 2 };
-  const screen = new T.Vector2();
+  const half = new T.Vector2();
+  const reach = { value: 1 };
+  const shaded = { value: 1 };
   const pass = (fragmentShader, uniforms) => {
     const scene = new T.Scene();
     const mesh = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({ vertexShader: cover, fragmentShader, uniforms, depthTest: false, depthWrite: false, blending: T.NoBlending }));
@@ -101,48 +104,52 @@ export function makeView(canvas) {
     scene.add(mesh);
     return scene;
   };
-  const ink = pass(inkShader, { color: { value: first.texture }, depth: { value: first.depthTexture }, normal: { value: folds.texture }, size: { value: large }, fine, near: { value: camera.near }, far: { value: camera.far } });
-  const shrink = pass(shrinkShader, { color: { value: inked.texture }, size: { value: size } });
-  const grow = pass(growShader, { color: { value: small.texture }, size: { value: size }, screen: { value: screen } });
+  const common = { depth: { value: first.depthTexture }, back: { value: camera.projectionMatrixInverse }, size: { value: half } };
+  const shade = pass(shadeShader, { ...common, reach });
+  const last = pass(lastShader, { ...common, color: { value: first.texture }, shade: { value: soft.texture }, shaded });
+  // The most dots that one picture may have: sharp on a normal screen, and bearable on a very large one.
+  const MOST = 4.2e6;
+  let level = 0;
 
   return {
     camera,
-    // Width and height are in CSS pixels, and so is one drawn pixel.
-    resize(width, height, pixel) {
-      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    // Width and height are in CSS pixels, and `unit` is how many of them are in one unit of the 3D world.
+    resize(width, height, unit, sharp = Math.min(devicePixelRatio, 2)) {
+      const dots = Math.min(sharp, Math.sqrt(MOST / width / height)) * (level > 1 ? .6 : 1);
+      renderer.setPixelRatio(dots);
       renderer.setSize(width, height, false);
-      renderer.getDrawingBufferSize(screen);
-      size.set(Math.ceil(width / pixel), Math.ceil(height / pixel));
-      large.copy(size).multiplyScalar(fine.value);
-      [first, folds, inked].forEach((target) => target.setSize(large.x, large.y));
-      small.setSize(size.x, size.y);
+      renderer.getDrawingBufferSize(size);
+      half.copy(size).multiplyScalar(.5).ceil();
+      first.setSize(size.x, size.y);
+      soft.setSize(half.x, half.y);
+      reach.value = .420 * unit * dots / 2 * 17;
+      return dots;
     },
-    // How many drawn dots, for the graphics card, are in one CSS pixel.
-    dots: () => large.x / (screen.x / renderer.getPixelRatio()) / renderer.getPixelRatio(),
-    // For slow graphics cards: a quarter of the work, with rougher edges.
+    // For slow graphics cards: first without the soft shade, and then with fewer dots.
     ease() {
-      fine.value = 1;
+      level++;
+      shaded.value = 0;
+
+      if (level > 1) {
+        first.samples = 0;
+        first.dispose();
+      }
+
+      return level < 2;
     },
     draw(scene) {
-      camera.layers.set(0);
       camera.layers.enable(1);
       renderer.shadowMap.needsUpdate = true;
       renderer.setRenderTarget(first);
       renderer.render(scene, camera);
-      camera.layers.set(0);
-      const fog = scene.fog;
-      scene.fog = null;
-      scene.overrideMaterial = facing;
-      renderer.setRenderTarget(folds);
-      renderer.render(scene, camera);
-      scene.overrideMaterial = null;
-      scene.fog = fog;
-      renderer.setRenderTarget(inked);
-      renderer.render(ink, flat);
-      renderer.setRenderTarget(small);
-      renderer.render(shrink, flat);
+
+      if (shaded.value) {
+        renderer.setRenderTarget(soft);
+        renderer.render(shade, flat);
+      }
+
       renderer.setRenderTarget(null);
-      renderer.render(grow, flat);
+      renderer.render(last, flat);
     },
   };
 }

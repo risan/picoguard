@@ -17,7 +17,7 @@ import { makeView } from "./view.js";
   const LANE = { good: -.780, bad: .180 };
   // Where the names come out, seen from the left wall of the house.
   const DEVICE = { tv: { x: 71, y: -58, z: -2.250, speed: 1 }, pc: { x: 184, y: -56, z: -1.950, speed: .700 }, phone: { x: 150, y: -38, z: -1.740, speed: .350 } };
-  const ABOVE = 140;
+  const ABOVE = 170;
 
   const GOOD = {
     pc: ["wikipedia.org", "github.com", "bbc.co.uk", "weather.gov"],
@@ -87,7 +87,7 @@ import { makeView } from "./view.js";
     names.append(bubble);
     const model = makeCreature(kind);
     world.add(model.root);
-    crowd.push({ kind, bad: kind !== "page" && kind !== "globe", bubble, model, half: bubble.offsetWidth / 2, x: place.room + x, y, z, vx: speed, vy: -1.800, turn: .4, size: .080, mode: "jump",
+    crowd.push({ device, name, kind, bad: kind !== "page" && kind !== "globe", bubble, model, half: bubble.offsetWidth / 2, x: place.room + x, y, z, vx: speed, vy: -1.800, turn: .4, size: .080, mode: "jump",
       pace: between(.85, 1.500), step: between(0, 6), since: clock });
     bits.push({ kind: "star", z: z + .300, x: place.room + x, y: y - 6, vx: 0, vy: -.5, until: clock + 16 });
   }
@@ -127,10 +127,11 @@ import { makeView } from "./view.js";
     one.vx = 0;
     one.vy = 0;
     one.bubble.classList.add("no");
+    one.half = one.bubble.offsetWidth / 2;
     world.remove(one.model.root);
     one.flat = makeFlat(one.kind);
     world.add(one.flat);
-    count("out");
+    count("out", one);
   }
 
   // The smoke leaves the flat one, and the name becomes 0.0.0.0.
@@ -160,9 +161,14 @@ import { makeView } from "./view.js";
     crowd = crowd.filter((other) => other !== one);
   }
 
-  function count(which) {
+  function count(which, { device, kind, name }) {
     counts[which]++;
-    $(`n-${which}`).textContent = counts[which];
+    const number = $(`n-${which}`);
+    number.textContent = counts[which];
+    number.parentElement.classList.remove("up");
+    requestAnimationFrame(() => number.parentElement.classList.add("up"));
+    // The rest of the page repeats what Pico answered.
+    dispatchEvent(new CustomEvent("pico", { detail: { device, kind, name } }));
   }
 
   const FLY = 150;
@@ -206,8 +212,12 @@ import { makeView } from "./view.js";
         setMode(one, "fly");
         one.from = gate.worldToLocal(new T.Vector3(across(one.x), 0, one.z)).sub(FLIGHT.getPoint(0));
         dust(one.x, 0, 4, one.z);
-      } else if (!one.bad && Math.abs(one.x - pico.x) < 34 && pico.mode === "guard") {
-        pico.greet = clock + 24;
+      } else if (!one.bad && !one.passed && one.x > pico.x - 34) {
+        // Pico looked at it, and it may go on.
+        one.passed = true;
+        one.bubble.classList.add("ok");
+        one.half = one.bubble.offsetWidth / 2;
+        pico.greet = pico.mode === "guard" ? clock + 50 : 0;
       }
     } else if (one.mode === "fly") {
       // It starts where it stood, and is on the flight path when it passes the arch.
@@ -219,7 +229,7 @@ import { makeView } from "./view.js";
       one.size = 1 - .740 * t;
 
       if (t >= 1) {
-        count("in");
+        count("in", one);
         arrived = clock;
         dust(one.x, one.y - 4, 3, one.z + .200);
         remove(one);
@@ -349,35 +359,39 @@ import { makeView } from "./view.js";
   // ---- The 3D world ----
 
   const world = new T.Scene();
-  world.fog = new T.Fog("#ffc6cf", 20, 40);
+  world.fog = new T.Fog("#cdeafc", 23, 62);
   const view = makeView(canvas);
   const stage = makeStage(world);
   const gate = stage.internet.root;
   const shapes = makeBits();
   const guard = makePico();
   world.add(guard.root);
-  world.add(new T.HemisphereLight("#fff1f4", "#e9a0b4", 1.350));
-  const sun = new T.DirectionalLight("#fff0d8", 1.950);
+  world.add(new T.HemisphereLight("#eaf4ff", "#d9b48f", 1.500));
+  const sun = new T.DirectionalLight("#fff0d4", 2.300);
   sun.position.set(7, 13, 12);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 9, bottom: -9, near: 4, far: 40 });
   sun.shadow.normalBias = .040;
+  sun.shadow.radius = 3;
   world.add(sun);
+  const rim = new T.DirectionalLight("#9fcfff", .700);
+  rim.position.set(-9, 6, -8);
+  world.add(rim);
   const lamp = new T.PointLight("#ffbe70", 9, 6.500, 1.600);
   const shimmer = new T.PointLight("#c45cff", 5, 3.600, 1.600);
   const marquee = new T.PointLight("#ffb84f", 4, 3.600, 1.700);
   world.add(lamp, shimmer, marquee);
 
   const across = (x) => (x - place.w / 2) / UNIT;
-  const look = { x: 0, toX: 0 };
+  const look = { x: 0, y: 0, toX: 0, toY: 0 };
 
   function arrange() {
     const { width, tall, scale, room, small, door } = place;
     const { camera } = view;
     camera.fov = T.MathUtils.radToDeg(2 * Math.atan(tall / (2 * scale * UNIT * DISTANCE)));
     camera.aspect = width / tall;
-    view.resize(width, tall, small ? 1 : 1.300);
+    const dots = view.resize(width, tall, scale * UNIT) * scale * UNIT;
     stage.house.root.position.x = across(room);
     lamp.position.set(across(room) + 3.500, 2.050, -.400);
     shimmer.position.set(across(room) + 1.780, 1.500, -1.700);
@@ -389,11 +403,11 @@ import { makeView } from "./view.js";
     marquee.position.set(across(place.gate) - 1.400, 1.300, .500);
     stage.arrow.root.position.set(across(place.gate) - (small ? 1.750 : 2.500), 0, -1.500);
     stage.arrow.root.scale.setScalar(small ? .700 : 1);
-    stage.internet.fit(view.dots() * scale * UNIT * (small ? .800 : 1));
-    stage.arrow.fit(view.dots() * scale * UNIT * (small ? .700 : 1));
+    stage.internet.fit(dots * (small ? .800 : 1));
+    stage.arrow.fit(dots * (small ? .700 : 1));
     const open = (place.gate - door) / UNIT - 1.500;
     // The flags must stay below the text.
-    const free = (canvas.getBoundingClientRect().bottom - 48 - scene.parentElement.querySelector(".start").getBoundingClientRect().bottom) / scale / UNIT;
+    const free = (canvas.getBoundingClientRect().bottom - 48 - scene.parentElement.querySelector(".pitch").getBoundingClientRect().bottom) / scale / UNIT;
     stage.castle.root.scale.setScalar(clamp(Math.min(open / 4.900, (free - .800) / 4.050), .620, 1.200));
     stage.castle.root.position.set(across(door) + open / 2 + .150, 0, -2.850);
     stage.castle.root.rotation.y = -.080;
@@ -525,16 +539,18 @@ import { makeView } from "./view.js";
     one.bubble.style.opacity = shown;
   }
 
-  // The camera slides to the side and always looks straight ahead. Turning it would tilt all long
-  // lines a little, and tilted lines look like stairs when they are made of pixels.
+  // The camera goes around the middle of the scene, to the side and up and down.
   function aim() {
     const { camera } = view;
     const { width, tall, scale, floor } = place;
     look.x += (look.toX - look.x) * .060;
-    const aside = look.x * 1.500;
-    camera.position.set(aside, Math.sin(TILT) * DISTANCE, Math.cos(TILT) * DISTANCE);
-    camera.rotation.set(-TILT, 0, 0);
-    camera.setViewOffset(width, tall, -aside * scale * UNIT, tall / 2 - floor * scale, width, tall);
+    look.y += (look.toY - look.y) * .060;
+    const tilt = TILT + look.y * .070;
+    const aside = look.x * .085;
+    camera.position.set(Math.sin(aside) * Math.cos(tilt) * DISTANCE, Math.sin(tilt) * DISTANCE, Math.cos(aside) * Math.cos(tilt) * DISTANCE);
+    camera.lookAt(0, 0, 0);
+    // Moves the picture, so that the ground is at the bottom.
+    camera.setViewOffset(width, tall, 0, tall / 2 - floor * scale, width, tall);
     camera.updateMatrixWorld();
   }
 
@@ -569,9 +585,7 @@ import { makeView } from "./view.js";
     castle.flags.forEach((flag, i) => {
       flag.rotation.y = Math.sin(clock * .050 + i) * .350;
     });
-    outside.clouds.forEach((cloud, i) => {
-      cloud.position.x = (((i * 9 + clock * .0016 * (1 + i % 2)) + 16) % 36) - 18;
-    });
+    outside.show(clock);
     view.draw(world);
     const box = $("says");
     box.classList.toggle("on", clock < says);
@@ -613,15 +627,14 @@ import { makeView } from "./view.js";
 
   // A slow graphics card gets a simpler picture.
   const speed = { start: 0, frames: 0 };
-  let eased = false;
+  let easy = true;
 
   function watchSpeed(now) {
     if (now - speed.start > 2500) {
       const slow = speed.start && now - speed.start < 4000;
 
-      if (slow && speed.frames < 90 && !eased) {
-        eased = true;
-        view.ease();
+      if (slow && speed.frames < 100 && easy) {
+        easy = view.ease();
         measure();
       } else if (slow && speed.frames < 30 && !encore && !chosen) {
         // Without a graphics card the page would feel slow. The button still starts the animation.
@@ -649,7 +662,7 @@ import { makeView } from "./view.js";
     }
 
     document.documentElement.classList.toggle("halt", paused);
-    $("rest").textContent = !playing ? "Play the animation" : "Pause the animation";
+    $("rest").textContent = !playing ? "Play" : "Pause";
   }
 
   function say(text) {
@@ -693,6 +706,7 @@ import { makeView } from "./view.js";
     addEventListener("pointermove", (event) => {
       if (event.pointerType === "mouse" && !calm.matches) {
         look.toX = event.clientX / innerWidth * 2 - 1;
+        look.toY = event.clientY / innerHeight * 2 - 1;
       }
     });
     scene.addEventListener("pointerdown", (event) => {
