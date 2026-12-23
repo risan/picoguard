@@ -155,10 +155,7 @@
 
 <svg class="defs" width="0" height="0" aria-hidden="true">
   <symbol id="i-ban" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.800" fill="none" stroke="currentcolor" stroke-width="2.800"/><path d="m4.700 4.700 10.600 10.600" stroke="currentcolor" stroke-width="2.800"/></symbol>
-  <symbol id="i-check" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9.200" fill="currentcolor"/><path d="m5.800 10.400 2.900 2.900 5.500-6.300" fill="none" stroke="#fff" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-tv" viewBox="0 0 24 24"><rect x="2.500" y="4.500" width="19" height="12.500" rx="2"/><path d="M8 20.500h8"/></symbol>
-  <symbol id="i-pc" viewBox="0 0 24 24"><rect x="2.500" y="4" width="13" height="10.500" rx="1.500"/><path d="M6 18.500h6M9 14.500v4"/><rect x="18" y="4" width="4" height="14.500" rx="1.200"/></symbol>
-  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.500" y="2.500" width="11" height="19" rx="2.500"/><path d="M11 18.500h2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9.200" fill="currentcolor"/><path d="m5.800 10.400 2.900 2.900 5.500-6.300" fill="none" stroke="var(--tick, #fff)" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
 <header class="top">
@@ -211,17 +208,17 @@
     <div class="lanes" id="calls">
       <div class="heads"><p><b>1</b> A device asks</p><p><b>2</b> picoguard checks its lists</p><p><b>3</b> The device gets an answer</p></div>
       <div class="lane no" data-device="tv">
-        <p class="who"><svg aria-label="TV"><use href="#i-tv"/></svg><span>samsungads.com</span></p><i class="wire"></i>
+        <p class="who"><img src="/device-tv.webp" width="224" height="168" loading="lazy" decoding="async" alt="TV"><span>samsungads.com</span></p><i class="wire"></i>
         <p class="found">Ad server</p><i class="wire"></i>
         <p class="reply"><svg aria-hidden="true"><use href="#i-ban"/></svg><b>Blocked</b><span>0.0.0.0</span></p>
       </div>
       <div class="lane yes" data-device="pc">
-        <p class="who"><svg aria-label="Computer"><use href="#i-pc"/></svg><span>wikipedia.org</span></p><i class="wire"></i>
+        <p class="who"><img src="/device-pc.webp" width="224" height="168" loading="lazy" decoding="async" alt="Computer"><span>wikipedia.org</span></p><i class="wire"></i>
         <p class="found">Not on a list</p><i class="wire"></i>
         <p class="reply"><svg aria-hidden="true"><use href="#i-check"/></svg><b>Opens</b><span>103.102.166.224</span></p>
       </div>
       <div class="lane no" data-device="phone">
-        <p class="who"><svg aria-label="Phone"><use href="#i-phone"/></svg><span>app-measurement.com</span></p><i class="wire"></i>
+        <p class="who"><img src="/device-phone.webp" width="224" height="168" loading="lazy" decoding="async" alt="Phone"><span>app-measurement.com</span></p><i class="wire"></i>
         <p class="found">Tracker</p><i class="wire"></i>
         <p class="reply"><svg aria-hidden="true"><use href="#i-ban"/></svg><b>Blocked</b><span>0.0.0.0</span></p>
       </div>
@@ -232,23 +229,20 @@
 
   <section class="small" id="memory">
     <h2>About 16 MB of memory, helmet included</h2>
-    <p class="intro">Each square is 1 MB, and a cheap board has 256 of them. This is what each ad blocker takes.</p>
-    <div class="boards" id="boards">
-      <figure class="ours">
-        <figcaption><b>picoguard</b><span><b class="d" data-count="16">16</b> MB</span></figcaption>
-        <svg viewBox="0 0 640 160" role="img" aria-label="16 of 256 squares are taken"><rect fill="url(#cell-free)" width="640" height="160"/><path fill="url(#cell-ours)" d="M0 0h320v20H0z"/></svg>
-        <p class="left">240 MB left for other things</p>
-      </figure>
-      <figure class="other">
-        <figcaption><b>AdGuard Home</b><span><b class="d" data-count="80" data-most="93">80–93</b> MB</span></figcaption>
-        <svg viewBox="0 0 640 160" role="img" aria-label="80 to 93 of 256 squares are taken"><rect fill="url(#cell-free)" width="640" height="160"/><path opacity=".5" fill="url(#cell-other)" d="M320 40h260v20H320z"/><path fill="url(#cell-other)" d="M0 0h640v40H320v20H0z"/></svg>
-        <p class="left">163 to 176 MB left</p>
-      </figure>
-      <svg class="defs" width="0" height="0" aria-hidden="true"><defs>
-        <pattern id="cell-free" width="20" height="20" patternUnits="userSpaceOnUse"><rect x="1.500" y="1.500" width="17" height="17" rx="3" fill="#6d2a49"/></pattern>
-        <pattern id="cell-ours" width="20" height="20" patternUnits="userSpaceOnUse"><rect x="1.500" y="1.500" width="17" height="17" rx="3" fill="#ff5a63"/></pattern>
-        <pattern id="cell-other" width="20" height="20" patternUnits="userSpaceOnUse"><rect x="1.500" y="1.500" width="17" height="17" rx="3" fill="#6cc0ff"/></pattern>
-      </defs></svg>
+    <p class="intro">Each block is 1 MB of memory, and a cheap board has only 256 of them. Put both ad blockers on a scale, and this happens.</p>
+    <div class="weigh" id="weigh">
+      <p class="ours"><b>picoguard</b><span><b class="d">16</b> MB</span><small>240 MB stay free</small></p>
+      <p class="other"><b>AdGuard Home</b><span><b class="d">80–93</b> MB</span><small>163 to 176 MB stay free</small></p>
+      <svg viewBox="0 0 1120 440" role="img" aria-label="A scale with 16 blocks for picoguard, high in the air, and 80 to 93 blocks for AdGuard Home, down on the ground">
+        <defs><image id="cube-ours" href="/block-ours.webp" width="36.300" height="45.300"/><image id="cube-other" href="/block-other.webp" width="36.300" height="45.300"/></defs>
+        <ellipse cx="560" cy="426" rx="520" ry="10" fill="#470b27" opacity=".14"/>
+        <g class="arm" transform="rotate(8.800 560 330)">
+          <image href="/plank.webp" x="10" y="300" width="1100" height="60"/>
+          <g class="ours"><use href="#cube-ours" x="180.8" y="265.5"/><use href="#cube-ours" x="214.8" y="265.5"/><use href="#cube-ours" x="248.8" y="265.5"/><use href="#cube-ours" x="282.8" y="265.5"/><use href="#cube-ours" x="180.8" y="232.5"/><use href="#cube-ours" x="214.8" y="232.5"/><use href="#cube-ours" x="248.8" y="232.5"/><use href="#cube-ours" x="282.8" y="232.5"/><use href="#cube-ours" x="180.8" y="199.5"/><use href="#cube-ours" x="214.8" y="199.5"/><use href="#cube-ours" x="248.8" y="199.5"/><use href="#cube-ours" x="282.8" y="199.5"/><use href="#cube-ours" x="180.8" y="166.5"/><use href="#cube-ours" x="214.8" y="166.5"/><use href="#cube-ours" x="248.8" y="166.5"/><use href="#cube-ours" x="282.8" y="166.5"/></g>
+          <g class="other"><use href="#cube-other" x="688.8" y="265.5"/><use href="#cube-other" x="722.8" y="265.5"/><use href="#cube-other" x="756.8" y="265.5"/><use href="#cube-other" x="790.8" y="265.5"/><use href="#cube-other" x="824.8" y="265.5"/><use href="#cube-other" x="858.8" y="265.5"/><use href="#cube-other" x="892.8" y="265.5"/><use href="#cube-other" x="926.8" y="265.5"/><use href="#cube-other" x="960.8" y="265.5"/><use href="#cube-other" x="994.8" y="265.5"/><use href="#cube-other" x="688.8" y="232.5"/><use href="#cube-other" x="722.8" y="232.5"/><use href="#cube-other" x="756.8" y="232.5"/><use href="#cube-other" x="790.8" y="232.5"/><use href="#cube-other" x="824.8" y="232.5"/><use href="#cube-other" x="858.8" y="232.5"/><use href="#cube-other" x="892.8" y="232.5"/><use href="#cube-other" x="926.8" y="232.5"/><use href="#cube-other" x="960.8" y="232.5"/><use href="#cube-other" x="994.8" y="232.5"/><use href="#cube-other" x="688.8" y="199.5"/><use href="#cube-other" x="722.8" y="199.5"/><use href="#cube-other" x="756.8" y="199.5"/><use href="#cube-other" x="790.8" y="199.5"/><use href="#cube-other" x="824.8" y="199.5"/><use href="#cube-other" x="858.8" y="199.5"/><use href="#cube-other" x="892.8" y="199.5"/><use href="#cube-other" x="926.8" y="199.5"/><use href="#cube-other" x="960.8" y="199.5"/><use href="#cube-other" x="994.8" y="199.5"/><use href="#cube-other" x="688.8" y="166.5"/><use href="#cube-other" x="722.8" y="166.5"/><use href="#cube-other" x="756.8" y="166.5"/><use href="#cube-other" x="790.8" y="166.5"/><use href="#cube-other" x="824.8" y="166.5"/><use href="#cube-other" x="858.8" y="166.5"/><use href="#cube-other" x="892.8" y="166.5"/><use href="#cube-other" x="926.8" y="166.5"/><use href="#cube-other" x="960.8" y="166.5"/><use href="#cube-other" x="994.8" y="166.5"/><use href="#cube-other" x="688.8" y="133.5"/><use href="#cube-other" x="722.8" y="133.5"/><use href="#cube-other" x="756.8" y="133.5"/><use href="#cube-other" x="790.8" y="133.5"/><use href="#cube-other" x="824.8" y="133.5"/><use href="#cube-other" x="858.8" y="133.5"/><use href="#cube-other" x="892.8" y="133.5"/><use href="#cube-other" x="926.8" y="133.5"/><use href="#cube-other" x="960.8" y="133.5"/><use href="#cube-other" x="994.8" y="133.5"/><use href="#cube-other" x="688.8" y="100.5"/><use href="#cube-other" x="722.8" y="100.5"/><use href="#cube-other" x="756.8" y="100.5"/><use href="#cube-other" x="790.8" y="100.5"/><use href="#cube-other" x="824.8" y="100.5"/><use href="#cube-other" x="858.8" y="100.5"/><use href="#cube-other" x="892.8" y="100.5"/><use href="#cube-other" x="926.8" y="100.5"/><use href="#cube-other" x="960.8" y="100.5"/><use href="#cube-other" x="994.8" y="100.5"/><use href="#cube-other" x="688.8" y="67.5"/><use href="#cube-other" x="722.8" y="67.5"/><use href="#cube-other" x="756.8" y="67.5"/><use href="#cube-other" x="790.8" y="67.5"/><use href="#cube-other" x="824.8" y="67.5"/><use href="#cube-other" x="858.8" y="67.5"/><use href="#cube-other" x="892.8" y="67.5"/><use href="#cube-other" x="926.8" y="67.5"/><use href="#cube-other" x="960.8" y="67.5"/><use href="#cube-other" x="994.8" y="67.5"/><use href="#cube-other" x="688.8" y="34.5"/><use href="#cube-other" x="722.8" y="34.5"/><use href="#cube-other" x="756.8" y="34.5"/><use href="#cube-other" x="790.8" y="34.5"/><use href="#cube-other" x="824.8" y="34.5"/><use href="#cube-other" x="858.8" y="34.5"/><use href="#cube-other" x="892.8" y="34.5"/><use href="#cube-other" x="926.8" y="34.5"/><use href="#cube-other" x="960.8" y="34.5"/><use href="#cube-other" x="994.8" y="34.5"/><use href="#cube-other" x="688.8" y="1.5" class="maybe"/><use href="#cube-other" x="722.8" y="1.5" class="maybe"/><use href="#cube-other" x="756.8" y="1.5" class="maybe"/><use href="#cube-other" x="790.8" y="1.5" class="maybe"/><use href="#cube-other" x="824.8" y="1.5" class="maybe"/><use href="#cube-other" x="858.8" y="1.5" class="maybe"/><use href="#cube-other" x="892.8" y="1.5" class="maybe"/><use href="#cube-other" x="926.8" y="1.5" class="maybe"/><use href="#cube-other" x="960.8" y="1.5" class="maybe"/><use href="#cube-other" x="994.8" y="1.5" class="maybe"/><use href="#cube-other" x="688.8" y="-31.5" class="maybe"/><use href="#cube-other" x="722.8" y="-31.5" class="maybe"/><use href="#cube-other" x="756.8" y="-31.5" class="maybe"/></g>
+        </g>
+        <image href="/foot.webp" x="480" y="309" width="160" height="130"/>
+      </svg>
     </div>
     <dl class="facts">
       <div><dt>450,000</dt><dd>blocking rules fit in that memory</dd></div>
@@ -424,8 +418,12 @@ docker compose run --rm --build picoguard --hash-password</code><button type="bu
     <p><a class="button" href="#install">Install picoguard</a> <a class="button light" href="https://github.com/risan/picoguard">View the code</a></p>
   </div>
   <div class="bed" aria-hidden="true">
-    <img class="puff" src="/cloud-1.webp" width="640" height="461" loading="lazy" alt=""><img class="puff" src="/cloud-3.webp" width="640" height="461" loading="lazy" alt="">
+    <img class="puff" src="/cloud-1.webp" width="640" height="461" loading="lazy" alt="">
+    <img class="puff" src="/cloud-3.webp" width="640" height="461" loading="lazy" alt="">
+    <img class="puff" src="/cloud-4.webp" width="640" height="461" loading="lazy" alt="">
+    <img class="puff" src="/cloud-2.webp" width="640" height="461" loading="lazy" alt="">
     <p>p<span class="pico"><img src="/cast-pico.webp" width="1200" height="680" loading="lazy" decoding="async" alt=""></span>coguard</p>
+    <div class="lawn"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
   </div>
   <div class="links">
     <nav aria-label="Footer">

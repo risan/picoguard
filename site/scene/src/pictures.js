@@ -1,6 +1,7 @@
 import * as T from "three";
 import { KINDS, TINT, makeCreature, makeFlat, hammer, makeGhost, makePico } from "./actors.js";
-import { DISPLAY, group, picture } from "./kit.js";
+import { DISPLAY, group, picture, sculpt, star } from "./kit.js";
+import { makeComputer, makePhone, makeTv } from "./stage.js";
 import { makeView } from "./view.js";
 
 // Draws the same characters as strips of small pictures, for the rest of the page. See pictures.mjs.
@@ -26,11 +27,8 @@ KINDS.app = (p) => {
 KINDS.tube = (p, extra) => {
   p.box(1.040, .720, .180, .060, DARK, 0, .360, 0).box(.920, .540, .190, .030, "#9fd2ff", 0, .400, .004).box(.920, .045, .200, 0, "#6d3f5e", 0, .080, .006).box(.560, .045, .206, 0, RED, -.180, .080, .008);
 
-  // The arms make a large X: "no, not possible".
   for (const side of [-1, 1]) {
-    const z = side > 0 ? .330 : .250;
-    p.rod(.042, .042, .300, DARK, side * .450, .110, .170, PI / 2, 0, side * -.350).ball(.052, .052, .052, DARK, side * .395, .062, z);
-    p.rod(.042, .042, .620, DARK, side * .110, .190, z, 0, 0, side * 1.150).ball(.095, .110, .080, "#fff", side * -.200, .325, z + .010).ball(.034, .062, .036, "#fff", side * -.130, .390, z + .020, 0, 0, side * -.500);
+    p.rod(.036, .036, .300, DARK, side * .620, .260, 0, 0, 0, side * .550).ball(.075, .080, .070, "#fff", side * .705, .130, .010);
   }
 
   p.ring(.062, .017, PI * .900, DARK, 0, .440, .100, 0, 0, .160).box(.480, .300, .080, .040, "#ffc93f", .110, .870, 0, 0, 0, -.120);
@@ -105,6 +103,83 @@ function creature(kind, i) {
   right.rotation.x = -Math.sin(step) * .700;
   return root;
 }
+
+// Two arms that make a large X: "no, not possible".
+function hands() {
+  const root = group();
+
+  for (const side of [-1, 1]) {
+    const arm = group(root, side * -.030, .520, side * .110);
+    arm.rotation.z = side * .720;
+    const p = sculpt().feel(.300).rod(.105, .130, .620, RED, 0, -.300, 0).rod(.135, .135, .090, "#ffc93f", 0, -.010, 0).rod(.150, .150, .110, "#fffdf8", 0, .080, 0);
+    // A glove with four fingers and a thumb.
+    p.ball(.165, .180, .095, "#fffdf8", 0, .270, 0);
+    [[-.115, .400, .230], [-.040, .440, .070], [.040, .440, -.070], [.115, .400, -.230]].forEach(([x, y, lean]) => p.add(new T.CapsuleGeometry(.047, .150, 8, 16), "#fffdf8", x, y, .010, 0, 0, lean));
+    p.add(new T.CapsuleGeometry(.050, .110, 8, 16), "#fffdf8", side * .185, .270, .020, 0, 0, side * -.900);
+    p.done(arm);
+  }
+
+  return root;
+}
+
+// ---- The scale that compares the memory ----
+
+function block(color, light) {
+  const root = group();
+  sculpt().feel(.700).box(1, 1, 1, .120, color, 0, .500, 0).box(.660, .660, .040, .016, light, 0, .500, .490).done(root);
+  return root;
+}
+
+function plank() {
+  const root = group();
+  const p = sculpt().feel(.200, .350).box(10.600, .260, 1, .060, "#c98648", 0, 0, 0).feel(.450);
+  [-5.150, -.900, .900, 5.150].forEach((x) => p.box(.220, .290, 1.040, .030, "#ffc93f", x, 0, 0));
+  [-5.150, 5.150].forEach((x) => p.ball(.050, .050, .030, "#a86d14", x, 0, .530));
+  p.done(root);
+  return root;
+}
+
+// A small castle tower carries the plank.
+function foot() {
+  const root = group();
+  const p = sculpt().feel(.050, .500);
+
+  for (let row = 0; row < 5; row++) {
+    const wide = .640 - row * .050;
+
+    for (let i = 0; i < 9; i++) {
+      const turn = (i + row % 2 * .500) / 9 * PI * 2;
+      p.box(wide * .690, .172, .200, .030, ["#cfc3d2", "#c2b4c8", "#d9cfdb"][(i + row) % 3], Math.sin(turn) * wide, .090 + row * .180, Math.cos(turn) * wide, 0, turn, 0);
+    }
+  }
+
+  p.rod(.420, .560, .880, "#a898ae", 0, .440, 0).feel(.500).rod(.200, .200, 1.100, "#ffc93f", 0, .960, 0, PI / 2).cut(star(.140), .030, RED, 0, .960, .550);
+  p.done(root);
+  return root;
+}
+
+function device(make, clock) {
+  const root = group();
+  root.rotation.y = -.340;
+  make(root, clock);
+  return root;
+}
+
+const DEVICES = {
+  tv: [112, 84, 40, 8, (root) => {
+    makeTv(root, 0, .930).channel.show(1500);
+    sculpt().feel(.300).box(1.100, .050, .420, .020, "#2b2733", 0, .025, 0).box(.160, .260, .070, .010, "#2b2733", 0, .150, -.030).done(root);
+  }],
+  pc: [112, 84, 60, 8, (root) => {
+    makeComputer(root, -.260, 0, 0).pages.show(300);
+    const p = sculpt().feel(.500).box(.400, .860, .620, .030, "#2b2140", .760, .430, -.050).box(.330, .780, .012, 0, "#0d0a16", .760, .430, .264);
+    ["#ff5fb0", "#8f7bff", "#3fd0ff"].forEach((color, i) => p.ring(.092, .020, PI * 2, color, .760, .680 - i * .250, .276).ball(.070, .070, .010, color, .760, .680 - i * .250, .272).ball(.028, .028, .020, "#0a0712", .760, .680 - i * .250, .280));
+    p.done(root);
+  }],
+  phone: [112, 84, 126, 8, (root) => {
+    makePhone(root, 0, .290).phone.rotation.x = -.060;
+  }],
+};
 
 // ---- Clouds: many soft balls that grow together, seen in the light of the sun ----
 
@@ -242,5 +317,14 @@ window.pictures = () => document.fonts.load(`40px ${DISPLAY}`).then(() => docume
     root.add(tool);
     return root;
   }]);
+  // What the mouse shows on the ad that nobody can block.
+  made.hands = strip(200, 200, 176, 10, [hands]);
+  Object.entries(DEVICES).forEach(([name, [width, height, dots, ground, make]]) => {
+    made[`device-${name}`] = strip(width, height, dots, ground, [() => device(make)]);
+  });
+  made["block-ours"] = strip(64, 80, 60, 5, [() => block("#e0263f", "#ff5c70")]);
+  made["block-other"] = strip(64, 80, 60, 5, [() => block("#2a78d2", "#5ba6f2")]);
+  made.plank = strip(1100, 60, 100, 30, [plank]);
+  made.foot = strip(160, 130, 100, 14, [foot]);
   return made;
 });

@@ -149,43 +149,103 @@ function count(number, total, time) {
   }));
 }
 
-// The squares fall into both boards at the same speed. picoguard is ready long before AdGuard Home.
-start("boards", async (part) => {
-  const EACH = 45;
-  const boards = [...part.querySelectorAll("figure")].map((figure) => {
-    const number = figure.querySelector("[data-count]");
-    const cells = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    return { figure, number, cells, text: number.textContent, total: Number(number.dataset.count), most: Number(number.dataset.most ?? number.dataset.count) };
+// The blocks fall on both ends of a scale at the same speed. picoguard is ready long before AdGuard Home,
+// which then pulls its end down to the ground.
+start("weigh", async (part) => {
+  const [EACH, FALL, MOST] = [46, 420, 8.800];
+  const arm = part.querySelector(".arm");
+  const sides = ["ours", "other"].map((name) => {
+    const number = part.querySelector(`p.${name} .d`);
+    const blocks = [...arm.querySelectorAll(`.${name} use`)];
+    // A block starts near the top edge of the picture, below the text.
+    const high = blocks.map((block) => Math.max(60, Number(block.getAttribute("y")) + 24));
+    return { number, text: number.textContent, blocks, high, sure: blocks.filter((one) => !one.matches(".maybe")).length };
+  });
+  let angle = MOST;
+  const lean = (to) => {
+    angle = to;
+    arm.setAttribute("transform", `rotate(${to.toFixed(3)} 560 330)`);
+  };
+
+  const fill = () => new Promise((done) => {
+    const from = performance.now();
+    let last = from;
+    let speed = 0;
+    let [hop, up] = [0, 0];
+
+    requestAnimationFrame(function step(now) {
+      const time = Math.max(0, now - from);
+      const pass = Math.min(.033, Math.max(0, now - last) / 1000);
+      last = now;
+      const [light, heavy] = sides.map(({ number, blocks, high, sure }) => {
+        let down = 0;
+        blocks.forEach((block, i) => {
+          const part = Math.min(1, Math.max(0, (time - i * EACH) / FALL));
+          down += part === 1;
+
+          // A block falls faster and faster. One that lies still or waits needs no work.
+          if (part && block.dataset.at !== "1") {
+            block.dataset.at = part;
+            block.setAttribute("transform", `translate(0 ${(-high[i] * (1 - part * part)).toFixed(1)})`);
+            block.style.opacity = "";
+          }
+        });
+        number.textContent = Math.min(down, sure);
+        return down;
+      });
+
+      // The heavier end goes down. It hits the ground, and the few blocks on the other end jump.
+      speed += (Math.min(1, (heavy - light) / 14) * MOST - angle) * 60 * pass - speed * 2.200 * pass;
+      let next = angle + speed * pass;
+
+      if (next > MOST) {
+        up = speed > 6 ? Math.min(210, speed * 9) : up;
+        speed *= -.250;
+        next = MOST;
+      }
+
+      lean(Math.max(-1, next));
+      up -= 900 * pass;
+      hop = Math.max(0, hop + up * pass);
+
+      if (hop) {
+        sides[0].blocks.forEach((block, i) => block.setAttribute("transform", `translate(0 ${(-hop * (1 + Math.floor(i / 4) * .350)).toFixed(1)})`));
+      }
+
+      if (time < sides[1].blocks.length * EACH + FALL + 1200) {
+        requestAnimationFrame(step);
+      } else {
+        lean(MOST);
+        done();
+      }
+    });
+  });
+  // Without its load the plank comes back to the middle.
+  const empty = () => new Promise((done) => {
+    const [from, start] = [performance.now(), angle];
+    requestAnimationFrame(function step(now) {
+      const time = Math.max(0, now - from) / 700;
+      lean(time < 1 ? start * (1 - time) ** 2 * Math.cos(time * 7) : 0);
+      time < 1 ? requestAnimationFrame(step) : done();
+    });
   });
   await turn(part);
 
-  for (const { figure, cells } of boards) {
-    figure.querySelectorAll("path").forEach((path) => path.remove());
-    figure.querySelector("svg").append(cells);
-  }
-
   for (;;) {
-    await Promise.all(boards.map(async ({ figure, number, cells, text, total, most }) => {
-      figure.classList.add("count");
-      cells.innerHTML = Array.from({ length: most }, (_, i) => `<rect class="cell${i < total ? "" : " maybe"}" x="${i % 32 * 20}" y="${Math.floor(i / 32) * 20}" width="20" height="20" fill="url(#cell-${figure.className.split(" ")[0]})"/>`).join("");
-      [...cells.children].forEach((cell, i) => {
-        cell.style.animationDelay = `${i * EACH}ms`;
-      });
-      await count(number, total, total * EACH);
-      await wait((most - total) * EACH + 300);
-      number.textContent = text;
-      figure.classList.remove("count");
+    part.classList.add("empty", "busy");
+    await empty();
+    sides.forEach(({ blocks }) => blocks.forEach((block) => {
+      block.style.opacity = 0;
+      block.dataset.at = 0;
     }));
-    await wait(6000);
-    await turn(part);
-    boards.forEach(({ cells, figure }) => {
-      figure.classList.add("clear");
-      [...cells.children].forEach((cell, i) => {
-        cell.style.animationDelay = `${(3 - Math.floor(i / 32)) * 70}ms`;
-      });
+    part.classList.remove("empty");
+    await fill();
+    sides.forEach(({ number, text }) => {
+      number.textContent = text;
     });
-    await wait(800);
-    boards.forEach(({ figure }) => figure.classList.remove("clear"));
+    part.classList.remove("busy");
+    await wait(7000);
+    await turn(part);
   }
 });
 
@@ -193,7 +253,7 @@ start("boards", async (part) => {
 start("lineup", (part) => {
   const hammer = document.createElement("span");
   hammer.className = "hammer";
-  hammer.innerHTML = '<img src="/hammer.webp" width="400" height="400" alt="">';
+  hammer.innerHTML = '<img src="/hammer.webp" width="400" height="400" alt=""><img src="/hands.webp" width="400" height="400" alt="">';
   part.append(hammer);
 
   const hold = (x, y) => {
@@ -219,6 +279,10 @@ start("lineup", (part) => {
 
   part.querySelectorAll("li").forEach((one) => {
     const button = one.querySelector("button");
+    const show = () => {
+      hammer.classList.add("on");
+      hammer.classList.toggle("cross", one.classList.contains("free"));
+    };
     const ghost = document.createElement("span");
     ghost.className = "ghost";
     ghost.innerHTML = '<img src="/cast-ghost.webp" width="100" height="120" alt="">';
@@ -227,7 +291,7 @@ start("lineup", (part) => {
     one.addEventListener("pointermove", ({ pointerType, clientX, clientY }) => {
       const near = pointerType === "mouse" && clientY < one.getBoundingClientRect().top + button.offsetHeight;
       hold(clientX, clientY);
-      hammer.classList.toggle("on", near);
+      near ? show() : hammer.classList.remove("on");
       one.classList.toggle("aimed", near);
     });
     one.addEventListener("pointerleave", () => {
@@ -241,7 +305,7 @@ start("lineup", (part) => {
       // A finger and the keyboard have no pointer, so the hammer comes for a moment.
       if (!mouse) {
         hold(detail ? clientX : box.left + box.width / 2, detail ? clientY : box.top + box.height / 2);
-        hammer.classList.add("on");
+        show();
       }
 
       hammer.classList.add("down");
@@ -294,8 +358,19 @@ start("tour", async (part) => {
   let chosen = false;
   let frame = 0;
 
+  // Where the mouse is in this section, from -1 to 1. The screen turns after it.
+  const mouse = { x: 0, y: 0 };
+  const lean = { x: 0, y: 0 };
+
   // The light goes from the marked part up to the large picture.
   const shine = () => {
+    const far = Math.abs(mouse.x - lean.x) + Math.abs(mouse.y - lean.y);
+
+    for (const way of ["x", "y"]) {
+      lean[way] = far < .002 ? mouse[way] : lean[way] + (mouse[way] - lean[way]) * .090;
+      views.style.setProperty(`--lean-${way}`, lean[way].toFixed(4));
+    }
+
     const box = part.getBoundingClientRect();
     const [left, right] = [...spot.children].map((dot) => dot.getBoundingClientRect());
     const piece = now.querySelector(".piece").getBoundingClientRect();
@@ -304,7 +379,7 @@ start("tour", async (part) => {
     // There is no light while the picture is still inside the page.
     light.style.opacity = Math.min(1, Math.max(0, (right.y - piece.bottom) / 40));
 
-    if (views.getAnimations({ subtree: true }).some((move) => move.playState !== "finished")) {
+    if (far >= .002 || views.getAnimations({ subtree: true }).some((move) => move.playState !== "finished")) {
       frame = requestAnimationFrame(shine);
     }
   };
@@ -312,6 +387,22 @@ start("tour", async (part) => {
     cancelAnimationFrame(frame);
     shine();
   };
+  const section = part.closest("section");
+  section.addEventListener("pointermove", ({ pointerType, clientX, clientY }) => {
+    if (pointerType !== "mouse" || calm.matches) {
+      return;
+    }
+
+    const box = views.getBoundingClientRect();
+    mouse.x = Math.min(1, Math.max(-1, (clientX - box.left - box.width / 2) / box.width * 2));
+    mouse.y = Math.min(1, Math.max(-1, (clientY - box.top - box.height / 2) / box.height * 2));
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(shine);
+  });
+  section.addEventListener("pointerleave", () => {
+    mouse.x = mouse.y = 0;
+    follow();
+  });
   // The large picture, as small as the marked part and in the same place.
   const back = (piece) => {
     const [from, to] = [aim.getBoundingClientRect(), piece.getBoundingClientRect()];
