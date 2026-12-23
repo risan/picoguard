@@ -396,6 +396,7 @@ export function makeFlat(kind) {
   return moulds[name].clone();
 }
 
+// The hem has five soft waves that go around, and the body swings a little from side to side.
 const ghostVertex = `
 uniform float time;
 varying vec3 side;
@@ -404,8 +405,11 @@ varying float low;
 void main() {
   vec3 at = position;
   low = clamp(1.0 - at.y / 0.8, 0.0, 1.0);
-  at.x += sin(at.y * 6.0 - time * 0.14) * 0.09 * low;
-  at.y -= (0.5 + 0.5 * sin(atan(at.x, at.z) * 5.0 + time * 0.07)) * 0.20 * smoothstep(0.75, 1.0, low);
+  float wave = sin(atan(position.x, position.z) * 5.0 + time * 0.07);
+  float hem = low * low * low;
+  at.xz *= 1.0 + wave * 0.10 * hem;
+  at.y -= (0.5 + 0.5 * wave) * 0.17 * hem;
+  at.x += sin(at.y * 4.0 - time * 0.12) * 0.07 * low;
   side = normalize(normalMatrix * normal);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
 }`;
@@ -421,11 +425,14 @@ void main() {
   gl_FragColor = vec4(mix(vec3(1.0), color, 0.10 + 0.55 * smoothstep(0.45, 1.0, rim)) * 0.5, opacity * (0.74 + 0.24 * rim) * (1.0 - 0.50 * low * low));
 }`;
 
+let layer = 1;
+
 export function makeGhost(kind) {
   const root = group();
 
   if (!moulds.ghost) {
-    const smoke = new T.LatheGeometry([[.340, 0], [.360, .150], [.350, .400], [.310, .600], [.220, .750], [.100, .820], [.001, .840]].map(([x, y]) => new T.Vector2(x, y)), 40);
+    const line = new T.SplineCurve([[.410, 0], [.365, .110], [.340, .260], [.335, .420], [.312, .570], [.245, .710], [.130, .800], [0, .828]].map(([x, y]) => new T.Vector2(x, y)));
+    const smoke = new T.LatheGeometry(line.getPoints(40).map(({ x, y }) => new T.Vector2(Math.max(0, x), y)), 100);
     const face = sculpt();
 
     for (const side of [-1, 1]) {
@@ -439,7 +446,9 @@ export function makeGhost(kind) {
   const smoke = new T.Mesh(moulds.ghost.smoke, new T.ShaderMaterial({ vertexShader: ghostVertex, fragmentShader: ghostFragment, transparent: true, depthWrite: false,
     uniforms: { time: { value: 0 }, opacity: { value: 1 }, color: { value: new T.Color(TINT[kind]) } } }));
   const face = new T.Mesh(moulds.ghost.face, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
-  face.renderOrder = 1;
+  // A new ghost covers the older ones, also their faces.
+  smoke.renderOrder = layer++;
+  face.renderOrder = layer++;
   root.add(smoke, face);
   root.children.forEach((mesh) => mesh.layers.set(1));
   return { root, show(time, opacity) {

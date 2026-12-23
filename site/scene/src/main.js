@@ -81,7 +81,8 @@ import { makeView } from "./view.js";
 
   // ---- The names ----
 
-  function addName(device, kind, name) {
+  // Only the names that the visitor sends or touches make sounds: they are `mine`.
+  function addName(device, kind, name, mine) {
     const bubble = document.createElement("span");
     const { x, y, z, speed } = DEVICE[device];
     bubble.className = "name";
@@ -89,14 +90,14 @@ import { makeView } from "./view.js";
     names.append(bubble);
     const model = makeCreature(kind);
     world.add(model.root);
-    crowd.push({ device, name, kind, bad: kind !== "page" && kind !== "globe", bubble, model, half: bubble.offsetWidth / 2, x: place.room + x, y, z, vx: speed, vy: -1.800, turn: .4, size: .080, mode: "jump",
+    crowd.push({ device, name, kind, mine, bad: kind !== "page" && kind !== "globe", bubble, model, half: bubble.offsetWidth / 2, x: place.room + x, y, z, vx: speed, vy: -1.800, turn: .4, size: .080, mode: "jump",
       pace: between(.85, 1.500), step: between(0, 6), since: clock });
     bits.push({ kind: "star", z: z + .300, x: place.room + x, y: y - 6, vx: 0, vy: -.5, until: clock + 16 });
   }
 
-  function addRandom(device, share = .62) {
+  function addRandom(device, share = .62, mine = false) {
     if (Math.random() > share) {
-      addName(device, pick(["page", "globe"]), pick(GOOD[device]));
+      addName(device, pick(["page", "globe"]), pick(GOOD[device]), mine);
       return;
     }
 
@@ -104,7 +105,7 @@ import { makeView } from "./view.js";
     kinds = kinds.length ? kinds : ["ad", "germ", "spy", "mask"];
     const kind = kinds.find((one) => BAD[device][one]);
     kinds = [...kinds.filter((one) => one !== kind), kind];
-    addName(device, kind, pick(BAD[device][kind]));
+    addName(device, kind, pick(BAD[device][kind]), mine);
   }
 
   function hasRoom(device) {
@@ -141,6 +142,11 @@ import { makeView } from "./view.js";
     setMode(one, "ghost");
     one.ghost = makeGhost(one.kind);
     one.way = between(-.250, .450);
+
+    if (one.mine) {
+      window.sound("ghost", .400);
+    }
+
     world.add(one.ghost.root);
     one.bubble.className = "name gone";
     one.bubble.textContent = "0.0.0.0";
@@ -303,6 +309,12 @@ import { makeView } from "./view.js";
       const x = pico.x + pico.dir * REACH;
       const hit = crowd.filter((one) => one.bad && ["walk", "jump"].includes(one.mode) && one.y > -30 && Math.abs(one.x - x) < (fast ? 30 : 22));
       hit.forEach(squash);
+
+      if (hit.some((one) => one.mine)) {
+        window.sound("hammer", .450);
+        window.sound("squash", .400);
+      }
+
       dust(x, 0, hit.length ? 6 : 3);
 
       if (hit.length) {
@@ -324,7 +336,7 @@ import { makeView } from "./view.js";
       const { device, share } = waiting.shift();
 
       if (crowd.length < (place.small ? 16 : 34)) {
-        addRandom(device, share);
+        addRandom(device, share, true);
       }
     }
 
@@ -506,8 +518,11 @@ import { makeView } from "./view.js";
       showFlat(one, age);
       const grown = clamp(age / 22, .050, 1) + age * .0016;
       const { root } = one.ghost;
-      root.position.set(across(one.x), -one.y / UNIT + .100, .350);
-      root.scale.set(grown, grown * (1 + Math.sin(age * .110) * .050), grown);
+      // Closer to the camera, so that the roof cannot hide it. It looks as large as before.
+      root.position.set(across(one.x), -one.y / UNIT + .100, .350).lerp(view.camera.position, .200);
+      // It becomes large for a moment when somebody touches it.
+      const boo = Math.max(0, 1 - (clock - (one.boo ?? -99)) / 40);
+      root.scale.set(grown, grown * (1 + Math.sin(age * .110) * .050), grown).multiplyScalar(.800 * (1 + Math.sin(boo * Math.PI) * .350));
       root.rotation.set(0, Math.sin(age * .040) * .350, Math.sin(age * .055 + 1.500) * -.140);
       one.ghost.show(age, clamp(age / 10, 0, 1) * clamp((GHOST - age) / 80, 0, 1) * .950);
       return;
@@ -733,6 +748,7 @@ import { makeView } from "./view.js";
       pico.vy = -4;
       pico.y = -.1;
       say(pick(LINES));
+      window.sound("voice");
       update();
     });
 
@@ -754,9 +770,19 @@ import { makeView } from "./view.js";
     });
     scene.addEventListener("pointerdown", (event) => {
       const at = point(event);
-      const one = [...crowd].reverse().find((other) => ["walk", "jump"].includes(other.mode) && Math.abs(other.x - at.x) < 20 && at.y < other.y + 2 && at.y > other.y - 46);
+      const under = (modes) => [...crowd].reverse().find((other) => modes.includes(other.mode) && Math.abs(other.x - at.x) < 20 && at.y < other.y + 2 && at.y > other.y - 46);
+      const ghost = under(["ghost"]);
+      const one = ghost ? null : under(["walk", "jump"]);
 
-      if (one && event.pointerType === "mouse") {
+      if (one) {
+        one.mine = true;
+        window.sound("voice", 1, one.kind);
+      }
+
+      if (ghost) {
+        ghost.boo = clock;
+        window.sound("ghost");
+      } else if (one && event.pointerType === "mouse") {
         event.preventDefault();
         grabbed = { one, id: event.pointerId, ...at };
       } else if (one) {

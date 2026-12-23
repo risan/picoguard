@@ -356,7 +356,7 @@ window.pictures = () => document.fonts.load(`40px ${DISPLAY}`).then(() => docume
 
   // Pico with open and with shut eyes.
   made["cast-pico"] = strip(300, 340, 90, 40, ["open", "shut"].map((face) => () => guard(face)));
-  made["cast-ghost"] = strip(100, 120, 118, 14, [() => {
+  made["cast-ghost"] = strip(120, 130, 104, 34, [() => {
     const { root, show } = makeGhost("mask");
     show(10, .950);
     return root;

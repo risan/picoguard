@@ -147,8 +147,8 @@ h1 { max-width: 12em; }
 .trouble svg { flex: none; width: 21px; height: 21px; fill: currentcolor; }
 .trouble button:hover { filter: brightness(1.080); }
 .trouble button:active { transform: translateY(4px); box-shadow: inset 0 2px 3px #0000004d, 0 1px 0 var(--side), 0 1px 0 4px #361d10, 0 3px 0 4px #8a6045; }
-#rest use + use, #rest.off use { display: none; }
-#rest.off use + use { display: inline; }
+.only use + use, .only.off use { display: none; }
+.only.off use + use { display: inline; }
 .ground :focus-visible { outline-color: #fff; }
 
 /* How it stops an ad: three devices ask, and every question goes through the same three steps. */
@@ -240,7 +240,7 @@ h1 { max-width: 12em; }
 /* In the last frame of its strip the ad laughs. */
 .boing .cast { animation: boing .6s; }
 @keyframes boing { 12% { transform: rotate(-5deg); } 32% { transform: rotate(4deg); } 52% { transform: rotate(-2.500deg); } 74% { transform: rotate(1.500deg); } }
-.ghost { position: absolute; z-index: 3; left: 50%; top: 60px; width: 92px; margin-left: -46px; opacity: 0; pointer-events: none; }
+.ghost { position: absolute; z-index: 3; left: 50%; top: 56px; width: 120px; margin-left: -60px; opacity: 0; pointer-events: none; }
 .ghost img { width: 100%; height: auto; filter: drop-shadow(0 0 1px #8b4a6c) drop-shadow(0 0 1px #8b4a6c); }
 .ghost::before { content: "0.0.0.0"; display: block; font: 500 var(--small)/1.4 var(--mono); }
 .lineup :is(.squashed, .boing) .cast img { animation: none; transform: translateX(-88.888%); }
@@ -285,14 +285,14 @@ h1 { max-width: 12em; }
 .tabbed #p-pause .piece { top: 60px; }
 .beam { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; max-width: none; overflow: visible; pointer-events: none; }
 .menu { position: relative; z-index: 3; display: grid; grid-template-columns: repeat(6, 1fr); gap: 0 8px; margin-top: 32px; }
-.menu button { position: relative; display: grid; justify-items: center; align-content: start; gap: 4px; padding: 24px 8px 12px; background: linear-gradient(var(--track, #fff1f4) 0 0) 50% 2px / calc(100% - 12px) 8px no-repeat; border: 0; }
+.menu button { position: relative; display: grid; justify-items: center; align-content: start; gap: 4px; padding: 24px 8px 12px; background: linear-gradient(var(--lit, #fff6f7) 56%, var(--low, #eebccb) 0) 50% 2px / calc(100% - 13px) 10px no-repeat; border: 0; }
 .menu svg { width: 28px; height: 28px; fill: none; stroke: currentcolor; stroke-width: 2.200; stroke-linecap: round; stroke-linejoin: round; }
 .menu b { font-size: var(--text); font-weight: 800; line-height: 1.25; }
 .menu span { max-width: 21ch; font-size: var(--small); line-height: 1.35; text-wrap: balance; }
 /* A bar like the loading bar of a video game: first the red part, and over it the outline. */
-.menu button::before { content: ""; position: absolute; inset: 2px 6px auto; height: 8px; background: var(--red); transform: scaleX(0); transform-origin: 0 50%; }
-.menu button::after { content: ""; position: absolute; inset: 0 4px auto; height: 12px; border: 2.500px solid var(--ink); border-radius: 99px; }
-.menu button:hover { --track: var(--butter); }
+.menu button::before { content: ""; position: absolute; inset: 2px 6.500px auto; height: 10px; background: linear-gradient(#dc2a40 56%, #8c1024 0); transform: scaleX(0); transform-origin: 0 50%; }
+.menu button::after { content: ""; position: absolute; box-sizing: border-box; inset: 0 4px auto; height: 14px; border: 2.500px solid var(--ink); border-radius: 99px; }
+.menu button:hover { --lit: #2b78c6; --low: #14426f; }
 .menu [aria-selected="true"]::before { transform: none; }
 .menu [aria-selected="true"] :is(svg, b) { color: #a3152b; }
 .turning.menu [aria-selected="true"]::before { animation: turn 5s linear both; }

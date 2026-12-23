@@ -352,8 +352,16 @@ start("lineup", (part) => {
     const before = tag.textContent;
     const free = one.classList.contains("free");
     one.classList.add(free ? "boing" : "squashed");
+    sound(free ? "tink" : "squash");
     tag.textContent = free ? "Sorry, no!" : one.classList.contains("choice") ? "Blocked by you" : "0.0.0.0";
-    await wait(free ? 1700 : 2300);
+
+    if (!free) {
+      // The ghost comes out of the flat one.
+      await wait(350);
+      sound("ghost");
+    }
+
+    await wait(free ? 1700 : 1950);
     one.classList.remove("squashed", "boing", "busy");
     tag.textContent = before;
   }
@@ -364,7 +372,7 @@ start("lineup", (part) => {
     const show = () => hammer.classList.add("on");
     const ghost = document.createElement("span");
     ghost.className = "ghost";
-    ghost.innerHTML = '<img src="/cast-ghost.webp" width="100" height="120" alt="">';
+    ghost.innerHTML = '<img src="/cast-ghost.webp" width="120" height="130" alt="">';
     one.append(ghost);
 
     if (free) {
@@ -397,6 +405,7 @@ start("lineup", (part) => {
 
       hammer.classList.add("down");
       await wait(70);
+      sound("hammer");
       hit(one);
       hammer.classList.toggle("back", free);
       await wait(free ? 550 : 150);

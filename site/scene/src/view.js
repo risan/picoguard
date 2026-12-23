@@ -123,7 +123,8 @@ export function makeView(canvas) {
     camera,
     // Width and height are in CSS pixels, and `unit` is how many of them are in one unit of the 3D world.
     resize(width, height, unit, sharp = Math.min(devicePixelRatio, 2)) {
-      const dots = Math.min(sharp, Math.sqrt(MOST / width / height)) * (level > 1 ? .6 : 1);
+      const most = Math.min(sharp, Math.sqrt(MOST / width / height));
+      const dots = level > 1 ? Math.max(Math.min(1, most), most * .6) : most;
       renderer.setPixelRatio(dots);
       renderer.setSize(width, height, false);
       renderer.getDrawingBufferSize(size);
@@ -133,13 +134,13 @@ export function makeView(canvas) {
       reach.value = .420 * unit * dots / 2 * 17;
       return dots;
     },
-    // For slow graphics cards: first without the soft shade, and then with fewer dots.
+    // For slow graphics cards: first without the soft shade, and then with fewer dots. The edges always stay smooth.
     ease() {
       level++;
       shaded.value = 0;
 
       if (level > 1) {
-        first.samples = 0;
+        first.samples = 2;
         first.dispose();
       }
 

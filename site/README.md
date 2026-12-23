@@ -4,6 +4,7 @@ Plain HTML, CSS and JavaScript in `public/`. To look at it, use any static file 
 `python3 -m http.server -d public`.
 
 - `site.js`: tabs, copy buttons and the small animations below the first screen.
+- `sound.js`: the sounds. The browser makes them, so there are no sound files. They play only for what the visitor does.
 - `guard.js`: the 3D scene with Pico. It is built from `scene/` and contains
   [three.js](https://threejs.org/). Every tracker name in it must be on a default list, because the
   page says so.
