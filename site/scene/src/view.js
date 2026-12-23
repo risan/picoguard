@@ -2,12 +2,12 @@ import * as T from "three";
 
 const cover = "varying vec2 at; void main() { at = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
 
-// Finds the edges, draws them as thin dark lines, lights the folds, and limits the colors a little.
+// Finds the edges, draws them as thin dark lines, and lights the folds.
 const inkShader = `
 varying vec2 at;
 uniform sampler2D color, depth, normal;
 uniform vec2 size;
-uniform float near, far;
+uniform float near, far, fine;
 
 float away(vec2 move) {
   float z = texture2D(depth, at + move / size).x;
@@ -25,10 +25,10 @@ void main() {
   float fold = 0.0;
   vec3 side = facing(vec2(0.0));
   vec2 moves[4];
-  moves[0] = vec2(1.0, 0.0);
-  moves[1] = vec2(-1.0, 0.0);
-  moves[2] = vec2(0.0, 1.0);
-  moves[3] = vec2(0.0, -1.0);
+  moves[0] = vec2(fine, 0.0);
+  moves[1] = vec2(-fine, 0.0);
+  moves[2] = vec2(0.0, fine);
+  moves[3] = vec2(0.0, -fine);
 
   for (int i = 0; i < 4; i++) {
     float other = away(moves[i]);
@@ -42,12 +42,24 @@ void main() {
   lit *= 1.0 + 0.30 * min(fold, 1.0) * close;
   lit = mix(lit, vec3(0.022, 0.005, 0.022), own < far * 0.98 ? line : 0.0);
   vec3 seen = mix(lit * 12.92, 1.055 * pow(max(lit, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, lit));
-  vec2 cell = floor(mod(at * size, 2.0));
-  float grain = (cell.x + cell.y * 2.0 - cell.x * cell.y * 4.0 + 0.5) / 4.0 - 0.25;
-  seen = clamp(floor(seen * 30.0 + 0.5 + grain) / 30.0, 0.0, 1.0);
   float alpha = clamp(base.a, 0.0, 1.0);
   // Light without a surface behind it is added to the page.
   gl_FragColor = alpha > 0.0 ? vec4(seen * alpha, alpha) : vec4(clamp(base.rgb * 0.8, 0.0, 1.0), 0.0);
+}`;
+
+// Shrinks the picture to the size of the game pixels, which smooths the edges, and limits the colors a little.
+const shrinkShader = `
+varying vec2 at;
+uniform sampler2D color;
+uniform vec2 size;
+
+void main() {
+  vec4 base = texture2D(color, at);
+  vec3 seen = base.a > 0.0 ? base.rgb / base.a : base.rgb;
+  vec2 cell = floor(mod(at * size, 2.0));
+  float grain = (cell.x + cell.y * 2.0 - cell.x * cell.y * 4.0 + 0.5) / 4.0 - 0.25;
+  seen = clamp(floor(seen * 36.0 + 0.5 + grain) / 36.0, 0.0, 1.0);
+  gl_FragColor = vec4(base.a > 0.0 ? seen * base.a : seen, base.a);
 }`;
 
 // Enlarges the small picture and keeps the pixels sharp at any screen size.
@@ -73,11 +85,14 @@ export function makeView(canvas) {
   const sharp = { minFilter: T.NearestFilter, magFilter: T.NearestFilter };
   const first = new T.WebGLRenderTarget(1, 1, { ...sharp, type: T.HalfFloatType, depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType) });
   const folds = new T.WebGLRenderTarget(1, 1, sharp);
+  const inked = new T.WebGLRenderTarget(1, 1, { depthBuffer: false });
   const small = new T.WebGLRenderTarget(1, 1, { depthBuffer: false });
   const camera = new T.PerspectiveCamera(20, 1, 6, 48);
   const flat = new T.Camera();
   const facing = new T.MeshNormalMaterial();
   const size = new T.Vector2();
+  const large = new T.Vector2();
+  const fine = { value: 2 };
   const screen = new T.Vector2();
   const pass = (fragmentShader, uniforms) => {
     const scene = new T.Scene();
@@ -86,7 +101,8 @@ export function makeView(canvas) {
     scene.add(mesh);
     return scene;
   };
-  const ink = pass(inkShader, { color: { value: first.texture }, depth: { value: first.depthTexture }, normal: { value: folds.texture }, size: { value: size }, near: { value: camera.near }, far: { value: camera.far } });
+  const ink = pass(inkShader, { color: { value: first.texture }, depth: { value: first.depthTexture }, normal: { value: folds.texture }, size: { value: large }, fine, near: { value: camera.near }, far: { value: camera.far } });
+  const shrink = pass(shrinkShader, { color: { value: inked.texture }, size: { value: size } });
   const grow = pass(growShader, { color: { value: small.texture }, size: { value: size }, screen: { value: screen } });
 
   return {
@@ -97,7 +113,17 @@ export function makeView(canvas) {
       renderer.setSize(width, height, false);
       renderer.getDrawingBufferSize(screen);
       size.set(Math.ceil(width / pixel), Math.ceil(height / pixel));
-      [first, folds, small].forEach((target) => target.setSize(size.x, size.y));
+      large.copy(size).multiplyScalar(fine.value);
+      [first, folds, inked].forEach((target) => target.setSize(large.x, large.y));
+      small.setSize(size.x, size.y);
+    },
+    // How many drawn dots, for the graphics card, are in one CSS pixel.
+    dots: () => large.x / (screen.x / renderer.getPixelRatio()) / renderer.getPixelRatio(),
+    // For slow graphics cards: a quarter of the work, with rougher edges.
+    ease() {
+      const eased = fine.value > 1;
+      fine.value = 1;
+      return eased;
     },
     draw(scene) {
       camera.layers.set(0);
@@ -113,8 +139,10 @@ export function makeView(canvas) {
       renderer.render(scene, camera);
       scene.overrideMaterial = null;
       scene.fog = fog;
-      renderer.setRenderTarget(small);
+      renderer.setRenderTarget(inked);
       renderer.render(ink, flat);
+      renderer.setRenderTarget(small);
+      renderer.render(shrink, flat);
       renderer.setRenderTarget(null);
       renderer.render(grow, flat);
     },

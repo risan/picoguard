@@ -337,3 +337,9 @@ html:not(.tabbed) [role=tabpanel]::before { content: attr(data-name); display: b
 .says::after { left: 50%; width: 6px; height: 4px; margin: 2px 0 0 -3px; border: 0; background: #fff; box-shadow: -2px 0 #2a0f2b, 2px 0 #2a0f2b, 0 2px #2a0f2b; }
 .name { transition: opacity .15s; }
 .scene { background: linear-gradient(#0000 90%, #5e1638 90%); }
+.under { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-bottom: 72px; }
+.play, .why { grid-column: 1; }
+.tally, .calls { grid-column: 2; }
+.name.gone { color: #6b3a5a; background: #fffc; box-shadow: 0 -2px #fffc, 0 2px #fffc, -2px 0 #fffc, 2px 0 #fffc; font-size: 14px; transition: none; }
+.name.gone::after { content: none; }
+@media (max-width: 760px) { .under > * { grid-column: 1; } .under { grid-template-columns: minmax(0, 1fr); } }

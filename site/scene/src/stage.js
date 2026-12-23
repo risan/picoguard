@@ -1,6 +1,5 @@
 import * as T from "three";
 import { DISPLAY, group, panel, picture, sculpt } from "./kit.js";
-import { makePico } from "./actors.js";
 
 const PI = Math.PI;
 const NAVY = "#27306b";
@@ -109,7 +108,7 @@ const phoneScreen = (frame) => picture(180, 380, (pen, w, h) => {
   pen.fill();
 });
 
-const laptopScreen = (frame) => picture(480, 300, (pen, w, h) => {
+const pcScreen = (frame) => picture(480, 300, (pen, w, h) => {
   pen.fillStyle = "#fdfaf6";
   pen.fillRect(0, 0, w, h);
   pen.fillStyle = "#e4dcea";
@@ -255,15 +254,18 @@ function house() {
 }
 
 function furniture(p, B) {
-  // A window with curtains, between the television and the desk.
-  p.box(.960, 1.060, .060, .010, "#fffaf0", 3.760, 1.780, B + .030).box(.820, .920, .040, 0, "#9ad4fb", 3.760, 1.780, B + .050).ball(.170, .080, .020, "#fff", 3.600, 1.700, B + .072).ball(.130, .070, .020, "#fff", 3.900, 1.920, B + .072);
-  p.box(.040, .920, .050, 0, "#fffaf0", 3.760, 1.780, B + .066).box(.820, .040, .050, 0, "#fffaf0", 3.760, 1.780, B + .066).box(1.100, .060, .160, .010, "#fffaf0", 3.760, 1.240, B + .080).rod(.022, .022, 1.400, GOLD, 3.760, 2.420, B + .150, 0, 0, PI / 2);
+  // A window with curtains in the left wall.
+  p.box(.060, 1.160, 1.160, .010, "#fffaf0", .030, 1.700, -.800).box(.040, 1.020, 1.020, 0, "#9ad4fb", .055, 1.700, -.800).box(.050, 1.020, .040, 0, "#fffaf0", .070, 1.700, -.800).box(.050, .040, 1.020, 0, "#fffaf0", .070, 1.700, -.800);
+  p.box(.160, .060, 1.300, .010, "#fffaf0", .080, 1.100, -.800).rod(.022, .022, 1.700, GOLD, .150, 2.380, -.800, PI / 2);
 
   for (const side of [-1, 1]) {
     for (let i = 0; i < 4; i++) {
-      p.rod(.046, .062, 1.240, i % 2 ? "#e4577a" : "#d8446a", 3.760 + side * (.450 + i * .066), 1.790, B + .150);
+      p.rod(.046, .062, 1.300, i % 2 ? "#e4577a" : "#d8446a", .150, 1.710, -.800 + side * (.520 + i * .070));
     }
   }
+
+  // A framed picture between the television and the desk.
+  p.box(.560, .660, .050, .012, "#c98648", 3.420, 1.640, B + .030).box(.460, .560, .054, 0, "#bfe3fb", 3.420, 1.640, B + .032).ball(.130, .130, .030, "#b4c2da", 3.420, 1.640, B + .060).ball(.085, .075, .030, "#ffd2b0", 3.420, 1.620, B + .072).box(.260, .150, .030, .030, RED, 3.420, 1.440, B + .060).ball(.050, .090, .030, "#ff4a68", 3.450, 1.800, B + .060, 0, 0, -.500);
 
   // A low media bench that hangs on the wall.
   p.box(2.750, .340, .480, .030, "#8a5532", 1.780, .430, B + .270).box(2.790, .040, .520, .010, "#b9794a", 1.780, .610, B + .270);
@@ -278,21 +280,36 @@ function furniture(p, B) {
   // The rug, a pouf, a side table for the phone, and a desk.
   p.rod(1.280, 1.280, .024, "#f08fae", 1.950, .018, -.550, 0, 0, 0, 1.350, 1, .760).rod(1.120, 1.120, .026, "#fff0e4", 1.950, .020, -.550, 0, 0, 0, 1.350, 1, .760).rod(.940, .940, .028, "#7ea8e8", 1.950, .022, -.550, 0, 0, 0, 1.350, 1, .760).rod(.700, .700, .030, "#fff0e4", 1.950, .024, -.550, 0, 0, 0, 1.350, 1, .760);
   p.ball(.400, .260, .400, "#5b7fd0", .640, .240, -1.300).ring(.330, .016, PI * 2, "#8fb0f0", .640, .400, -1.300, PI / 2);
-  p.rod(.340, .340, .050, "#fff6e8", 3.660, .760, -1.900).rod(.040, .040, .720, "#c98648", 3.660, .380, -1.900).rod(.220, .250, .050, "#c98648", 3.660, .030, -1.900);
-  p.rod(.150, .170, .050, "#fbf8ff", 3.660, .810, -1.900).box(.060, .440, .060, .010, "#e4dfee", 3.660, 1.020, -1.990, -.200);
-  p.box(1.500, .070, .760, .020, "#c98648", 5.080, .800, -2.060).box(.420, .560, .640, .020, "#fff6e8", 5.560, .480, -2.060).box(.340, .200, .020, .010, "#ffe3bd", 5.560, .610, -1.735).box(.340, .200, .020, .010, "#ffe3bd", 5.560, .360, -1.735).ball(.030, .030, .030, GOLD, 5.560, .610, -1.715).ball(.030, .030, .030, GOLD, 5.560, .360, -1.715);
-  [[4.420, -1.760], [4.420, -2.360]].forEach(([x, z]) => p.rod(.030, .022, .780, "#a5683d", x, .390, z));
-  p.rod(.070, .060, .140, "#e4577a", 5.660, .905, -1.950).ring(.045, .012, PI * 2, "#e4577a", 5.740, .905, -1.950);
-  // A shelf with books above the desk, and a hanging lamp.
-  p.box(1.250, .050, .260, .010, "#c98648", 5.050, 1.780, B + .140);
-  ["#4a7bd0", "#e4577a", "#ffc93f", "#5fb98a", "#8b5fc7", "#fff6e8", "#e4577a"].forEach((color, i) => p.box(.070, .300 + (i % 3) * .040, .190, .006, color, 4.560 + i * .080, 1.955 + (i % 3) * .020, B + .150, 0, 0, i === 6 ? -.200 : 0));
-  p.rod(.085, .065, .130, "#fff6e8", 5.440, 1.870, B + .150);
+  // The desk in the corner: drawers on the right, and a computer with colored fans on the floor beside it.
+  p.box(2.100, .070, .860, .020, "#c98648", 4.980, .800, B + .450).box(.440, .640, .700, .020, "#fff6e8", 5.720, .440, B + .420);
 
-  for (let i = 0; i < 7; i++) {
-    p.ball(.040, .130, .030, i % 2 ? "#5fb98a" : "#4aa176", 5.440 + Math.sin(i * 2.400) * .080, 2.020 + (i % 3) * .030, B + .150 + Math.cos(i * 2.400) * .050, 0, 0, -Math.sin(i * 2.400) * .600);
+  for (const y of [.640, .440, .240]) {
+    p.box(.360, .160, .020, .010, "#ffe3bd", 5.720, y, B + .778).ball(.026, .026, .026, GOLD, 5.720, y, B + .796);
   }
 
-  p.rod(.012, .012, .620, DARK, 4.420, 2.700, -.500).spin([[.060, .220], [.140, .200], [.330, 0], [.310, 0]], "#ffc93f", 4.420, 2.200, -.500).ball(.090, .090, .090, "#fffbe0", 4.420, 2.210, -.500);
+  [B + .130, B + .780].forEach((z) => p.rod(.032, .024, .780, "#a5683d", 4.020, .390, z));
+  p.box(.380, .840, .720, .024, "#2b2140", 3.620, .450, B + .460).box(.300, .760, .010, 0, "#14111d", 3.620, .450, B + .824);
+  ["#ff5cb0", "#7a7bff", "#3fd8e8"].forEach((color, i) => p.ring(.092, .020, PI * 2, color, 3.620, .690 - i * .240, B + .836).ball(.024, .024, .012, color, 3.620, .690 - i * .240, B + .834));
+  // On the desk: keyboard, mouse, mug and a stand for the phone.
+  p.box(.780, .030, .240, .010, "#fbf8ff", 4.620, .850, B + .680, .060);
+
+  for (let row = 0; row < 3; row++) {
+    for (let i = 0; i < 11; i++) {
+      p.box(.054, .020, .054, 0, ["#ff8fc0", "#8f9bff", "#6fdcea", "#3a3650", "#3a3650"][(i + row) % 5], 4.290 + i * .066, .874 - row * .004, B + .612 + row * .068);
+    }
+  }
+
+  p.ball(.050, .028, .080, "#fbf8ff", 5.120, .852, B + .690).rod(.066, .058, .130, "#e4577a", 3.980 + .180, .900, B + .300).rod(.150, .170, .040, "#fbf8ff", 5.560, .855, B + .420).box(.060, .420, .050, .010, "#e4dfee", 5.560, 1.040, B + .340, -.200);
+  // A shelf with books above the desk, and a hanging lamp.
+  p.box(1.350, .050, .260, .010, "#c98648", 5.000, 1.900, B + .140);
+  ["#4a7bd0", "#e4577a", "#ffc93f", "#5fb98a", "#8b5fc7", "#fff6e8", "#e4577a"].forEach((color, i) => p.box(.070, .260 + (i % 3) * .040, .190, .006, color, 4.460 + i * .080, 2.055 + (i % 3) * .020, B + .150, 0, 0, i === 6 ? -.200 : 0));
+  p.rod(.085, .065, .130, "#fff6e8", 5.440, 1.990, B + .150);
+
+  for (let i = 0; i < 7; i++) {
+    p.ball(.040, .130, .030, i % 2 ? "#5fb98a" : "#4aa176", 5.440 + Math.sin(i * 2.400) * .080, 2.130 + (i % 3) * .030, B + .150 + Math.cos(i * 2.400) * .050, 0, 0, -Math.sin(i * 2.400) * .600);
+  }
+
+  p.rod(.012, .012, .620, DARK, 3.500, 2.700, -.500).spin([[.060, .220], [.140, .200], [.330, 0], [.310, 0]], "#ffc93f", 3.500, 2.260, -.500).ball(.090, .090, .090, "#fffbe0", 3.500, 2.270, -.500);
   // A tall plant in the corner.
   p.rod(.190, .140, .340, "#fff6e8", .330, .190, B + .360);
 
@@ -320,252 +337,190 @@ function devices(root, B) {
   glow.layers.set(1);
   tv.add(glow);
 
-  const phone = group(root, 3.660, 1.260, -1.880);
-  phone.rotation.set(-.200, .220, 0);
-  sculpt().box(.440, .900, .050, .024, "#2b2140", 0, 0, 0).box(.020, .120, .030, 0, "#c9c0dc", .225, .160, 0).done(phone);
+  // A desktop computer with a wide screen.
+  const computer = group(root, 4.600, .835, B + .330);
+  sculpt().box(.420, .024, .260, .010, "#e4dfee", 0, .012, .020).box(.080, .260, .040, .010, "#cfc8dc", 0, .140, -.040).box(1.260, .760, .050, .016, "#14111d", 0, .600, 0).box(.700, .400, .060, .010, "#e4dfee", 0, .580, -.030).done(computer);
+  const pcFrames = [0, 1].map(pcScreen);
+  const pcPanel = panel(computer, 1.220, .720, pcFrames[0], { bright: true, y: .600, z: .027 });
+
+  const phone = group(root, 5.560, 1.270, B + .440);
+  phone.rotation.set(-.160, -.060, 0);
+  sculpt().box(.420, .840, .050, .024, "#2b2140", 0, 0, 0).box(.020, .120, .030, 0, "#c9c0dc", .215, .160, 0).done(phone);
   const phoneFrames = [0, 1].map(phoneScreen);
-  const phonePanel = panel(phone, .405, .862, phoneFrames[0], { bright: true, z: .027 });
+  const phonePanel = panel(phone, .385, .804, phoneFrames[0], { bright: true, z: .027 });
 
-  const laptop = group(root, 4.900, .840, -2.060);
-  laptop.rotation.y = .120;
-  const base = sculpt().box(.980, .034, .640, .014, "#cfd3e0", 0, .017, .020).box(.300, .006, .180, 0, "#b4b9ca", 0, .036, .230);
-
-  for (let row = 0; row < 4; row++) {
-    for (let i = 0; i < 12; i++) {
-      base.box(.058, .010, .050, 0, "#3a3650", -.363 + i * .066, .038, -.160 + row * .062);
-    }
-  }
-
-  base.done(laptop);
-  const lid = group(laptop, 0, .030, -.290);
-  lid.rotation.x = -.220;
-  sculpt().box(.980, .640, .026, .012, "#cfd3e0", 0, .325, -.010).box(.955, .612, .010, 0, "#14111d", 0, .328, .006).done(lid);
-  const laptopFrames = [0, 1].map(laptopScreen);
-  const laptopPanel = panel(lid, .925, .580, laptopFrames[0], { bright: true, y: .330, z: .013 });
-
-  // A small picture of Pico above the side table is a nice touch, but the window has that place.
   return {
     show(clock) {
       tvPanel.material.map = tvFrames[Math.floor(clock / 75) % 5];
       phonePanel.material.map = phoneFrames[Math.floor(clock / 110) % 2];
-      laptopPanel.material.map = laptopFrames[Math.floor(clock / 90) % 2];
+      pcPanel.material.map = pcFrames[Math.floor(clock / 90) % 2];
     },
   };
 }
 
-// ---- Pico's box ----
+// ---- Pico's tower ----
 
-function sentry() {
+function tower() {
   const root = group();
-  const p = sculpt();
-  p.box(1.500, .120, 1.200, .020, "#fff6e8", 0, .060, 0).box(1.300, 2.300, .080, 0, "#1c234f", 0, 1.270, -.480);
+  const p = sculpt().box(1.300, 2.300, 1.100, 0, "#a898ae", 0, 1.150, 0);
+  const stones = ["#cfc3d2", "#c2b4c8", "#d9cfdb", "#b8a9bf"];
 
-  for (const side of [-1, 1]) {
-    p.box(.110, 2.300, 1.040, 0, NAVY, side * .600, 1.270, 0).box(.240, 2.300, .080, 0, "#323d85", side * .540, 1.270, .500).box(.050, 2.100, .020, 0, GOLD, side * .440, 1.200, .545);
+  // Blocks of stone on the front and on both sides.
+  for (let row = 0; row < 9; row++) {
+    for (let i = 0; i < 4; i++) {
+      const x = -.660 + (i + .500) * .330 + (row % 2 ? .080 : -.080);
+      p.box(.310, .230, .080, .020, stones[(i * 3 + row * 5) % 4], Math.max(-.540, Math.min(.540, x)), .130 + row * .255, .545);
 
-    for (let i = 0; i < 5; i++) {
-      p.box(.020, .030, .940, 0, "#1c234f", side * .660, .500 + i * .430, 0);
+      for (const side of [-1, 1]) {
+        p.box(.080, .230, .260, .020, stones[(i + row * 3) % 4], side * .645, .130 + row * .255, -.420 + i * .280);
+      }
     }
   }
 
-  const arch = new T.Shape().moveTo(-.430, 0).lineTo(-.430, .560).lineTo(.430, .560).lineTo(.430, 0).absarc(0, 0, .430, 0, PI, false);
-  p.cut(arch, .080, "#323d85", 0, 1.520, .460).ring(.430, .026, PI, GOLD, 0, 1.520, .548).box(1.080, .420, .080, 0, "#323d85", 0, 2.250, .500).box(.980, .370, .060, .010, DARK, 0, 2.130, .600);
-  p.box(1.560, .130, 1.340, .020, "#fff6e8", 0, 2.460, .010).cone(1.020, .860, 4, "#d63552", 0, 2.950, .010, 0, PI / 4, 0).cone(.780, .660, 4, "#e84f64", 0, 3.060, .010, 0, PI / 4, 0).ball(.110, .130, .110, GOLD, 0, 3.440, .010);
-  p.done(root);
-  panel(root, .900, .300, sign("PICO", 180, 60, GOLD, DARK), { y: 2.130, z: .640, bright: true });
-  return root;
+  // The top is a little wider, with teeth.
+  p.box(1.560, .180, 1.340, .020, "#d9cfdb", 0, 2.380, 0);
+
+  for (let i = 0; i < 4; i++) {
+    p.box(.260, .300, .200, .020, stones[i], -.650 + i * .434, 2.610, .570).box(.260, .300, .200, .020, stones[3 - i], -.650 + i * .434, 2.610, -.570);
+  }
+
+  for (const side of [-1, 1]) {
+    p.box(.200, .300, .260, .020, stones[1], side * .680, 2.610, 0);
+  }
+
+  // The door, a flag, and a small window.
+  const door = new T.Shape().moveTo(.330, 0).lineTo(.330, .720).absarc(0, .720, .330, 0, PI, false).lineTo(-.330, 0);
+  p.cut(door, .060, "#6b3f1e", 0, 0, .570).ring(.350, .050, PI, "#8d7d96", 0, .720, .610);
+
+  for (const side of [-1, 1]) {
+    p.box(.100, .720, .100, .010, "#8d7d96", side * .350, .360, .600);
+  }
+
+  for (let i = 0; i < 4; i++) {
+    p.box(.012, 1.000 - Math.abs(i - 1.500) * .070, .020, 0, "#4a2a14", -.230 + i * .153, .480, .635);
+  }
+
+  p.box(.600, .050, .030, 0, "#4a5270", 0, .250, .640).box(.600, .050, .030, 0, "#4a5270", 0, .700, .640).ball(.040, .040, .040, GOLD, .200, .480, .650);
+  p.box(.130, .460, .060, .020, "#8d7d96", 0, 1.750, .570).box(.070, .380, .070, 0, "#1c1424", 0, 1.750, .575).rod(.024, .024, 1.000, "#8a5532", .300, 3.050, 0).ball(.050, .050, .050, GOLD, .300, 3.570, 0).done(root);
+  const flag = group(root, .320, 3.360, 0);
+  const cloth = new T.Shape().moveTo(0, .170).lineTo(.660, .110).lineTo(.480, 0).lineTo(.660, -.110).lineTo(0, -.170);
+  sculpt().cut(cloth, .030, "#ff4a68", 0, 0, 0).done(flag);
+  return { root, flag };
 }
 
-// ---- The gate to the internet, with running lamps ----
+// ---- Running lamps ----
 
-export const GATE = { turn: -.340, away: 1.150 };
-
-function gate() {
-  const root = group();
-  root.rotation.y = GATE.turn;
-  const inner = 1.000;
-  const outer = 1.420;
-  const base = 1.300;
-  const deep = .620;
-  const frame = new T.Shape().moveTo(outer, 0).lineTo(outer, base).absarc(0, base, outer, 0, PI, false).lineTo(-outer, 0).lineTo(-inner, 0).lineTo(-inner, base).absarc(0, base, inner, PI, 0, true).lineTo(inner, 0);
-  const p = sculpt().cut(frame, deep, "#3d1a5b", 0, 0, -deep / 2);
-  p.ring(outer, .045, PI, GOLD, 0, base, deep / 2).ring(inner, .045, PI, GOLD, 0, base, deep / 2);
-
-  for (const side of [-1, 1]) {
-    p.box(.090, base, .090, .010, GOLD, side * outer, base / 2, deep / 2).box(.090, base, .090, .010, GOLD, side * inner, base / 2, deep / 2);
-    p.box(.620, .240, deep + .240, .030, "#ff5c78", side * (inner + outer) / 2, .120, 0).box(.560, .080, deep + .180, .020, GOLD, side * (inner + outer) / 2, .270, 0);
-    p.box(.080, .420, .080, 0, DARK, side * .800, base + 1.350, 0);
-  }
-
-  // The sign.
-  p.box(2.960, .720, .260, .060, GOLD, 0, base + 1.760, .080).box(2.840, .600, .280, .040, "#2c1146", 0, base + 1.760, .084);
-  p.done(root);
-  panel(root, 2.460, .440, sign("INTERNET", 560, 100, "#2c1146", "#fffbe0"), { y: base + 1.760, z: .228, bright: true });
-
-  // The way in: a bright sky, with clouds that move past.
-  const hole = new T.Shape().moveTo(inner, 0).lineTo(inner, base).absarc(0, base, inner, 0, PI, false).lineTo(-inner, 0);
-  const shape = new T.ShapeGeometry(hole, 20);
-  const { position, uv } = shape.attributes;
-
-  for (let i = 0; i < uv.count; i++) {
-    uv.setXY(i, position.getX(i) / 2 + .500, position.getY(i) / (base + inner));
-  }
-
-  const sky = picture(256, 300, (pen, w, h) => {
-    const fill = pen.createLinearGradient(0, 0, 0, h);
-    fill.addColorStop(0, "#2f6fe0");
-    fill.addColorStop(.600, "#6cc4ff");
-    fill.addColorStop(1, "#d8f4ff");
-    pen.fillStyle = fill;
-    pen.fillRect(0, 0, w, h);
-    pen.strokeStyle = "#ffffff55";
-    pen.lineWidth = 2;
-
-    for (let i = 1; i < 5; i++) {
-      pen.beginPath();
-      pen.arc(w / 2, h * .520, i * 34, 0, 7);
-      pen.stroke();
-    }
-
-    pen.fillStyle = "#fff";
-
-    for (let i = 0; i < 26; i++) {
-      pen.fillRect((i * 97) % w, (i * 61) % (h * .700), 3, 3);
-    }
+// Points at equal distances along a closed line.
+function along(corners, amount, z) {
+  const parts = corners.map(([x, y], i) => {
+    const [nextX, nextY] = corners[(i + 1) % corners.length];
+    return { x, y, nextX, nextY, long: Math.hypot(nextX - x, nextY - y) };
   });
-  const clouds = picture(512, 300, (pen) => {
-    [[60, 210, 34], [100, 200, 44], [150, 214, 32], [300, 120, 26], [334, 112, 32], [370, 124, 24], [420, 250, 40], [470, 244, 48], [0, 262, 40]].forEach(([x, y, r]) => {
-      pen.fillStyle = "#fff";
-      pen.beginPath();
-      pen.arc(x, y, r, 0, 7);
-      pen.arc(x + 512, y, r, 0, 7);
-      pen.fill();
-    });
+  const total = parts.reduce((sum, { long }) => sum + long, 0);
+  return Array.from({ length: amount }, (_, i) => {
+    let far = i / amount * total;
+    const part = parts.find(({ long }) => (far < long ? true : (far -= long, false)));
+    const t = far / part.long;
+    return [part.x + (part.nextX - part.x) * t, part.y + (part.nextY - part.y) * t, z];
   });
-  clouds.wrapS = T.RepeatWrapping;
-  clouds.repeat.x = .500;
-  const portal = new T.Mesh(shape, new T.MeshBasicMaterial({ map: sky }));
-  portal.position.z = -.100;
-  const drift = new T.Mesh(shape, new T.MeshBasicMaterial({ map: clouds, alphaTest: .5 }));
-  drift.position.z = -.090;
-  root.add(portal, drift);
+}
 
-  // The lamps: one chain up, over and down the arch, and one around the sign.
-  const spots = [];
-  const middle = (inner + outer) / 2;
+const haloPicture = picture(64, 64, (pen) => {
+  const fill = pen.createRadialGradient(32, 32, 2, 32, 32, 32);
+  fill.addColorStop(0, "#fffc");
+  fill.addColorStop(.400, "#fff5");
+  fill.addColorStop(1, "#fff0");
+  pen.fillStyle = fill;
+  pen.fillRect(0, 0, 64, 64);
+});
 
-  for (let i = 0; i < 6; i++) {
-    spots.push([-middle, .420 + i * .180, deep / 2 + .030]);
-  }
-
-  for (let i = 0; i <= 18; i++) {
-    const turn = PI - i * PI / 18;
-    spots.push([Math.cos(turn) * middle, base + .060 + Math.sin(turn) * middle, deep / 2 + .030]);
-  }
-
-  for (let i = 0; i < 6; i++) {
-    spots.push([middle, 1.320 - i * .180, deep / 2 + .030]);
-  }
-
-  const chain = spots.length;
-  const [wide, high] = [2.800, .560];
-
-  for (let i = 0; i < 36; i++) {
-    let far = i / 36 * 2 * (wide + high);
-    let x = -wide / 2;
-    let y = high / 2;
-
-    if (far < wide) {
-      x += far;
-    } else if ((far -= wide) < high) {
-      x = wide / 2;
-      y -= far;
-    } else if ((far -= high) < wide) {
-      x = wide / 2 - far;
-      y = -high / 2;
-    } else {
-      y = -high / 2 + far - wide;
-    }
-
-    spots.push([x, base + 1.760 + y, .240]);
-  }
-
-  const bulbs = new T.InstancedMesh(new T.SphereGeometry(1, 10, 8), new T.MeshBasicMaterial(), spots.length);
+function lamps(parent, spots, size) {
+  const bulbs = new T.InstancedMesh(new T.SphereGeometry(size, 10, 8), new T.MeshBasicMaterial(), spots.length);
   const shine = new T.BufferGeometry();
   shine.setAttribute("position", new T.Float32BufferAttribute(spots.flatMap(([x, y, z]) => [x, y, z + .080]), 3));
   shine.setAttribute("color", new T.Float32BufferAttribute(new Float32Array(spots.length * 3), 3));
-  const halo = new T.Points(shine, new T.PointsMaterial({ size: 1.050, vertexColors: true, transparent: true, depthWrite: false, blending: T.CustomBlending, blendSrc: T.SrcAlphaFactor, blendDst: T.OneFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor, map: picture(64, 64, (pen) => {
-    const fill = pen.createRadialGradient(32, 32, 2, 32, 32, 32);
-    fill.addColorStop(0, "#fffc");
-    fill.addColorStop(.400, "#fff5");
-    fill.addColorStop(1, "#fff0");
-    pen.fillStyle = fill;
-    pen.fillRect(0, 0, 64, 64);
-  }) }));
+  // The light is added to what is behind it, and does not make the page darker.
+  const halo = new T.Points(shine, new T.PointsMaterial({ sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false, map: haloPicture,
+    blending: T.CustomBlending, blendSrc: T.SrcAlphaFactor, blendDst: T.OneFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor }));
   halo.layers.set(1);
-  const spot = new T.Object3D();
-  spots.forEach((at, i) => {
-    spot.position.set(...at);
-    spot.scale.setScalar(i < chain ? .084 : .056);
-    spot.updateMatrix();
-    bulbs.setMatrixAt(i, spot.matrix);
-  });
-  root.add(bulbs, halo);
-
-  // The barrier in front of it.
-  const post = group(root, -1.480, 0, .780);
-  sculpt().box(.260, 1.000, .260, .030, NAVY, 0, .500, 0).box(.300, .080, .300, .020, GOLD, 0, 1.020, 0).ball(.070, .070, .040, "#ff5c78", 0, .800, .130).done(post);
-  const bar = group(post, 0, .780, .170);
-  const stripes = sculpt();
-
-  for (let i = 0; i < 11; i++) {
-    stripes.box(.260, .120, .070, 0, i % 2 ? "#fff6e8" : RED, .060 + i * .260, 0, 0);
-  }
-
-  stripes.ball(.080, .080, .060, GOLD, 2.800, 0, 0).done(bar);
+  const spot = new T.Matrix4();
+  spots.forEach((at, i) => bulbs.setMatrixAt(i, spot.makeTranslation(...at)));
+  parent.add(bulbs, halo);
   const [off, on, tint] = [new T.Color("#7a3f3a"), new T.Color("#fff6c4"), new T.Color()];
 
-  return {
-    root,
-    show(clock, open, party) {
-      bar.rotation.z = open * 1.300;
-      clouds.offset.x = clock * .0006;
-      const step = clock / (party ? 5 : 9);
+  const show = (clock, quick) => {
+    const step = clock / (quick ? 5 : 9);
 
-      for (let i = 0; i < spots.length; i++) {
-        // Every fourth lamp is on. The light runs along the chain and leaves a short tail.
-        const tail = (((step - i) % 4) + 4) % 4;
-        const light = Math.max(0, 1 - tail / 2.200);
-        bulbs.setColorAt(i, tint.lerpColors(off, on, light));
-        halo.geometry.attributes.color.setXYZ(i, light, light * .620, light * .180);
-      }
+    for (let i = 0; i < spots.length; i++) {
+      // Every fourth lamp is on. The light runs along the chain and leaves a short tail.
+      const tail = (((step - i) % 4) + 4) % 4;
+      const light = Math.max(0, 1 - tail / 2.200);
+      bulbs.setColorAt(i, tint.lerpColors(off, on, light));
+      shine.attributes.color.setXYZ(i, light, light * .620, light * .180);
+    }
 
-      bulbs.instanceColor.needsUpdate = true;
-      halo.geometry.attributes.color.needsUpdate = true;
-    },
+    bulbs.instanceColor.needsUpdate = true;
+    shine.attributes.color.needsUpdate = true;
   };
+  // `dots` is the number of drawn dots in one unit of the 3D world.
+  return { show, fit(dots) {
+    halo.material.size = size * 2.900 * dots;
+  } };
 }
 
-// ---- The bin ----
+// ---- The internet: a cloud with a sign ----
 
-function bin() {
+export const CLOUD = { y: 2.780, z: -1.300 };
+
+function internet() {
   const root = group();
-  const p = sculpt().rod(.460, .380, .920, "#7fa3bd", 0, .480, 0).rod(.500, .500, .070, "#a9c8dc", 0, .930, 0).rod(.420, .420, .060, "#5b7f9b", 0, .040, 0).rod(.430, .430, .030, "#1c1424", 0, .960, 0);
+  const p = sculpt();
+  [[0, .100, 1.000, .780], [-.950, -.080, .760, .600], [.980, -.060, .780, .610], [-.480, .420, .660, .560], [.500, .440, .700, .580], [-1.620, -.280, .480, .380], [1.660, -.260, .480, .380], [0, -.380, 1.300, .360], [-.850, -.420, .800, .300], [.900, -.420, .820, .300]].forEach(([x, y, w, h], i) => {
+    p.ball(w, h, .560 + (i % 3) * .060, i < 7 ? "#f3f8ff" : "#c4defa", x, y, -.200 + (i % 2) * .080);
+  });
 
-  for (let i = 0; i < 20; i++) {
-    const turn = i * PI / 10;
-    p.box(.050, .820, .040, 0, "#93b7cf", Math.sin(turn) * .428, .480, Math.cos(turn) * .428, -.090 * Math.cos(turn), turn, .090 * Math.sin(turn));
-  }
+  // Signal waves on top.
+  p.ball(.060, .060, .060, "#3f8ff0", 0, 1.050, 0);
+  [.160, .270].forEach((radius) => p.ring(radius, .036, PI * .560, "#3f8ff0", 0, 1.030, 0, 0, 0, PI * .220));
+  p.box(2.780, .660, .160, .060, GOLD, 0, -.080, .560).box(2.660, .540, .180, .040, "#2c1146", 0, -.080, .564).done(root);
+  panel(root, 2.260, .400, sign("INTERNET", 560, 100, "#2c1146", "#fffbe0"), { y: -.080, z: .660, bright: true });
+  const [w, h] = [1.310, .250];
+  const light = lamps(root, along([[-w, h - .080], [w, h - .080], [w, -h - .080], [-w, -h - .080]], 40, .670), .055);
+  return { root, ...light };
+}
 
-  for (const side of [-1, 1]) {
-    p.ring(.090, .022, PI * 2, "#5b7f9b", side * .500, .700, 0);
-  }
+// ---- The arrow that shows the way up ----
 
-  p.done(root);
-  panel(root, .560, .200, sign("0.0.0.0", 200, 72, "#fff6e4", DARK), { y: .540, z: .470, rx: -.080 });
-  const lid = group(root, .460, .970, 0);
-  sculpt().spin([[.530, 0], [.540, .050], [.420, .130], [.120, .190], [0, .190]], "#a9c8dc", -.460, 0, 0).ring(.110, .026, PI, "#5b7f9b", -.460, .180, 0).done(lid);
-  return { root, lid };
+function arrow() {
+  const root = group();
+  sculpt().rod(.060, .080, 1.300, "#8a5532", 0, .650, 0).rod(.200, .240, .080, "#6b3f1e", 0, .040, 0).done(root);
+  const board = group(root, 0, 1.340, .080);
+  board.rotation.z = .200;
+  const shape = (s) => [[-.980, .250], [.420, .250], [.420, .500], [1.020, 0], [.420, -.500], [.420, -.250], [-.980, -.250]].map(([x, y]) => new T.Vector2(x * s, y * s));
+  sculpt().cut(new T.Shape(shape(1.120)), .120, GOLD, 0, 0, -.060).cut(new T.Shape(shape(1)), .040, "#2c1146", 0, 0, .050).done(board);
+  panel(board, 1.260, .300, sign("THIS WAY", 420, 100, "#2c1146", "#fffbe0"), { x: -.290, z: .094, bright: true });
+  const light = lamps(board, along(shape(1.060).map(({ x, y }) => [x, y]), 28, .100), .046);
+  // Three marks that light up one after the other.
+  const marks = [0, 1, 2].map((i) => {
+    const mark = new T.Shape([[0, .130], [.090, .130], [.190, 0], [.090, -.130], [0, -.130], [.100, 0]].map(([x, y]) => new T.Vector2(x, y)));
+    const mesh = new T.Mesh(new T.ShapeGeometry(mark), new T.MeshBasicMaterial());
+    mesh.position.set(.400 + i * .150, 0, .096);
+    board.add(mesh);
+    return mesh;
+  });
+  const [off, on] = [new T.Color("#7a4a86"), new T.Color("#ffd84f")];
+
+  return { root, fit: light.fit, show(clock, quick) {
+    light.show(clock, quick);
+    marks.forEach((mesh, i) => mesh.material.color.copy(Math.floor(clock / 14) % 4 === i ? on : off));
+  } };
+}
+
+// The round spot where the good ones take off.
+function pad() {
+  const root = group();
+  sculpt().rod(.700, .760, .060, GOLD, 0, .020, 0, 0, 0, 0, 1, 1, .720).rod(.620, .620, .070, "#7cc4f8", 0, .024, 0, 0, 0, 0, 1, 1, .720).rod(.420, .420, .076, "#e3f3ff", 0, .026, 0, 0, 0, 0, 1, 1, .720).done(root);
+  return root;
 }
 
 // ---- Outside ----
@@ -638,7 +593,7 @@ function outside() {
 
   const ground = p.done(root);
   ground.castShadow = true;
-  const clouds = [[-7, 3.900, .700], [1.500, 4.300, .620], [6, 3.500, .750], [13, 4.200, .640]].map(([x, y, size]) => {
+  const clouds = [[-7, 3.600, .700], [1.500, 3.500, .620], [6, 3.200, .700], [13, 3.700, .640]].map(([x, y, size]) => {
     const cloud = group(root, x, y, -11);
     const c = sculpt();
     [[0, 0, .800], [.800, -.100, .620], [-.800, -.120, .600], [.350, .350, .620], [-.400, .280, .560], [1.400, -.250, .380], [-1.400, -.250, .380]].forEach(([dx, dy, r]) => c.ball(r * size, r * .800 * size, r * .600 * size, "#fff4f4", dx * size, dy * size, 0));
@@ -657,11 +612,9 @@ function lantern() {
 }
 
 export function makeStage(scene) {
-  const parts = { outside: outside(), house: house(), sentry: sentry(), gate: gate(), bin: bin(), lantern: lantern(), post: group() };
+  const parts = { outside: outside(), house: house(), tower: tower(), internet: internet(), arrow: arrow(), pad: pad(), lantern: lantern(), post: group() };
   const box = sculpt().rod(.050, .050, .800, "#fff6ee", 0, .400, 0).box(.340, .260, .480, .060, "#4a7bd0", 0, .900, 0).box(.020, .200, .060, 0, RED, .180, 1.020, -.100);
   box.done(parts.post);
-  scene.add(parts.outside.root, parts.house.root, parts.sentry, parts.gate.root, parts.bin.root, parts.lantern, parts.post);
+  scene.add(parts.outside.root, parts.house.root, parts.tower.root, parts.internet.root, parts.arrow.root, parts.pad, parts.lantern, parts.post);
   return parts;
 }
-
-export { makePico };

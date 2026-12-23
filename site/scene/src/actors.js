@@ -3,7 +3,6 @@ import { DISPLAY, group, panel, picture, sculpt, star } from "./kit.js";
 
 const PI = Math.PI;
 const SKIN = "#ffd2b0";
-const NAVY = "#27306b";
 const RED = "#dc2640";
 const GOLD = "#ffc93f";
 const DARK = "#2a0f2b";
@@ -34,66 +33,76 @@ function hammer() {
   return made;
 }
 
+const STEEL = "#b4c2da";
+const SHINE = "#dde7f6";
+const SHADE = "#7f8eb2";
+const MAIL = "#66718f";
+const LEATHER = "#8a5532";
+
+// A part of a round shell. The front is at 0; `from` and `to` go from the top (0) to the bottom (1).
+const shell = (width, from, to, center = 0) => new T.SphereGeometry(1, 28, 14, PI / 2 + center - width, width * 2, from * PI, (to - from) * PI);
+
+function shield() {
+  const made = group();
+  const outline = (s) => new T.Shape().moveTo(-.300 * s, .300 * s).quadraticCurveTo(0, .380 * s, .300 * s, .300 * s).lineTo(.300 * s, -.020 * s).quadraticCurveTo(.270 * s, -.300 * s, 0, -.440 * s).quadraticCurveTo(-.270 * s, -.300 * s, -.300 * s, -.020 * s).lineTo(-.300 * s, .300 * s);
+  sculpt().cut(outline(1.120), .060, GOLD, 0, 0, 0).cut(outline(.960), .030, "#3f74d6", 0, 0, .050).cut(star(.170), .024, "#fff6e4", 0, -.010, .078).done(made);
+  return made;
+}
+
 export function makePico() {
   const root = group();
   const body = group(root);
   const joints = { root, body, legs: [] };
 
   for (const side of [-1, 1]) {
-    const leg = group(body, side * .180, .680, 0);
-    const p = sculpt().rod(.165, .145, .420, NAVY, 0, -.200, 0).box(.030, .400, .070, 0, RED, side * .150, -.200, 0);
-    p.rod(.155, .165, .160, "#1c1424", 0, -.460, 0).ball(.175, .125, .260, "#1c1424", 0, -.560, .060).box(.330, .050, .460, .020, "#3a2a40", 0, -.655, .060);
+    const leg = group(body, side * .185, .680, 0);
+    const p = sculpt().rod(.165, .140, .300, SHADE, 0, -.130, 0).ball(.150, .110, .160, SHINE, 0, -.300, .030).rod(.135, .160, .260, STEEL, 0, -.440, 0).ring(.150, .016, PI * 2, SHADE, 0, -.540, 0, PI / 2);
+    p.ball(.170, .105, .270, STEEL, 0, -.580, .070).box(.350, .030, .180, .010, SHADE, 0, -.540, .120, .250).box(.310, .040, .460, .018, "#4a5270", 0, -.660, .070);
     p.done(leg);
     joints.legs.push(leg);
   }
 
+  // Chain mail below, and a red coat with a star over it.
   const torso = joints.torso = group(body, 0, .600, 0);
-  const coat = sculpt().spin([[0, 0], [.470, 0], [.480, .050], [.430, .220], [.385, .420], [.395, .600], [.330, .740], [.180, .820], [0, .820]], RED);
-  coat.spin([[.478, -.012], [.492, .016], [.482, .062], [.468, .062]], "#fff6e4");
-  coat.rod(.235, .275, .120, NAVY, 0, .800, 0).ring(.240, .018, PI * 2, GOLD, 0, .850, 0, PI / 2);
-  coat.box(.026, .700, .030, 0, "#fff6e4", 0, .370, .405, -.080);
+  const coat = sculpt().spin([[0, -.070], [.440, -.070], [.440, .060], [0, .060]], MAIL).spin([[.400, .050], [.480, 0], [.500, .020], [.425, .250], [.390, .420], [.400, .600], [.330, .740], [.190, .800], [0, .800]], RED);
+  coat.spin([[.488, -.018], [.508, .006], [.498, .062], [.484, .062]], GOLD);
 
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 4; i++) {
-      coat.ball(.042, .042, .028, GOLD, side * (.150 - i * .010), .640 - i * .160, .360 + i * .020);
-    }
-
-    coat.box(.120, .040, .040, .010, GOLD, side * .240, .180, .395, 0, side * .500, 0);
-    coat.box(.200, .050, .260, .020, NAVY, side * .400, .720, 0, 0, 0, side * -.350);
-
-    for (let i = 0; i < 5; i++) {
-      coat.rod(.018, .022, .090, GOLD, side * .500, .655, -.110 + i * .055, 0, 0, side * .200);
-    }
+  for (let i = 0; i < 26; i++) {
+    const turn = i * PI / 13;
+    coat.ball(.030, .034, .030, i % 2 ? "#8793b0" : "#56607e", Math.sin(turn) * .440, -.075, Math.cos(turn) * .440);
   }
 
+  coat.rod(.432, .438, .075, LEATHER, 0, .255, 0).box(.110, .100, .040, .012, GOLD, .020, .255, .428).box(.150, .150, .100, .030, "#a8693d", -.310, .190, .330, 0, -.700, 0);
+  coat.cut(star(.170), .034, GOLD, 0, .520, .375, -.060).ring(.250, .070, PI * 2, MAIL, 0, .770, 0, PI / 2).ring(.270, .024, PI * 2, "#8793b0", 0, .735, 0, PI / 2);
   coat.done(torso);
 
   joints.arms = [-1, 1].map((side) => {
     const spread = group(torso, side * .430, .630, 0);
+    sculpt().ball(.205, .175, .200, STEEL, side * .020, .040, 0).ball(.215, .080, .210, SHINE, side * .030, -.035, 0).ring(.196, .018, PI * 2, SHADE, side * .030, -.070, 0, PI / 2).ball(.030, .030, .030, GOLD, side * .080, .080, .165).done(spread);
     const arm = group(spread);
-    const p = sculpt().ball(.145, .140, .145, RED, 0, 0, 0).rod(.135, .120, .360, RED, 0, -.190, 0).rod(.140, .140, .110, NAVY, 0, -.390, 0).ring(.140, .015, PI * 2, GOLD, 0, -.335, 0, PI / 2);
-    p.ball(.110, .120, .110, SKIN, 0, -.500, 0).ball(.045, .070, .045, SKIN, side * -.080, -.480, .070);
+    const p = sculpt().rod(.120, .110, .260, MAIL, 0, -.150, 0).ball(.125, .090, .130, SHINE, 0, -.260, 0).rod(.105, .140, .180, STEEL, 0, -.370, 0).ring(.140, .016, PI * 2, SHADE, 0, -.445, 0, PI / 2);
+    p.ball(.120, .115, .120, STEEL, 0, -.520, 0).ball(.050, .070, .050, SHINE, side * -.090, -.500, .070);
     p.done(arm);
     return { spread, arm };
   });
   joints.hammer = hammer();
-  joints.hammer.position.set(0, -.510, 0);
-  joints.spare = hammer();
-  joints.spare.position.set(.320, .050, -.430);
-  joints.spare.rotation.set(PI, 0, .600);
-  torso.add(joints.spare);
+  joints.hammer.position.set(0, -.520, 0);
+  joints.hammer.scale.setScalar(1.120);
+  joints.shield = group(null, 0, -.460, 0);
+  const plate = shield();
+  plate.position.set(0, .080, .170);
+  joints.shield.add(plate);
 
-  const head = joints.head = group(torso, 0, .860, 0);
+  const head = joints.head = group(torso, 0, .840, 0);
+  head.scale.setScalar(1.100);
   const face = group(head, 0, .360, 0);
-  const at = front(.520, .440, .460);
-  const skull = sculpt().ball(.520, .440, .460, SKIN, 0, 0, 0).ball(.075, .095, .060, "#ffbf9c", -.515, -.030, 0).ball(.075, .095, .060, "#ffbf9c", .515, -.030, 0);
-  skull.ball(.040, .032, .034, "#ffb595", 0, -.075, at(0, -.075));
+  const at = front(.500, .440, .460);
+  const skull = sculpt().ball(.500, .440, .460, SKIN, 0, 0, 0).ball(.046, .036, .040, "#ffb08e", 0, -.080, at(0, -.080));
 
   for (const side of [-1, 1]) {
-    skull.ball(.080, .046, .022, "#ff9aa0", side * .300, -.120, at(.300, -.120) - .004, 0, side * .650, 0);
+    skull.ball(.080, .046, .022, "#ff9aa0", side * .290, -.130, at(.290, -.130) - .004, 0, side * .650, 0);
   }
 
-  skull.ring(.492, .023, PI, GOLD, 0, .060, .130, 0, 0, PI, 1, .960, 1).box(.090, .060, .050, .010, "#ffe07a", 0, -.412, .170);
   skull.done(face).receiveShadow = false;
 
   const looks = joints.looks = {};
@@ -104,42 +113,62 @@ export function makePico() {
     looks[name].castShadow = false;
   };
   look("open", (p) => [-1, 1].forEach((side) => {
-    p.ball(.062, .096, .034, DARK, side * .180, -.010, at(.180, -.010)).ball(.024, .030, .016, "#fff", side * .180 - .020, .030, at(.180, .030) + .028).ball(.012, .014, .012, "#fff", side * .180 + .024, -.046, at(.180, -.046) + .030);
-    p.box(.130, .030, .030, .010, DARK, side * .190, .130, at(.190, .130) + .012, 0, 0, side * -.120);
+    p.ball(.066, .100, .034, DARK, side * .170, -.010, at(.170, -.010)).ball(.025, .032, .016, "#fff", side * .170 - .020, .032, at(.170, .030) + .028).ball(.012, .014, .012, "#fff", side * .170 + .024, -.046, at(.170, -.046) + .030);
+    p.box(.130, .032, .030, .010, "#7a3f2c", side * .180, .138, at(.180, .138) + .014, 0, 0, side * -.140);
   }));
-  look("shut", (p) => [-1, 1].forEach((side) => p.ring(.066, .017, PI, DARK, side * .180, -.020, at(.180, 0) + .012, 0, side * .300, 0)));
-  look("smile", (p) => p.ring(.072, .015, PI * .800, "#8c2a3c", 0, -.130, at(0, -.180) + .012, .300, 0, PI * 1.100));
-  look("shout", (p) => p.ball(.088, .080, .030, "#7a1630", 0, -.200, at(0, -.200)).ball(.052, .034, .020, "#ff7a86", 0, -.236, at(0, -.236) + .020));
+  look("shut", (p) => [-1, 1].forEach((side) => p.ring(.066, .017, PI, DARK, side * .170, -.020, at(.170, 0) + .012, 0, side * .300, 0)));
+  look("smile", (p) => p.ring(.072, .015, PI * .800, "#8c2a3c", 0, -.145, at(0, -.190) + .012, .300, 0, PI * 1.100));
+  look("shout", (p) => p.ball(.092, .084, .030, "#7a1630", 0, -.215, at(0, -.215)).ball(.054, .036, .020, "#ff7a86", 0, -.252, at(0, -.252) + .020));
 
-  const hat = joints.hat = group(head, 0, .480, 0);
-  const fur = sculpt().ball(.545, .780, .505, "#26091c", 0, .600, 0);
-  const tones = ["#2f0a24", "#3a1230", "#1d0616", "#48203f"];
+  // The helmet is open at the face. It is a size too big, which is the joke.
+  const helmet = joints.hat = group(head, 0, .380, 0);
+  const steel = sculpt().add(shell(PI, 0, .340), STEEL, 0, 0, 0, 0, 0, 0, .610, .600, .590).add(shell(PI - .880, .330, .800, PI), STEEL, 0, 0, 0, 0, 0, 0, .610, .600, .590);
+  steel.add(shell(PI, .325, .365), SHINE, 0, 0, 0, 0, 0, 0, .628, .610, .608).add(shell(PI - .860, .770, .810, PI), SHINE, 0, 0, 0, 0, 0, 0, .640, .612, .620);
 
-  // Rows of tufts that hang down, each one a little different.
-  for (let row = 0; row < 15; row++) {
-    const y = -.600 + row * .096;
-    const wide = Math.sqrt(Math.max(.020, 1 - (y / .780) ** 2));
-    const amount = Math.round(7 + wide * 19);
-    // The tufts follow the round top, and hang a little outward at the bottom.
-    const slant = Math.min(1.100, Math.max(-.100, Math.atan2(y, .780 * wide)));
+  for (const side of [-1, 1]) {
+    // The rim beside the cheeks, and the round hinge of the visor.
+    steel.add(shell(.060, .340, .800, side * -.880), SHINE, 0, 0, 0, 0, 0, 0, .632, .612, .612);
+    steel.rod(.110, .110, .060, GOLD, side * .610, .010, .030, 0, 0, PI / 2).rod(.055, .055, .080, "#c98a1c", side * .615, .010, .030, 0, 0, PI / 2);
 
-    for (let i = 0; i < amount; i++) {
-      const turn = (i + (row % 2) / 2 + Math.sin(i * 7.300 + row) * .200) / amount * PI * 2;
-      fur.cone(.060, .300 + Math.sin(i * 3.100 + row * 5) * .040, 4, tones[(i * 5 + row * 3) % 4], Math.sin(turn) * .535 * wide, .600 + y - .050, Math.cos(turn) * .495 * wide, PI + slant * Math.cos(turn), 0, -slant * Math.sin(turn));
+    for (let i = 0; i < 3; i++) {
+      steel.ball(.022, .022, .022, GOLD, side * (.510 - i * .010), -.200 - i * .090, .330 - i * .030);
     }
   }
 
-  fur.done(hat);
+  steel.ring(.605, .036, PI * .680, SHINE, 0, .010, 0, 0, PI / 2, 0, 1, 1, 1).rod(.050, .080, .090, GOLD, 0, .620, -.060).done(helmet);
+  // A big feather that curls to the back.
   const plume = sculpt();
 
-  plume.ball(.110, .330, .110, "#7cc0f5", .640, .420, .060, 0, 0, -.080);
+  // One soft core, with strands that hang off both sides of it.
+  const curl = (t) => ({ x: t * .130, y: .640 + Math.sin(t * 2.500) * .440, z: -.060 - t * t * .800 });
 
-  for (let i = 0; i < 16; i++) {
-    const turn = i * 2.400;
-    plume.cone(.055, .200, 5, ["#a9d8fc", "#8ccbf8", "#6fb6f0"][i % 3], .650 + Math.sin(turn) * .085, .190 + i * .032, .060 + Math.cos(turn) * .085, Math.cos(turn) * .450, 0, -Math.sin(turn) * .450);
+  for (let i = 0; i < 22; i++) {
+    const t = i / 21;
+    const { x, y, z } = curl(t);
+    const fat = .055 + Math.sin(Math.min(1, t * 1.200) * PI) * .110;
+    plume.ball(fat, .120, fat, i < 5 ? "#e8304f" : "#ff4a68", x, y, z, -t * 2.200);
+
+    for (const side of [-1, 1]) {
+      plume.ball(.150 * (1.100 - t * .600), .042, .062, side > 0 ? "#ff7c90" : "#f23b5a", x + side * fat * .950, y - .030, z, -t * 2.200, 0, side * -.600);
+    }
   }
 
-  plume.ball(.060, .050, .060, GOLD, .580, .080, .040).done(hat);
+  joints.plume = plume.done(group(helmet));
+
+  const visor = joints.visor = group(helmet, 0, .010, .030);
+  const mask = sculpt().add(shell(1.180, .300, .690), SHINE, 0, 0, 0, 0, 0, 0, .665, .640, .650).add(shell(.900, .420, .465), DARK, 0, 0, 0, 0, 0, 0, .672, .647, .657).add(shell(1.180, .670, .700), SHADE, 0, 0, 0, 0, 0, 0, .675, .648, .660).add(shell(1.180, .295, .325), SHADE, 0, 0, 0, 0, 0, 0, .675, .648, .660);
+
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 6; i++) {
+      const across = side * (.220 + (i % 3) * .170);
+      const down = (.540 + Math.floor(i / 3) * .070) * PI;
+      mask.ball(.022, .022, .022, DARK, Math.sin(across) * Math.sin(down) * .665, Math.cos(down) * .640, Math.cos(across) * Math.sin(down) * .652);
+    }
+
+    mask.box(.050, .100, .300, .010, STEEL, side * .625, 0, .120);
+  }
+
+  mask.done(visor);
   return joints;
 }
 
@@ -153,21 +182,6 @@ const label = (text, ink, paper, w = 128, h = 60) => picture(w, h, (pen) => {
   pen.textAlign = "center";
   pen.textBaseline = "middle";
   pen.fillText(text, w / 2, h * .540, w * .900);
-});
-
-const swirl = () => picture(64, 64, (pen) => {
-  pen.fillStyle = "#fff";
-  pen.arc(32, 32, 30, 0, 7);
-  pen.fill();
-  pen.lineWidth = 6;
-  pen.strokeStyle = DARK;
-  pen.beginPath();
-
-  for (let i = 0; i < 60; i++) {
-    pen.lineTo(32 + Math.cos(i * .240) * i * .420, 32 + Math.sin(i * .240) * i * .420);
-  }
-
-  pen.stroke();
 });
 
 function eyes(p, y, z, apart, { angry = false, size = .095 } = {}) {
@@ -209,25 +223,24 @@ const KINDS = {
     return { y: .620, z: .300, single: true };
   },
   germ(p, extra, open) {
-    p.ball(.360, .350, .340, "#63b944", 0, .400, 0);
+    p.ball(.370, .360, .330, "#7a50c4", 0, .420, 0);
     const spot = new T.Vector3();
-    const up = new T.Vector3(0, 1, 0);
 
-    for (let i = 0; i < 22; i++) {
-      const y = 1 - (i + .500) / 11;
+    // Soft lobes all around, like fur.
+    for (let i = 0; i < 40; i++) {
+      const y = 1 - (i + .500) / 20;
       const turn = i * 2.400;
       const wide = Math.sqrt(1 - y * y);
       spot.set(Math.cos(turn) * wide, y, Math.sin(turn) * wide);
 
-      if (spot.z < .620) {
-        const { x: rx, y: ry, z: rz } = new T.Euler().setFromQuaternion(new T.Quaternion().setFromUnitVectors(up, spot));
-        p.rod(.026, .050, .180, "#4b9a33", spot.x * .410, .400 + spot.y * .400, spot.z * .390, rx, ry, rz).ball(.062, .062, .062, "#b6ea5a", spot.x * .510, .400 + spot.y * .500, spot.z * .480);
+      if (spot.z < .550) {
+        p.ball(.125, .125, .110, ["#7a50c4", "#8a5fd6", "#6d45b4"][i % 3], spot.x * .370, .420 + spot.y * .360, spot.z * .320);
       }
     }
 
-    p.ball(.070, .050, .020, "#4b9a33", .210, .560, .260).ball(.050, .040, .020, "#4b9a33", -.230, .260, .240);
-    p.ball(.120, .060, .030, "#28481c", 0, .230, .305).cone(.026, .060, 4, "#fff", -.050, .250, .335, PI).cone(.026, .060, 4, "#fff", .050, .250, .335, PI);
-    return { y: .440, z: .310, apart: .130, angry: true };
+    p.ball(.075, .060, .020, "#5a3699", .240, .640, .250, 0, .600).ball(.055, .055, .020, "#5a3699", -.260, .260, .250, 0, -.600).ball(.045, .040, .020, "#5a3699", .270, .250, .245, 0, .600);
+    p.ball(.175, .100, .030, "#3a0d22", 0, .270, .316).box(.350, .060, .050, 0, "#7a50c4", 0, .352, .320).cone(.040, .095, 4, "#fff", -.095, .290, .345, PI).cone(.040, .095, 4, "#fff", .095, .290, .345, PI);
+    return { y: .510, z: .325, apart: .135, angry: true, size: .105 };
   },
   page(p) {
     p.box(.840, .680, .240, .070, "#f7fcff", 0, .360, 0).box(.846, .160, .250, .060, "#4fa8ee", 0, .640, 0).box(.380, .070, .020, .010, "#fff", .130, .640, .122);
@@ -244,16 +257,25 @@ const KINDS = {
     p.ring(.070, .016, PI, DARK, 0, .350, .392, 0, 0, PI);
     return { y: .440, z: .378, apart: .140 };
   },
-  mask(p) {
-    p.box(.840, .680, .240, .070, "#f1e9f6", 0, .360, 0).box(.846, .160, .250, .060, "#8b5fc7", 0, .640, 0);
-    ["#ff6b76", GOLD, "#7ddb7a"].forEach((color, i) => p.ball(.027, .027, .014, color, -.330 + i * .080, .640, .124));
+  mask(p, extra, open) {
+    // A tracker with glasses, a false nose and a mustache.
+    p.box(.980, .700, .200, .060, DARK, 0, .370, 0).box(.900, .620, .200, .040, "#fffdf8", 0, .370, .010);
 
     for (const side of [-1, 1]) {
-      p.ring(.130, .026, PI * 2, DARK, side * .160, .430, .150).ball(.120, .048, .040, "#4a2413", side * .100, .210, .150, 0, 0, side * -.300).cone(.036, .110, 5, "#4a2413", side * .230, .245, .150, 0, 0, side * -1.100);
+      p.ring(.128, .034, PI * 2, DARK, side * .200, .500, .140).ball(.150, .058, .050, DARK, side * .120, .235, .160, 0, 0, side * -.220).cone(.046, .130, 5, DARK, side * .275, .285, .155, 0, 0, side * -1.000);
+      open.ball(.110, .110, .030, "#fff", side * .200, .500, .125).ball(.050, .054, .026, DARK, side * .200, .495, .152);
     }
 
-    p.box(.080, .026, .030, 0, DARK, 0, .440, .150).ball(.075, .100, .090, "#ffb595", 0, .320, .160);
-    return { y: .430, z: .118, apart: .160, angry: true, size: .080 };
+    p.box(.120, .036, .036, 0, DARK, 0, .520, .150).ball(.085, .115, .100, "#f2a07c", 0, .365, .160);
+    extra.panels.push([.800, .110, picture(256, 36, (pen, w, h) => {
+      pen.fillStyle = "#fffdf8";
+      pen.fillRect(0, 0, w, h);
+      pen.fillStyle = DARK;
+      pen.font = '24px "DM Mono", monospace';
+      pen.textAlign = "center";
+      pen.fillText("news.example", w / 2, 26, w);
+    }), 0, .110, .116]);
+    return { single: true };
   },
 };
 
@@ -275,28 +297,22 @@ function mould(kind) {
   main.done(body);
   open.done(body, "open");
   extra.panels.forEach(([w, h, texture, x, y, z]) => panel(body, w, h, texture, { x, y, z }));
-  const dizzy = group(body);
-  dizzy.name = "dizzy";
-  const spiral = moulds.swirl ||= swirl();
-
-  for (const side of face.single ? [0] : [-1, 1]) {
-    const size = face.single ? .480 : (face.size || .095) * 2.500;
-    const eye = panel(dizzy, size, size, spiral, { x: side * (face.apart || 0), y: face.y, z: face.z + .070, cutout: true, bright: true });
-    eye.name = "swirl";
-  }
 
   for (const side of [-1, 1]) {
     const leg = group(root, side * .170, .250, 0);
     leg.name = side < 0 ? "left" : "right";
     sculpt().rod(.042, .042, .200, DARK, 0, -.090, 0).ball(.095, .062, .135, DARK, 0, -.190, .040).done(leg);
-  }
 
-  const halo = group(root, 0, 1.250, 0);
-  halo.name = "halo";
+    // Small wings for the way up. Only the good ones get them.
+    const wing = group(body, side * .360, .420, -.120);
+    wing.name = side < 0 ? "wingLeft" : "wingRight";
+    const feathers = sculpt();
 
-  for (let i = 0; i < 4; i++) {
-    const turn = i * PI / 2;
-    sculpt().cut(star(.090), .040, i % 2 ? "#fff" : "#ffd84f", 0, 0, -.020).done(group(halo, Math.cos(turn) * .420, 0, Math.sin(turn) * .420));
+    for (let i = 0; i < 4; i++) {
+      feathers.ball(.240 - i * .030, .070, .030, i % 2 ? "#e3f1ff" : "#fff", side * (.200 - i * .020), .110 - i * .085, 0, 0, 0, side * (.550 - i * .260));
+    }
+
+    feathers.done(wing);
   }
 
   return root;
@@ -305,8 +321,94 @@ function mould(kind) {
 export function makeCreature(kind) {
   const root = (moulds[kind] ||= mould(kind)).clone();
   const find = (name) => root.getObjectByName(name);
-  const dizzy = find("dizzy");
-  return { root, body: find("body"), open: find("open"), dizzy, swirls: dizzy.children, left: find("left"), right: find("right"), halo: find("halo") };
+  return { root, body: find("body"), left: find("left"), right: find("right"), wings: [find("wingLeft"), find("wingRight")] };
+}
+
+// ---- What is left after the hammer: a flat one, and then a ghost of smoke ----
+
+const TINT = { ad: "#dc2640", spy: "#b57a43", germ: "#7a50c4", mask: "#efe6ee" };
+
+export function makeFlat(kind) {
+  const name = `flat-${kind}`;
+
+  if (!moulds[name]) {
+    const root = moulds[name] = group();
+    const p = sculpt().ball(.700, .055, .420, TINT[kind], 0, .050, 0);
+
+    for (let i = 0; i < 9; i++) {
+      const turn = i * 2.400;
+      p.ball(.200, .045, .150, TINT[kind], Math.sin(turn) * .620, .045, Math.cos(turn) * .370);
+    }
+
+    // Two surprised eyes stand on top.
+    for (const side of [-1, 1]) {
+      p.ball(.150, .160, .110, "#fff", side * .170, .200, .060);
+
+      for (const lean of [-1, 1]) {
+        p.box(.170, .040, .030, .008, DARK, side * .170, .210, .172, 0, 0, lean * PI / 4);
+      }
+    }
+
+    p.ball(.090, .022, .050, "#ff7a9a", .040, .100, .330).done(root);
+  }
+
+  return moulds[name].clone();
+}
+
+const ghostVertex = `
+uniform float time;
+varying vec3 side;
+varying float low;
+
+void main() {
+  vec3 at = position;
+  low = clamp(1.0 - at.y / 0.8, 0.0, 1.0);
+  at.x += sin(at.y * 6.0 - time * 0.14) * 0.09 * low;
+  at.y -= (0.5 + 0.5 * sin(atan(at.x, at.z) * 5.0 + time * 0.07)) * 0.20 * smoothstep(0.75, 1.0, low);
+  side = normalize(normalMatrix * normal);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
+}`;
+
+const ghostFragment = `
+uniform vec3 color;
+uniform float opacity;
+varying vec3 side;
+varying float low;
+
+void main() {
+  float rim = 1.0 - abs(normalize(side).z);
+  gl_FragColor = vec4(mix(vec3(1.0), color, 0.10 + 0.55 * smoothstep(0.45, 1.0, rim)), opacity * (0.74 + 0.24 * rim) * (1.0 - 0.50 * low * low));
+}`;
+
+export function makeGhost(kind) {
+  const root = group();
+
+  if (!moulds.ghost) {
+    const smoke = new T.LatheGeometry([[.340, 0], [.360, .150], [.350, .400], [.310, .600], [.220, .750], [.100, .820], [.001, .840]].map(([x, y]) => new T.Vector2(x, y)), 40);
+    const face = sculpt();
+
+    for (const side of [-1, 1]) {
+      face.ball(.045, .075, .020, DARK, side * .120, .540, .315).ball(.016, .020, .010, "#fff", side * .120 - .012, .570, .334);
+    }
+
+    face.ball(.045, .055, .020, DARK, 0, .390, .340);
+    moulds.ghost = { smoke, face: face.done().geometry };
+  }
+
+  const smoke = new T.Mesh(moulds.ghost.smoke, new T.ShaderMaterial({ vertexShader: ghostVertex, fragmentShader: ghostFragment, transparent: true, depthWrite: false,
+    uniforms: { time: { value: 0 }, opacity: { value: 1 }, color: { value: new T.Color(TINT[kind]) } } }));
+  const face = new T.Mesh(moulds.ghost.face, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
+  face.renderOrder = 1;
+  root.add(smoke, face);
+  root.children.forEach((mesh) => mesh.layers.set(1));
+  return { root, show(time, opacity) {
+    smoke.material.uniforms.time.value = time;
+    smoke.material.uniforms.opacity.value = opacity;
+    face.material.opacity = Math.min(1, opacity * 1.100);
+  }, free() {
+    smoke.material.dispose();
+    face.material.dispose();
+  } };
 }
 
 // ---- Dust, stars and words ----

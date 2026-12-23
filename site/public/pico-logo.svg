@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Pico, a tiny knight with a toy hammer">
+  <g stroke="#2a0f2b" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+    <!-- the feather -->
+    <path fill="#ff4a68" d="M98 62C82 34 96 8 126 9c14 0 22 7 30 9 12 3 22-2 27 2 8 7-3 24-17 30-14 7-34 3-46 16z"/>
+    <path fill="none" stroke="#c4203f" stroke-width="6" d="M106 52c2-15 14-24 34-20"/>
+    <!-- the hammer -->
+    <path fill="#ffc93f" d="M205 236l7-120h14l-5 121z"/>
+    <path fill="#dc2640" d="M170 62h20v58h-20zM232 62h20v58h-20z"/>
+    <path fill="#ffc93f" d="M190 58h42v66h-42z"/>
+    <!-- the helmet -->
+    <path fill="#b4c2da" d="M18 150C18 92 52 58 102 58s84 34 84 92v52c0 22-10 33-31 33H49c-21 0-31-11-31-33z"/>
+    <path fill="#ffd2b0" d="M40 150c0-10 6-16 16-16h92c10 0 16 6 16 16v30c0 27-24 45-62 45s-62-18-62-45z"/>
+    <!-- the visor, pushed up -->
+    <path fill="#dde7f6" d="M20 138c0-34 34-60 82-60s82 26 82 60c0 9-6 13-14 12-44-7-92-7-136 0-8 1-14-3-14-12z"/>
+  </g>
+  <path fill="none" stroke="#2a0f2b" stroke-width="8" stroke-linecap="round" d="M56 121c30-7 62-7 92 0"/>
+  <g fill="#2a0f2b"><circle cx="72" cy="101" r="4.500"/><circle cx="92" cy="97" r="4.500"/><circle cx="112" cy="97" r="4.500"/><circle cx="132" cy="101" r="4.500"/><ellipse cx="78" cy="174" rx="9.500" ry="14"/><ellipse cx="126" cy="174" rx="9.500" ry="14"/></g>
+  <g fill="#fff"><circle cx="75" cy="168" r="3.800"/><circle cx="123" cy="168" r="3.800"/></g>
+  <g fill="#ff9aa0"><ellipse cx="58" cy="193" rx="10" ry="6"/><ellipse cx="146" cy="193" rx="10" ry="6"/></g>
+  <path fill="none" stroke="#2a0f2b" stroke-width="6" stroke-linecap="round" d="M91 197c6 8 16 8 22 0"/>
+  <g fill="#ffc93f" stroke="#2a0f2b" stroke-width="6"><circle cx="20" cy="148" r="11"/><circle cx="184" cy="148" r="11"/></g>
+  <path fill="#dc2640" d="M211 76l4.500 10 11 1-8 7.500 2.500 11-10-5.500-10 5.500 2.500-11-8-7.500 11-1z"/>
+</svg>
