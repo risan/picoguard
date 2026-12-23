@@ -1,476 +1,363 @@
 "use strict";
 
-// Pico at work. Names run from the devices to the internet. Pico swats the bad ones, they pile up
-// on the trapdoor, and the trapdoor drops them down the 0.0.0.0 shaft. Physics: Matter.js.
+// Pico at work, drawn on a canvas in game pixels. The names come out of the devices and walk to
+// the internet. Pico squashes the bad ones with a squeaky hammer, collects them while they are
+// dizzy, and drops them in the bin, which leads to 0.0.0.0.
 (() => {
-  if (!window.Matter) {
-    return;
-  }
-
-  const { Engine, Bodies, Body, Composite } = Matter;
   const $ = (id) => document.getElementById(id);
   const scene = $("scene");
-  const crowd = $("crowd");
+  const canvas = $("game");
+  const names = $("names");
   const shaft = document.querySelector(".shaft");
-
-  const PLANK = 22;
-  const STEP = 1000 / 60;
-  const WALL = 1, LIVE = 2, OUT = 4, GUARD = 8, BOOM = 16, LID = 32, BRIDGE = 64;
-  // What a blocked name bumps into. While the trapdoor is open they slip past each other.
-  const PILE = WALL | LID | LIVE | OUT | GUARD | BOOM;
-  const FALL = WALL;
+  const pen = canvas.getContext("2d");
+  const sheets = {};
 
   const GOOD = {
     laptop: ["wikipedia.org", "github.com", "bbc.co.uk", "weather.gov"],
     tv: ["netflix.com", "disneyplus.com", "bbc.co.uk"],
     phone: ["spotify.com", "signal.org", "openstreetmap.org"],
   };
-  // Every name is on the default lists.
+  // Every name is on the default lists, except the made-up ones that end in .example.
   const BAD = {
-    laptop: ["doubleclick.net", "criteo.com", "taboola.com", "outbrain.com", "googlesyndication.com", "scorecardresearch.com",
-      "adnxs.com", "hotjar.com", "pubmatic.com", "chartbeat.net", "quantserve.com", "crazyegg.com"],
-    tv: ["samsungads.com", "samsungacr.com", "alphonso.tv", "smartclip.net", "doubleclick.net"],
-    phone: ["app-measurement.com", "applovin.com", "unityads.unity3d.com", "vungle.com", "chartboost.com", "adcolony.com", "supersonicads.com"],
+    laptop: [["ad", "doubleclick.net"], ["ad", "criteo.com"], ["ad", "taboola.com"], ["ad", "outbrain.com"], ["ad", "adnxs.com"], ["spy", "hotjar.com"],
+      ["spy", "scorecardresearch.com"], ["spy", "chartbeat.net"], ["spy", "crazyegg.com"], ["mask", "stats.news.example"], ["germ", "free-prize.example"]],
+    tv: [["ad", "samsungads.com"], ["spy", "samsungacr.com"], ["spy", "alphonso.tv"], ["ad", "smartclip.net"]],
+    phone: [["spy", "app-measurement.com"], ["ad", "applovin.com"], ["ad", "unityads.unity3d.com"], ["ad", "vungle.com"], ["ad", "adcolony.com"], ["germ", "free-coins.example"]],
   };
-  const FAKE = ["stats.news.example", "it's 2o7.net"];
-  const SHOUTS = ["NOPE", "BONK", "DENIED", "NOT TODAY", "SHOO", "NO"];
-  const LINES = ["Papers, please.", "Move along.", "The hat is regulation size.", "I weigh 16 MB.", "No ticket, no entry.", "That tickles."];
+  const LINES = ["Papers, please.", "Move along.", "The hat is regulation size.", "I weigh 16 MB.", "It only squeaks.", "That tickles."];
 
   const pick = (list) => list[Math.floor(Math.random() * list.length)];
   const between = (low, high) => low + Math.random() * (high - low);
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
-  const engine = Engine.create();
-  const world = engine.world;
-  const guard = Bodies.rectangle(0, 0, 60, 100, { isStatic: true, chamfer: { radius: 24 }, restitution: .9,
-    collisionFilter: { category: GUARD, mask: OUT } });
+  const FALL = .16;
+  const REACH = 46;
   let place;
-  let statics = [];
-  let lid;
-  let tags = [];
-  let pointer = null;
-  let trapUntil = 0;
-  let clock = 0;
-  let nextName = 90;
+  let crowd = [];
+  let bits = [];
   let waiting = [];
-  // Calm by default. A wave that the visitor asks for makes it wild until this moment.
+  let clock = 0;
+  let nextName = 50;
   let wildUntil = 0;
-  // For how long everything has been lying still.
-  let quiet = 0;
+  let boom = 0;
+  let lid = 0;
+  let shake = 0;
+  let grabbed = null;
+  let says = 0;
   const counts = { out: 0, in: 0 };
-  const pico = { x: 0, vx: 0, y: 0, vy: 0, dir: 1, swing: 0, rest: 0, spin: false, stride: 0, salute: 0, hat: 0, hatV: 0, hatY: 0, hatYV: 0 };
-
+  const pico = { x: 0, y: 0, vy: 0, dir: -1, mode: "guard", at: 0, stride: 0, load: [], greet: 0 };
   const wild = () => clock < wildUntil;
 
-  function box(element) {
-    const own = scene.getBoundingClientRect();
-    const rect = element.getBoundingClientRect();
-
-    return { left: rect.left - own.left, top: rect.top - own.top, width: rect.width, height: rect.height };
-  }
-
-  function wall(left, top, width, height, category = WALL) {
-    return Bodies.rectangle(left + width / 2, top + height / 2, width, height,
-      { isStatic: true, friction: .4, collisionFilter: { category } });
-  }
-
-  // Reads the layout and builds the solid parts again.
+  // Reads the layout. One game pixel is `scale` CSS pixels.
   function measure() {
     const width = scene.clientWidth;
-    const floor = scene.clientHeight - PLANK;
-    const gate = box($("gate"));
-    const door = box($("lid"));
     const small = width <= 760;
-    const deep = shaft.offsetWidth ? box(shaft) : null;
+    const scale = small ? 1.250 : 2;
+    const above = 90;
+    const tall = scene.clientHeight + (shaft.offsetWidth ? shaft.offsetHeight - 20 : 0);
+    const w = Math.ceil(width / scale);
+    const h = Math.ceil((tall + above) / scale);
+    const floor = Math.round((above + scene.clientHeight - 22) / scale);
+    const gutter = parseFloat(getComputedStyle(scene.parentElement.querySelector(".pitch")).paddingLeft) / scale;
+    const room = small ? -150 : Math.round(Math.max(0, gutter - 40));
+    canvas.width = w;
+    canvas.height = h;
+    canvas.style.width = `${w * scale}px`;
+    canvas.style.height = `${h * scale}px`;
+    canvas.style.top = names.style.top = `${-above}px`;
     place = {
-      width, floor, small, door, deep,
-      size: small ? .62 : 1,
-      wide: $("pico").offsetWidth,
-      gate: gate.left + gate.width * .08,
-      exit: gate.left + gate.width * .5,
-      least: width * (small ? .3 : .24),
-      most: gate.left - (small ? 26 : 50),
-      limit: small ? 22 : 52,
+      width, w, h, scale, small, floor, room, door: room + 254, deep: shaft.offsetWidth ? h - 48 : 0,
+      devices: small ? { tv: 50, phone: 0, laptop: 0 } : { tv: room + 64, phone: room + 128, laptop: room + 188 },
+      bin: small ? Math.round(w * .555) : Math.round(w / 2 + 58),
+      gate: Math.round(w - (small ? 46 : Math.max(62, gutter + 44))),
     };
 
-    const far = 900;
-    const text = box(document.querySelector(".pitch"));
-    const ceiling = text.top + text.height;
-    lid = wall(door.left, floor, door.width, 60, LID);
-    statics = [
-      wall(-far, floor, far + door.left, 60),
-      wall(door.left + door.width, floor, far + width, 60),
-      lid,
-      wall(door.left - 2, floor, door.width + 4, 60, BRIDGE),
-      wall(-60, -far, 60, far + floor),
-      wall(width, -far, 60, far + floor),
-      // Below the text, so that it stays readable.
-      wall(-far, ceiling - 200, width + 2 * far, 200),
-      wall(place.gate, -far, 26, far + floor, BOOM),
-    ];
-
-    if (deep) {
-      statics.push(wall(deep.left - 60, floor + 60, 60, deep.height), wall(deep.left + deep.width, floor + 60, 60, deep.height));
+    if (small) {
+      place.devices = { tv: room + 172, phone: room + 228, laptop: room + 228 };
     }
 
-    Composite.clear(world, false);
-    Composite.add(world, [...statics, guard, ...tags.map((tag) => tag.body)]);
-    pico.x = clamp(pico.x || width / 2, place.least, place.most);
+    place.sentry = Math.round((place.bin + place.gate) / 2 - (small ? 0 : 6));
+    place.post = Math.round((place.door + place.bin) / 2) + (small ? 16 : 30);
+    pico.x = place.post;
   }
 
-  function addName(device, name, bad, fake) {
-    if (tags.length >= place.limit) {
-      return;
-    }
+  function sprite(sheet, name, x, y, flip = false) {
+    const [sx, sy, w, h, dx, dy] = SPRITES[sheet][name];
+    x = Math.round(x);
+    y = Math.round(y);
 
-    const element = document.createElement("span");
-    element.className = `tag ${bad ? "bad" : "good"}${fake ? " fake" : ""}`;
-    element.textContent = name;
-    element.append(document.createElement("i"));
-    crowd.append(element);
-
-    const from = box($(`dev-${device}`));
-    const width = element.offsetWidth;
-    const height = element.offsetHeight;
-    const body = Bodies.rectangle(Math.max(width / 2 + 4, from.left + from.width * .6), from.top + from.height * .3, width, height, {
-      chamfer: { radius: 7 }, restitution: .35, friction: .08, frictionAir: .008, density: .001,
-      collisionFilter: { category: LIVE, mask: WALL | BRIDGE },
-    });
-    Body.setVelocity(body, wild() ? { x: between(2, 7) * place.size, y: between(-9, -4) * place.size } : { x: 1.300 * place.size, y: -4 * place.size });
-    Composite.add(world, body);
-
-    const tag = { element, body, width, height, bad, fake, live: true, pace: between(1.9, 3.7) * place.size, hop: clock + between(10, 40) };
-    element.style.width = `${width}px`;
-    tag.lift = height * .28;
-    element.tag = tag;
-    tags.push(tag);
-
-    $(`dev-${device}`).classList.remove("ring");
-    requestAnimationFrame(() => $(`dev-${device}`).classList.toggle("ring", Boolean(frame)));
-  }
-
-  // Calm names keep their distance, so that each one can be read.
-  function hasRoom(device) {
-    const from = box($(`dev-${device}`));
-    const x = from.left + from.width * .6;
-
-    return tags.every((tag) => !tag.live || Math.abs(tag.body.position.x - x) > (place.small ? 130 : 180));
-  }
-
-  // Whether a name walks right behind another one, or in the same place.
-  function isTooClose(tag) {
-    return tags.some((other, i) => {
-      const gap = other.body.position.x - tag.body.position.x;
-      const isAhead = gap > 0 || (gap === 0 && i < tags.indexOf(tag));
-
-      return other !== tag && other.live && isAhead && gap < (other.width + tag.width) / 2 + 12;
-    });
-  }
-
-  function addRandom(device, share = wild() ? .62 : .58) {
-    if (Math.random() > share) {
-      addName(device, pick(GOOD[device]), false);
-    } else if (device === "laptop" && Math.random() < .16) {
-      addName(device, FAKE[0], true, true);
+    if (flip) {
+      pen.save();
+      pen.translate(x, y);
+      pen.scale(-1, 1);
+      pen.drawImage(sheets[sheet], sx, sy, w, h, dx, dy, w, h);
+      pen.restore();
     } else {
-      addName(device, pick(BAD[device]), true);
+      pen.drawImage(sheets[sheet], sx, sy, w, h, x + dx, y + dy, w, h);
     }
   }
 
-  // Names that come out one after the other, starting after `delay` steps.
-  function addWave(devices, share, delay) {
-    waiting.push(...devices.map((device, i) => ({ at: clock + delay + i * 4, device, share })));
-    waiting.sort((a, b) => a.at - b.at);
+  // ---- The names ----
+
+  const START = { tv: -58, phone: -44, laptop: -44 };
+
+  function addName(device, kind, name) {
+    const bubble = document.createElement("span");
+    const bad = kind !== "page" && kind !== "globe";
+    bubble.className = "name";
+    bubble.textContent = name;
+    names.append(bubble);
+    crowd.push({ kind, bad, bubble, half: bubble.offsetWidth / 2, x: place.devices[device], y: START[device], vx: 1, vy: -2.200, mode: "jump",
+      pace: between(.85, 1.500), step: between(0, 6), since: clock });
+    bits.push({ kind: "star", x: place.devices[device], y: START[device], vx: 0, vy: -.5, until: clock + 16 });
   }
 
-  function drop(tag) {
-    Composite.remove(world, tag.body);
-    tags = tags.filter((other) => other !== tag);
-
-    if (pointer?.tag === tag) {
-      pointer = null;
+  function addRandom(device, share = .6) {
+    if (Math.random() > share) {
+      addName(device, pick(["page", "page", "globe"]), pick(GOOD[device]));
+    } else {
+      addName(device, ...pick(BAD[device]));
     }
   }
 
-  function leave(tag, end) {
-    drop(tag);
-    tag.element.animate([{ transform: tag.element.style.transform }, end],
-      { duration: 260, easing: "ease-in", fill: "forwards" }).onfinish = () => tag.element.remove();
+  function hasRoom(device) {
+    return crowd.every((one) => !["walk", "jump"].includes(one.mode) || Math.abs(one.x - place.devices[device]) > (place.small ? 70 : 92));
   }
 
-  function count(kind) {
-    counts[kind]++;
-    $(`n-${kind}`).textContent = counts[kind].toLocaleString("en");
+  function setMode(one, mode) {
+    one.mode = mode;
+    one.since = clock;
   }
 
-  function say(text) {
-    const bubble = $("says");
-    bubble.textContent = text;
-    bubble.classList.add("on");
-    pico.talk = clock + 130;
-    pico.bubble = bubble.offsetWidth;
-  }
-
-  function shout(x, y, text) {
-    if (crowd.querySelectorAll(".pop").length > 2) {
-      return;
+  function dust(x, y, amount) {
+    for (let i = 0; i < amount; i++) {
+      bits.push({ kind: `puff${i % 3}`, x, y: y - 3, vx: between(-1.300, 1.300), vy: between(-.7, -.1), until: clock + between(12, 24) });
     }
-
-    const pop = document.createElement("span");
-    pop.className = "pop";
-    pop.textContent = text;
-    crowd.append(pop);
-    const left = clamp(x - pop.offsetWidth / 2, 4, place.width - pop.offsetWidth - 4);
-    const at = (scale, turn) => `translate(${left}px, ${y - 60}px) rotate(${turn}deg) scale(${scale})`;
-    pop.animate({ transform: [at(.2, -20), at(1.150, 6), at(1, 3), at(1, 3), at(.4, 10)], opacity: [1, 1, 1, 1, 0], offset: [0, .15, .28, .8, 1] },
-      { duration: 620 }).onfinish = () => pop.remove();
   }
 
-  function swat(tag) {
-    const { body, element } = tag;
-    tag.live = false;
-    tag.down = clock + 75;
-    element.className = "tag out";
-
-    if (tag.fake) {
-      element.firstChild.data = FAKE[1];
-    }
-
-    body.collisionFilter.category = OUT;
-    body.collisionFilter.mask = trapUntil ? FALL : PILE;
-    body.friction = .3;
-
-    // Aim: up in an arc, and down somewhere on the trapdoor.
-    const pull = engine.gravity.y * engine.gravity.scale * STEP * STEP;
-    const height = (wild() ? between(.5, .95) : between(.3, .45)) * place.floor;
-    const rise = Math.sqrt(2 * pull * height);
-    const goal = place.door.left + between(.12, .88) * place.door.width;
-    Body.setVelocity(body, { x: clamp((goal - body.position.x) / (2 * rise / pull), -14, 14), y: -rise });
-    Body.setAngularVelocity(body, (wild() ? between(.12, .34) : between(.02, .07)) * pick([-1, 1]));
+  function squash(one) {
+    setMode(one, "flat");
+    one.y = 0;
+    one.vx = 0;
+    one.vy = 0;
+    one.bubble.classList.add("no");
     count("out");
   }
 
-  // One swing takes everything in reach.
-  function strike() {
-    const reach = place.wide * (pico.spin ? .56 : .46);
-    const middle = place.floor + pico.y - place.wide * .3;
-    const hit = tags.filter((tag) => tag.live && tag.bad
-      && Math.abs(tag.body.position.x - pico.x) < reach + tag.width * .3
-      && Math.abs(tag.body.position.y - middle) < place.wide * .52);
+  function remove(one) {
+    one.bubble.remove();
+    crowd = crowd.filter((other) => other !== one);
+  }
 
-    if (!hit.length) {
+  function count(which) {
+    counts[which]++;
+    $(`n-${which}`).textContent = counts[which];
+  }
+
+  function fly(one) {
+    one.vy += FALL;
+    one.x += one.vx;
+    one.y += one.vy;
+  }
+
+  function moveName(one) {
+    const age = clock - one.since;
+
+    if (one === grabbed?.one) {
+      one.vx = clamp((grabbed.x - one.x) * .3, -9, 9);
+      one.vy = clamp((grabbed.y + 18 - one.y) * .3, -9, 9);
+      one.x += one.vx;
+      one.y = Math.min(0, one.y + one.vy);
       return;
     }
 
-    hit.forEach(swat);
-    pico.hatYV = -5;
-    pico.hatV += between(-5, 5);
-    shout(hit[0].body.position.x, hit[0].body.position.y, hit.length > 2 ? `${hit.length} AT ONCE` : pick(SHOUTS));
+    if (one.mode === "jump") {
+      fly(one);
 
-    if (wild() && hit.length > 3) {
-      scene.animate({ transform: ["none", "translate(5px, 3px)", "translate(-4px, -2px)", "translate(2px, 1px)", "none"] }, 190);
-    }
-  }
-
-  // Throws what lies beside the open trapdoor towards it.
-  function sweep() {
-    tags.filter((tag) => !tag.live && clock > tag.down).forEach(({ body }) => {
-      const off = place.width / 2 - body.position.x;
-
-      if (body.position.y < place.floor && Math.abs(off) > place.door.width / 2 - 30) {
-        Body.setVelocity(body, { x: clamp(off / 24, -13, 13), y: -between(5, 8) });
+      if (one.y >= 0) {
+        one.y = 0;
+        dust(one.x, 0, 2);
+        setMode(one, one.dizzy ? "dizzy" : "walk");
       }
-    });
-  }
+    } else if (one.mode === "walk") {
+      const ahead = crowd.some((other) => other !== one && other.mode === "walk" && other.x > one.x && other.x - one.x < (one.half + other.half) / place.scale + 5);
+      const pace = wild() ? one.pace : ahead ? .25 : .62;
+      const stop = one.bad ? place.gate - 62 : 9999;
+      one.x += one.x < stop ? pace * (place.small ? .8 : 1) : 0;
+      one.step += pace * .22;
 
-  function openTrap() {
-    trapUntil = clock + 100;
-    lid.collisionFilter.mask = 0;
-    $("lid").classList.add("open");
-    tags.filter((tag) => !tag.live).forEach((tag) => { tag.body.collisionFilter.mask = FALL; });
-    sweep();
-
-    if (Math.abs(pico.x - place.width / 2) < place.door.width / 2 && !pico.y) {
-      pico.vy = -13 * Math.sqrt(place.size);
-    }
-  }
-
-  function moveNames() {
-    let arriving = false;
-
-    for (const tag of tags) {
-      const { body } = tag;
-      const { x, y } = body.position;
-
-      if (pointer?.tag === tag) {
-        Body.setVelocity(body, { x: clamp((pointer.x - x) * .28, -26, 26), y: clamp((pointer.y - y) * .28, -26, 26) });
-        continue;
-      }
-
-      if (!tag.live) {
-        const gone = place.deep ? place.deep.top + place.deep.height - 78 : place.floor + 90;
-
-        if (y > gone) {
-          leave(tag, { transform: `translate(${x - tag.width / 2}px, ${y + 24}px) scale(.1)`, opacity: 0 });
-        }
-
-        continue;
-      }
-
-      // Only a wild crowd bumps into the pile. A calm Pico does not come out to free who is stuck.
-      if (tag.bad) {
-        body.collisionFilter.mask = WALL | BRIDGE | BOOM | (wild() ? LIVE | OUT : 0);
-      }
-
-      // Alive: stay upright, keep running, and hop now and then.
-      Body.setAngle(body, Math.atan2(Math.sin(body.angle), Math.cos(body.angle)) * .86);
-      Body.setAngularVelocity(body, 0);
-      // Calm names all walk at one speed, without friction, so that nobody catches up. After a
-      // wave, the one behind walks slower until there is room.
-      const pace = wild() ? tag.pace : (isTooClose(tag) ? .3 : 1.300) * place.size;
-      body.friction = wild() ? .08 : 0;
-      const velocity = { x: body.velocity.x + (pace - body.velocity.x) * .12, y: Math.max(body.velocity.y, -9) };
-
-      if (clock > tag.hop && Math.abs(velocity.y) < 1.200) {
-        const stuck = x - (tag.last ?? -99) < 24;
-        tag.last = x;
-        velocity.y = -between(2.500, stuck ? 9 : 5) * Math.sqrt(place.size);
-        tag.hop = clock + (wild() ? between(16, 46) : between(70, 160));
-      }
-
-      Body.setVelocity(body, velocity);
-
-      if (!tag.bad && x > place.gate - 150 * place.size) {
-        arriving = true;
-
-        if (Math.abs(x - pico.x) < 190) {
-          pico.salute = clock + 26;
-        }
-      }
-
-      // A wide name cannot come closer to the edge than half its width.
-      if (!tag.bad && x > Math.min(place.exit - tag.width * .2, place.width - tag.width / 2 - 8)) {
-        tag.element.className = "tag in";
+      if (!one.bad && one.x > place.gate) {
         count("in");
-        leave(tag, { transform: `translate(${place.exit - tag.width / 2 + 20}px, ${y - 40}px) scale(.1)`, opacity: 0 });
+        setMode(one, "through");
+      } else if (!one.bad && Math.abs(one.x - pico.x) < 34 && pico.mode === "guard") {
+        pico.greet = clock + 24;
+      }
+    } else if (one.mode === "through") {
+      one.x += .5;
+      one.y -= .5;
+      one.step += .2;
+
+      if (age > 40) {
+        remove(one);
+      }
+    } else if (one.mode === "flat" && age > 22) {
+      setMode(one, "jump");
+      one.dizzy = true;
+      one.vy = -2.400;
+      one.vx = between(-.5, .5);
+    } else if (one.mode === "thrown") {
+      fly(one);
+
+      if (one.vy > 0 && one.y > -50 && Math.abs(one.x - place.bin) < 24) {
+        lid = clock + 9;
+        shake = clock + 16;
+        dust(place.bin, -46, 3);
+
+        if (place.deep) {
+          one.x = place.bin;
+          one.y = 14;
+          one.vy = 1;
+          setMode(one, "sink");
+        } else {
+          remove(one);
+        }
+      } else if (one.y >= 0) {
+        one.y = 0;
+        setMode(one, "dizzy");
+      }
+    } else if (one.mode === "sink") {
+      one.vy = Math.min(one.vy + .08, 3.200);
+      one.y += one.vy;
+      one.x += (place.w / 2 - one.x) * .03 + Math.sin(age * .09) * .7;
+
+      if (one.y + place.floor > place.deep) {
+        dust(one.x, one.y, 5);
+        remove(one);
       }
     }
+  }
 
-    $("gate").classList.toggle("open", arriving);
+  // ---- Pico ----
+
+  function walkTo(x, speed) {
+    const way = x - pico.x;
+
+    if (Math.abs(way) < speed + .5) {
+      pico.x = x;
+      return true;
+    }
+
+    pico.dir = Math.sign(way);
+    pico.x += pico.dir * speed;
+    pico.stride += speed * .16;
+    pico.busy = clock;
+    return false;
+  }
+
+  function setPico(mode) {
+    pico.mode = mode;
+    pico.at = clock;
   }
 
   function movePico() {
-    const bad = tags.filter((tag) => tag.live && tag.bad && pointer?.tag !== tag);
-    // The one closest to the gate is the most urgent, then the nearest.
-    const target = bad.reduce((best, tag) => {
-      const cost = Math.abs(tag.body.position.x - pico.x) - tag.body.position.x * .6;
-      return !best || cost < best.cost ? { tag, cost } : best;
-    }, null)?.tag;
+    const age = clock - pico.at;
+    const fast = wild();
+    const bad = crowd.filter((one) => one.bad && one.mode === "walk" && one !== grabbed?.one && one.x > place.door + 6);
+    const dizzy = crowd.filter((one) => one.mode === "dizzy" && one !== grabbed?.one);
+    pico.vy += .3;
+    pico.y = Math.min(0, pico.y + pico.vy);
 
-    pico.spin = wild() && bad.length > (pico.spin ? 1 : 6);
-    const top = (pico.spin ? 12 : wild() ? 8.500 : 4.500) * Math.sqrt(place.size);
-    let goal = wild() ? place.most - 60 * place.size : place.width / 2 + place.door.width * .5;
+    if (pico.mode === "guard") {
+      // The one closest to the gate comes first.
+      const target = bad.reduce((best, one) => (!best || one.x > best.x ? one : best), null);
+      const full = fast ? 6 : place.small ? 2 : 3;
 
-    if (target) {
-      const { x, y } = target.body.position;
-      goal = x + (x < pico.x ? 1 : -1) * place.wide * .24;
-      const above = place.floor - y;
+      if (target) {
+        const side = pico.x >= target.x ? 1 : -1;
+        const spot = clamp(target.x + side * REACH + (fast ? 8 : 5), place.door + 24, place.gate - 24);
+        const near = Math.abs(Math.abs(pico.x - target.x) - REACH) < 13;
 
-      if (above > place.wide * .55 && Math.abs(x - pico.x) < place.wide * .8 && !pico.y) {
-        pico.vy = -Math.min(17, 7 + above / 26) * Math.sqrt(place.size);
+        if (near || walkTo(spot, fast ? 3 : 1.300)) {
+          pico.dir = target.x < pico.x ? -1 : 1;
+
+          if (near) {
+            setPico("wind");
+          }
+        }
+      } else if (dizzy.length >= full || (dizzy.length && clock - pico.at > 260)) {
+        setPico("collect");
+      } else if (walkTo(place.post, 1)) {
+        pico.dir = -1;
       }
+    } else if (pico.mode === "wind" && age > (fast ? 7 : 17)) {
+      setPico("hit");
+      const x = pico.x + pico.dir * REACH;
+      const hit = crowd.filter((one) => one.bad && ["walk", "jump"].includes(one.mode) && !one.dizzy && one.y > -30 && Math.abs(one.x - x) < (fast ? 30 : 22));
+      hit.forEach(squash);
+      dust(x, 0, hit.length ? 6 : 3);
 
-      if (Math.abs(x - pico.x) > 8) {
-        pico.dir = Math.sign(x - pico.x);
+      if (hit.length) {
+        bits.push({ kind: pick(["pop0", "pop0", "pop1", "pop2"]), x: x + pico.dir * 8, y: -78, vx: 0, vy: -.15, until: clock + 38 });
+
+        for (let i = 0; i < 4; i++) {
+          bits.push({ kind: "star", x, y: -14, vx: between(-1.600, 1.600), vy: between(-2.400, -1), fall: true, until: clock + 34 });
+        }
       }
+    } else if (pico.mode === "hit" && age > (fast ? 9 : 22)) {
+      setPico("guard");
+    } else if (pico.mode === "collect") {
+      const next = dizzy.reduce((best, one) => (!best || Math.abs(one.x - pico.x) < Math.abs(best.x - pico.x) ? one : best), null);
 
-      const near = Math.abs(x - pico.x) < place.wide * .46 + target.width * .3 && Math.abs(place.floor + pico.y - place.wide * .3 - y) < place.wide * .52;
-
-      if (near && !pico.swing && clock > pico.rest) {
-        pico.swing = 1;
+      if (!next || pico.load.length >= 3) {
+        setPico(pico.load.length ? "carry" : "guard");
+      } else if (walkTo(next.x + (pico.x > next.x ? 1 : -1) * 20, fast ? 2.600 : 1.100)) {
+        pico.dir = next.x < pico.x ? -1 : 1;
+        setMode(next, "held");
+        pico.load.push(next);
+        setPico("pick");
       }
-    } else if (Math.abs(goal - pico.x) < 6) {
-      pico.dir = -1;
-    } else {
-      pico.dir = Math.sign(goal - pico.x);
+    } else if (pico.mode === "pick" && age > 16) {
+      setPico("collect");
+    } else if (pico.mode === "carry") {
+      if (walkTo(place.bin - 52, fast ? 2.200 : 1)) {
+        pico.dir = 1;
+        setPico("toss");
+      }
+    } else if (pico.mode === "toss") {
+      lid = clock + 12;
+
+      if (age === 14 && pico.load.length) {
+        const one = pico.load.pop();
+        setMode(one, "thrown");
+        one.x = pico.x + 24;
+        one.y = -44 - pico.load.length * 10;
+        one.vy = -3.300;
+        one.vx = (place.bin - one.x) / 48;
+      } else if (age > 34) {
+        setPico(pico.load.length ? "toss" : "guard");
+      }
     }
 
-    // A calm Pico stays at the trapdoor and lets them come.
-    goal = clamp(goal, wild() ? place.least : place.door.left + place.wide * .2, place.most);
-    pico.vx += (clamp((goal - pico.x) * .14, -top, top) - pico.vx) * .22;
-    pico.x += pico.vx;
-    pico.vy += .62;
-    pico.y += pico.vy;
-
-    if (pico.y >= 0) {
-      pico.y = 0;
-      pico.vy = 0;
-    }
-
-    if (pico.spin) {
-      if (clock % 7 === 0) {
-        strike();
-      }
-    } else if (pico.swing) {
-      pico.swing++;
-
-      if (pico.swing === 6) {
-        strike();
-      }
-
-      if (pico.swing > 15) {
-        pico.swing = 0;
-        pico.rest = clock + 3;
-      }
-    }
-
-    // The hat is too big, so it always follows a moment later.
-    pico.hatV = (pico.hatV + (clamp(-pico.vx * 1.900 * pico.dir, -17, 17) - pico.hat) * .16) * .8;
-    pico.hat += pico.hatV;
-    pico.hatYV = (pico.hatYV + (-pico.hatY + pico.vy * -.4) * .2) * .78;
-    pico.hatY += pico.hatYV;
-    pico.stride += Math.abs(pico.vx) * .075 / Math.sqrt(place.size);
-
-    Body.setPosition(guard, { x: pico.x, y: place.floor + pico.y - place.wide * .34 }, true);
-    $("pico").classList.toggle("angry", Boolean(target));
+    pico.load.forEach((one, i) => {
+      const lift = pico.mode === "pick" && one === pico.load[pico.load.length - 1] ? Math.min(1, age / 14) : 1;
+      one.x += (pico.x + pico.dir * (25 + Math.sin(clock * .12 + i) * i * 1.200) - one.x) * (lift < 1 ? .2 : .6);
+      one.y += (-20 - i * 27 - one.y) * (lift < 1 ? .2 : .6);
+    });
   }
 
-  function drawPico() {
-    const whirl = Math.cos(clock * .55);
-    const turn = pico.spin ? Math.sign(whirl) * Math.max(.3, Math.abs(whirl)) : pico.dir;
-    const walk = Math.min(1, Math.abs(pico.vx) / 3);
-    const step = Math.sin(pico.stride * 2) * 30 * walk;
-    const bob = Math.abs(Math.cos(pico.stride * 2)) * 7 * walk + Math.sin(clock * .07) * 1.200;
-    const breath = pico.y ? 1 - pico.vy * .008 : 1;
-    const t = pico.swing;
-    let arm = -146 + Math.sin(clock * .07) * 3;
+  function picture() {
+    const age = clock - pico.at;
+    const walking = pico.busy >= clock - 1;
 
-    if (pico.spin) {
-      arm = -96;
-    } else if (t && t < 6) {
-      arm = -146 - t * 11;
-    } else if (t) {
-      arm = t < 9 ? -201 + (t - 5) * 40 : -41 - (t - 9) * 17;
-    }
-
-    const greet = pico.salute > clock && !pico.spin;
-    $("pico").style.transform = `translate(${pico.x - place.wide / 2}px, ${pico.y}px) rotate(${pico.vx * .8}deg) scale(${2 - breath}, ${breath})`;
-    $("flip").setAttribute("transform", `translate(${100 - 100 * turn} 0) scale(${turn} 1)`);
-    $("leg-l").setAttribute("transform", `rotate(${step} 83 208)`);
-    $("leg-r").setAttribute("transform", `rotate(${-step} 117 208)`);
-    $("arm-r").setAttribute("transform", `translate(138 ${160 - bob}) rotate(${arm})`);
-    $("arm-l").setAttribute("transform", `translate(62 ${162 - bob}) rotate(${greet ? 152 : pico.spin ? 96 : 20 + step})`);
-    $("head").setAttribute("transform", `translate(0 ${-bob})`);
-    $("hat").setAttribute("transform", `translate(0 ${pico.hatY.toFixed(1)}) rotate(${pico.hat.toFixed(1)} 100 112)`);
-
-    if (pico.talk) {
-      const left = clamp(pico.x - pico.bubble / 2, 6, place.width - pico.bubble - 6);
-      $("says").style.transform = `translate(${left}px, ${place.floor + pico.y - place.wide - (place.small ? 34 : 44)}px)`;
-
-      if (clock > pico.talk) {
-        $("says").classList.remove("on");
-        pico.talk = 0;
-      }
+    switch (pico.mode) {
+      case "wind": return age < (wild() ? 3 : 8) ? "wind0" : "wind1";
+      case "hit": return age < 7 ? "hit0" : "hit1";
+      case "pick": return "pick";
+      case "toss": return age < 12 ? "carry0" : "toss";
+      case "carry": return `carry${Math.floor(pico.stride) % 8}`;
+      case "collect": return pico.load.length ? `carry${Math.floor(pico.stride) % 8}` : `walk${Math.floor(pico.stride) % 8}`;
+      default: return pico.y < 0 ? "jump" : walking ? `walk${Math.floor(pico.stride) % 8}` : pico.greet > clock ? `salute${Math.floor(clock / 8) % 2}`
+        : clock % 190 < 7 ? "blink" : `idle${Math.floor(clock / 16) % 4}`;
     }
   }
 
@@ -479,74 +366,180 @@
 
     while (waiting.length && waiting[0].at <= clock) {
       const { device, share } = waiting.shift();
-      addRandom(device, share);
+
+      if (crowd.length < (place.small ? 16 : 34)) {
+        addRandom(device, share);
+      }
     }
 
     if (!encore && clock >= nextName) {
       const device = pick(["laptop", "tv", "phone"]);
 
-      if (wild()) {
+      if (wild() || hasRoom(device)) {
         addRandom(device);
-        nextName = clock + (place.small ? between(60, 120) : between(24, 66));
-      } else if (hasRoom(device)) {
-        addRandom(device);
-        nextName = clock + (place.small ? between(170, 240) : between(110, 170));
+        nextName = clock + (wild() ? between(40, 80) : between(100, 160));
       } else {
         nextName = clock + 15;
       }
     }
 
-    if (trapUntil && clock > trapUntil) {
-      trapUntil = 0;
-      lid.collisionFilter.mask = -1;
-      tags.filter((tag) => !tag.live && tag.body.position.y < place.floor).forEach((tag) => { tag.body.collisionFilter.mask = PILE; });
-      $("lid").classList.remove("open");
-    }
-
-    const lying = tags.filter((tag) => !tag.live && clock > tag.down && tag.body.position.y < place.floor).length;
-
-    const full = wild() ? (place.small ? 6 : 12) : (place.small ? 3 : 4);
-
-    if (!trapUntil && lying >= full) {
-      openTrap();
-    } else if (trapUntil && (trapUntil - clock) % 40 === 0) {
-      sweep();
-    }
-
-    moveNames();
+    [...crowd].forEach(moveName);
     movePico();
-    Engine.update(engine, STEP);
+    const arriving = crowd.some((one) => !one.bad && one.mode === "walk" && one.x > place.gate - 74 && one.x < place.gate + 8);
+    boom = clamp(boom + (arriving ? .16 : -.12), 0, 3);
+    bits = bits.filter((bit) => bit.until > clock);
+    bits.forEach((bit) => {
+      bit.x += bit.vx;
+      bit.y += bit.vy;
+      bit.vy += bit.fall ? .14 : 0;
+    });
 
-    if (encore) {
-      endEncore();
-    }
-  }
-
-  // One wave on request, while the animation is paused. It rests again when every name has been
-  // lying still for a moment and nothing else is left in the crowd: no shout, no name on its way out.
-  function endEncore() {
-    const still = tags.every((tag) => !tag.live && clock > tag.down && tag.body.speed < .6)
-      && crowd.childElementCount === tags.length && !waiting.length && !trapUntil && !pico.talk && !pico.y;
-    quiet = still ? quiet + 1 : 0;
-
-    if (quiet > 15) {
-      quiet = 0;
-      wildUntil = 0;
+    if (encore && !waiting.length && !crowd.length && !bits.length && pico.mode === "guard" && pico.x === place.post && clock > says) {
       encore = false;
+      wildUntil = 0;
       update();
     }
   }
 
-  function draw() {
-    for (const tag of tags) {
-      const { element, body, width, height } = tag;
-      // Room for the legs. A swatted name lies flat.
-      tag.lift *= tag.live ? 1 : .8;
-      element.style.transform = `translate(${(body.position.x - width / 2).toFixed(1)}px, ${(body.position.y - height / 2 - tag.lift).toFixed(1)}px) rotate(${body.angle.toFixed(3)}rad)`;
+  // ---- Drawing ----
+
+  function drawName(one) {
+    const { kind, mode } = one;
+    const age = clock - one.since;
+    const wobble = Math.floor(clock / 10 + one.step) % 2;
+    let frame = `${kind}-w${Math.floor(one.step * 1.600) % 6}`;
+
+    if (mode === "flat") {
+      frame = age < 16 ? `${kind}-hit` : `${kind}-up`;
+    } else if (one.dizzy) {
+      frame = `${kind}-d${wobble}`;
+    } else if (mode === "jump") {
+      frame = `${kind}-w1`;
     }
 
-    drawPico();
+    if (mode === "thrown" || mode === "sink") {
+      pen.save();
+      pen.translate(Math.round(one.x), Math.round(place.floor + one.y - 20));
+      pen.rotate(Math.floor(age / 5) * Math.PI / 4);
+      const [sx, sy, w, h, dx, dy] = SPRITES.actors[frame];
+      pen.drawImage(sheets.actors, sx, sy, w, h, dx, dy + 20, w, h);
+      pen.restore();
+    } else {
+      pen.globalAlpha = mode === "through" ? clamp(1.300 - age / 34, 0, 1) : 1;
+      sprite("actors", frame, one.x, place.floor + one.y);
+      pen.globalAlpha = 1;
+    }
+
+    if (one.dizzy && mode !== "sink" && mode !== "thrown") {
+      for (let i = 0; i < 3; i++) {
+        const turn = clock * .07 + i * 2.100;
+        pen.fillStyle = i ? "#ffd84f" : "#fff";
+        const x = Math.round(one.x + Math.cos(turn) * 17);
+        const y = Math.round(place.floor + one.y - 45 + Math.sin(turn) * 4);
+        pen.fillRect(x - 1, y, 3, 1);
+        pen.fillRect(x, y - 1, 1, 3);
+      }
+    }
   }
+
+  function drawBubble(one) {
+    // A name that passes Pico must not cover the face.
+    const passing = Math.abs(one.x - pico.x) < 30 && one.mode === "walk";
+    const shown = ["walk", "jump", "flat"].includes(one.mode) && !one.dizzy && !passing ? 1 : 0;
+    const left = clamp(one.x * place.scale - one.half, 4, place.width - one.half * 2 - 4);
+    const top = (place.floor + one.y - (one.mode === "flat" ? 40 : 52)) * place.scale - 24;
+    one.bubble.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    one.bubble.style.setProperty("--tip", `${Math.round(one.x * place.scale - left)}px`);
+    one.bubble.style.opacity = shown;
+  }
+
+  function draw() {
+    const { w, floor, room, devices, bin, gate, sentry, small } = place;
+    pen.imageSmoothingEnabled = false;
+    pen.clearRect(0, 0, w, place.h);
+    const drift = clock * .04;
+
+    for (const [name, x, y] of [["cloud0", .12, 150], ["cloud1", .43, 178], ["cloud0", .66, 140], ["cloud1", .9, 168]]) {
+      sprite("sky", name, ((x * w + drift * (name === "cloud0" ? 1 : .7) + 70) % (w + 140)) - 70, floor - y);
+    }
+
+    for (let x = -120; x < w; x += 480) {
+      sprite("sky", "far", x, floor);
+    }
+
+    for (let x = -300; x < w; x += 480) {
+      sprite("sky", "near", x, floor);
+    }
+
+    sprite("stage", "room", room, floor);
+
+    // The house goes on to the left of the picture.
+    for (let x = room - 200; room > 0 && x > -300; x -= 200) {
+      const [sx, sy, , h, , dy] = SPRITES.stage.room;
+      pen.drawImage(sheets.stage, sx + 14, sy, 200, h, x + 6, floor + dy, 200, h);
+    }
+
+    const show = Math.floor(clock / 14) % 4;
+    sprite("stage", "sideboard", devices.tv, floor);
+    sprite("stage", `tv${show}`, devices.tv, floor);
+
+    if (!small) {
+      sprite("stage", "lamp", room + 6, floor);
+      sprite("stage", "desk", devices.laptop, floor);
+      sprite("stage", `laptop${Math.floor(clock / 40) % 2}`, devices.laptop + 4, floor - 31);
+    }
+
+    sprite("stage", "table", devices.phone, floor);
+    sprite("stage", `phone${Math.floor(clock / 30) % 2}`, devices.phone, floor - 30);
+
+    if (!small) {
+      sprite("stage", "sentry", sentry, floor);
+      sprite("stage", "plant", sentry + 42, floor);
+    }
+
+    sprite("stage", "portal", gate, floor);
+    crowd.filter((one) => one.mode === "through").forEach(drawName);
+    sprite("stage", "arch", gate, floor);
+
+    pen.fillStyle = "#5e1638";
+    pen.fillRect(0, floor + 2, w, Math.ceil(24 / place.scale));
+
+    for (let x = 0; x < w; x += 64) {
+      sprite("sky", "pave", x, floor);
+    }
+
+    crowd.filter((one) => ["walk", "jump", "flat"].includes(one.mode)).forEach(drawName);
+    sprite("stage", `boom${Math.round(boom)}`, gate, floor);
+
+    const jolt = shake > clock ? (clock % 4 < 2 ? 1 : -1) : 0;
+    const open = lid > clock;
+    crowd.filter((one) => one.mode === "thrown").forEach(drawName);
+
+    if (place.deep) {
+      pen.fillStyle = "#2f0a20";
+      pen.fillRect(bin - 18, floor + 1, 36, 12);
+      crowd.filter((one) => one.mode === "sink").forEach(drawName);
+    }
+
+    sprite("actors", "bin", bin + jolt, floor + 2);
+    sprite("actors", "lid", bin + jolt + (open ? 15 : 0), floor - (open ? 60 : 45));
+    crowd.filter((one) => ["dizzy", "held"].includes(one.mode) || one === grabbed?.one).forEach(drawName);
+    sprite("actors", picture(), pico.x, floor + pico.y, pico.dir < 0);
+
+    for (const bit of bits) {
+      sprite("actors", bit.kind, bit.x, floor + bit.y);
+    }
+
+    crowd.forEach(drawBubble);
+    const box = $("says");
+    box.classList.toggle("on", clock < says);
+
+    if (clock < says) {
+      box.style.transform = `translate(${clamp(pico.x * place.scale - box.offsetWidth / 2, 6, place.width - box.offsetWidth - 6)}px, ${(floor + pico.y - 124) * place.scale - 44}px)`;
+    }
+  }
+
+  // ---- Running ----
 
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   let paused = calm.matches;
@@ -555,12 +548,12 @@
   let frame = 0;
   let last = 0;
   let owed = 0;
+  const STEP = 1000 / 60;
 
   function loop(now) {
     owed = Math.min(owed + now - last, STEP * 3);
     last = now;
 
-    // A step can end the show.
     while (frame && owed >= STEP) {
       owed -= STEP;
       tick();
@@ -573,17 +566,9 @@
     }
   }
 
-  // Runs only while it is on the screen and nobody paused it.
   function update() {
     const playing = !paused || encore;
     const run = playing && visible && !document.hidden;
-
-    if (playing && !scene.classList.contains("live")) {
-      scene.classList.add("live");
-      crowd.replaceChildren();
-      measure();
-      say("I'm Pico. I'm on duty.");
-    }
 
     if (run && !frame) {
       last = performance.now();
@@ -593,99 +578,103 @@
       frame = 0;
     }
 
-    // The legs, the eyes and everything that is on its way out stop and go with the names.
-    scene.getAnimations({ subtree: true }).forEach((animation) => (run ? animation.play() : animation.pause()));
     document.documentElement.classList.toggle("halt", paused);
     $("rest").textContent = !playing ? "Play the animation" : "Pause the animation";
   }
 
-  document.querySelectorAll("[data-wave]").forEach((button) => button.addEventListener("click", () => {
-    encore = paused;
-    update();
-    wildUntil = clock + 480;
-    addWave(Array(place.small ? 9 : 20).fill(button.dataset.wave), .84, 0);
-    scene.scrollIntoView({ block: "nearest" });
-  }));
-
-  $("rest").addEventListener("click", () => {
-    paused = !paused || encore;
-    encore = false;
-    update();
-  });
-
-  function point(event) {
-    const own = scene.getBoundingClientRect();
-
-    return { x: event.clientX - own.left, y: event.clientY - own.top };
+  function say(text) {
+    $("says").textContent = text;
+    says = clock + 150;
   }
 
-  // A mouse can grab and throw a name. A tap only flicks it, so a finger can still scroll the page.
-  crowd.addEventListener("pointerdown", (event) => {
-    const tag = event.target.closest(".tag")?.tag;
+  function listen() {
+    document.querySelectorAll("[data-wave]").forEach((button) => button.addEventListener("click", () => {
+      encore = paused;
+      wildUntil = clock + 480;
+      const amount = place.small ? 9 : 18;
+      waiting.push(...Array.from({ length: amount }, (_, i) => ({ at: clock + i * 9, device: button.dataset.wave, share: .86 })));
+      update();
+      scene.scrollIntoView({ block: "nearest" });
+    }));
+    $("rest").addEventListener("click", () => {
+      paused = !paused || encore;
+      encore = false;
+      update();
+    });
+    $("poke").addEventListener("click", () => {
+      encore = paused;
+      pico.vy = -4;
+      pico.y = -.1;
+      say(pick(LINES));
+      update();
+    });
 
-    if (!tag || !tags.includes(tag)) {
-      return;
-    }
+    const point = (event) => {
+      const own = canvas.getBoundingClientRect();
+      return { x: (event.clientX - own.left) / place.scale, y: (event.clientY - own.top) / place.scale - place.floor };
+    };
+    scene.addEventListener("pointerdown", (event) => {
+      const at = point(event);
+      const one = [...crowd].reverse().find((other) => ["walk", "dizzy", "jump"].includes(other.mode) && Math.abs(other.x - at.x) < 20 && at.y < other.y + 2 && at.y > other.y - 46);
 
-    if (event.pointerType === "mouse") {
-      event.preventDefault();
-      pointer = { tag, id: event.pointerId, ...point(event) };
-    } else {
-      Body.setVelocity(tag.body, { x: between(-7, 7), y: -13 });
-      Body.setAngularVelocity(tag.body, between(-.3, .3));
-    }
-  });
-  addEventListener("pointermove", (event) => {
-    // The button can go up outside the window.
-    if (pointer?.id !== event.pointerId) {
-      return;
-    }
+      if (one && event.pointerType === "mouse") {
+        event.preventDefault();
+        grabbed = { one, id: event.pointerId, ...at };
+      } else if (one) {
+        one.vy = -3.500;
+        setMode(one, "jump");
+      } else if (Math.abs(at.x - pico.x) < 22 && at.y > -115) {
+        $("poke").click();
+      }
+    });
+    const drop = (event) => {
+      if (grabbed && (event.type === "blur" || grabbed.id === event.pointerId)) {
+        const { one } = grabbed;
+        grabbed = null;
+        // A dizzy one can also go into the bin by hand.
+        setMode(one, one.dizzy ? "thrown" : "jump");
+      }
+    };
+    addEventListener("pointermove", (event) => {
+      if (grabbed?.id === event.pointerId) {
+        Object.assign(grabbed, point(event));
+      }
+    });
+    ["pointerup", "pointercancel", "blur"].forEach((name) => addEventListener(name, drop));
 
-    if (!event.buttons) {
-      pointer = null;
-    } else {
-      Object.assign(pointer, point(event));
-    }
-  });
-  ["pointerup", "pointercancel"].forEach((name) => addEventListener(name, (event) => {
-    if (pointer?.id === event.pointerId) {
-      pointer = null;
-    }
-  }));
-  addEventListener("blur", () => { pointer = null; });
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      update();
+    }).observe(scene);
+    document.addEventListener("visibilitychange", update);
+    calm.addEventListener("change", () => {
+      paused ||= calm.matches;
+      encore = false;
+      update();
+    });
+    addEventListener("resize", () => {
+      if (place.width !== scene.clientWidth) {
+        crowd.forEach((one) => one.bubble.remove());
+        crowd = [];
+        pico.load = [];
+        setPico("guard");
+      }
 
-  function poke() {
-    encore = paused;
-    update();
-    pico.vy = -11;
-    pico.hatYV = -9;
-    say(pick(LINES));
-    scene.scrollIntoView({ block: "nearest" });
-  }
-
-  $("pico").addEventListener("click", poke);
-  $("poke").addEventListener("click", poke);
-
-  new IntersectionObserver((entries) => {
-    visible = entries[entries.length - 1].isIntersecting;
-    update();
-  }).observe(scene);
-  document.addEventListener("visibilitychange", update);
-  // Turning the preference off again does not start anything: there is a button for that.
-  calm.addEventListener("change", () => {
-    paused ||= calm.matches;
-    encore = false;
-    update();
-  });
-  document.fonts.ready.then(() => new ResizeObserver(() => {
-    // The names belong to the old layout, so a new one starts empty.
-    if (place && (place.width !== scene.clientWidth || place.floor !== scene.clientHeight - PLANK)) {
-      tags.forEach((tag) => tag.element.remove());
-      tags = [];
-      pointer = null;
       measure();
-    }
-  }).observe(scene));
-  update();
-  document.documentElement.classList.add("playable");
+      draw();
+    });
+  }
+
+  Promise.all(Object.keys(SPRITES).map((name) => {
+    sheets[name] = new Image();
+    sheets[name].src = `/${name}.png`;
+    return sheets[name].decode();
+  }).concat(document.fonts.ready)).then(() => {
+    document.documentElement.classList.add("playable");
+    measure();
+    say("I'm Pico. I'm on duty.");
+    listen();
+    draw();
+    update();
+  });
 })();

@@ -321,3 +321,19 @@ html:not(.tabbed) [role=tabpanel]::before { content: attr(data-name); display: b
   html { scroll-behavior: auto; }
   .seen .fill, .playable .bed svg { animation: none; }
 }
+
+/* The pixel scene. */
+.scene { height: clamp(330px, 48vh, 460px); }
+.hero { background: linear-gradient(var(--pink) 55%, #ffd3cf 82%, #ffe4c9); }
+#game, .names { position: absolute; left: 0; z-index: 2; pointer-events: none; }
+#game { max-width: none; image-rendering: pixelated; }
+.names { width: 100%; height: 0; z-index: 3; }
+.name, .says { position: absolute; left: 0; top: 0; padding: 0 8px; font: 500 13px/24px var(--mono); white-space: nowrap; color: var(--ink); background: #fff; border-radius: 0;
+  box-shadow: 0 -2px #fff, 0 2px #fff, -2px 0 #2a0f2b, 2px 0 #2a0f2b, 0 -4px #2a0f2b, 0 4px #2a0f2b, -2px -2px #2a0f2b, 2px -2px #2a0f2b, -2px 2px #2a0f2b, 2px 2px #2a0f2b; }
+.name::after { content: ""; position: absolute; left: var(--tip, 50%); top: 100%; width: 6px; height: 4px; margin: 2px 0 0 -3px; background: #fff; box-shadow: -2px 0 #2a0f2b, 2px 0 #2a0f2b, 0 2px #2a0f2b; }
+.name.no { color: #fff; background: var(--red); text-decoration: line-through; box-shadow: 0 -2px var(--red), 0 2px var(--red), -2px 0 #2a0f2b, 2px 0 #2a0f2b, 0 -4px #2a0f2b, 0 4px #2a0f2b, -2px -2px #2a0f2b, 2px -2px #2a0f2b, -2px 2px #2a0f2b, 2px 2px #2a0f2b; }
+.name.no::after { background: var(--red); }
+.says { padding: 2px 12px; font: 700 15px/26px Figtree, sans-serif; transition: none; }
+.says::after { left: 50%; width: 6px; height: 4px; margin: 2px 0 0 -3px; border: 0; background: #fff; box-shadow: -2px 0 #2a0f2b, 2px 0 #2a0f2b, 0 2px #2a0f2b; }
+.name { transition: opacity .15s; }
+.scene { background: linear-gradient(#0000 90%, #5e1638 90%); }
