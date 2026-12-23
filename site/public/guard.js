@@ -133,7 +133,7 @@
     const height = element.offsetHeight;
     const body = Bodies.rectangle(Math.max(width / 2 + 4, from.left + from.width * .6), from.top + from.height * .3, width, height, {
       chamfer: { radius: 7 }, restitution: .35, friction: .08, frictionAir: .008, density: .001,
-      collisionFilter: { category: LIVE, mask: WALL | BRIDGE | (bad ? BOOM : 0) | (bad && wild() ? LIVE | OUT : 0) },
+      collisionFilter: { category: LIVE, mask: WALL | BRIDGE },
     });
     Body.setVelocity(body, wild() ? { x: between(2, 7) * place.size, y: between(-9, -4) * place.size } : { x: 2 * place.size, y: -4 * place.size });
     Composite.add(world, body);
@@ -148,7 +148,7 @@
     requestAnimationFrame(() => $(`dev-${device}`).classList.toggle("ring", Boolean(frame)));
   }
 
-  function addRandom(device = pick(["laptop", "tv", "phone"]), share = .62) {
+  function addRandom(device = pick(["laptop", "tv", "phone"]), share = .58) {
     if (Math.random() > share) {
       addName(device, pick(GOOD[device]), false);
     } else if (device === "laptop" && Math.random() < .16) {
@@ -296,6 +296,11 @@
         }
 
         continue;
+      }
+
+      // Only a wild crowd bumps into the pile. A calm Pico does not come out to free who is stuck.
+      if (tag.bad) {
+        body.collisionFilter.mask = WALL | BRIDGE | BOOM | (wild() ? LIVE | OUT : 0);
       }
 
       // Alive: stay upright, keep running, and hop now and then.
@@ -463,7 +468,7 @@
         update();
       }
     } else if (clock >= nextName) {
-      addRandom(undefined, .58);
+      addRandom();
       nextName = clock + (place.small ? between(170, 240) : between(120, 180));
     }
 
