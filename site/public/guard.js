@@ -154,7 +154,7 @@
     const from = box($(`dev-${device}`));
     const x = from.left + from.width * .6;
 
-    return tags.every((tag) => !tag.live || Math.abs(tag.body.position.x - x) > (place.small ? 150 : 210));
+    return tags.every((tag) => !tag.live || Math.abs(tag.body.position.x - x) > (place.small ? 130 : 180));
   }
 
   // Whether a name walks right behind another one, or in the same place.
@@ -505,7 +505,7 @@
 
     const lying = tags.filter((tag) => !tag.live && clock > tag.down && tag.body.position.y < place.floor).length;
 
-    const full = wild() ? (place.small ? 6 : 12) : (place.small ? 4 : 6);
+    const full = wild() ? (place.small ? 6 : 12) : (place.small ? 3 : 4);
 
     if (!trapUntil && lying >= full) {
       openTrap();
