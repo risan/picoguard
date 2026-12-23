@@ -567,6 +567,8 @@ mod tests {
         assert!(!newer("0.9.0", "0.10.0"));
         assert!(!newer("0.10.0", "0.10.0"));
         assert!(newer("0.10.0", "0.9.0"));
+        assert!(newer("v0.10.1", "0.10.0"));
+        assert!(!newer("0.10.0", "0.10.1"));
         assert!(newer("1.0.0", "0.99.99"));
         assert!(!newer("0.1.9", "0.2.0"));
         assert!(newer("0.3.0", "0.3.0-rc.1"));
